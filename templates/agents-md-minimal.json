@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "agents-md-minimal",
+  "category": "agents",
+  "title": {
+    "zh": "AGENTS.md 极简骨架",
+    "en": "Minimal AGENTS.md skeleton"
+  },
+  "description": {
+    "zh": "五段式最小骨架，适合先落地再按需补齐；预算友好。",
+    "en": "A five-section minimal skeleton that stays well inside the instruction budget."
+  },
+  "target": "AGENTS.md",
+  "tags": [
+    "agents-md",
+    "minimal",
+    "budget"
+  ],
+  "variables": [
+    {
+      "name": "projectName",
+      "label": {
+        "zh": "项目名",
+        "en": "Project name"
+      },
+      "example": "my-service",
+      "required": true
+    },
+    {
+      "name": "testCommand",
+      "label": {
+        "zh": "测试命令",
+        "en": "Test command"
+      },
+      "default": "pnpm test"
+    }
+  ],
+  "content": "# {{projectName}}\n\n## 运行时\n\n- 安装：`待补充`\n- 测试：`{{testCommand}}`\n\n## 约定\n\n- 先读代码再改代码；一次只做一件事。\n- 新增行为带测试；不提交密钥。\n\n## 禁止\n\n- 不执行破坏性命令（重置 git 历史、删除数据目录）。\n- 不修改 CI 与发布配置，除非用户明确要求。\n\n## 完成标准\n\n- `{{testCommand}}` 通过。\n- 变更说明写清楚影响面。\n"
+}

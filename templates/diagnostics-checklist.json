@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "diagnostics-checklist",
+  "category": "diagnostics",
+  "title": {
+    "zh": "诊断清单模板",
+    "en": "Diagnostics checklist"
+  },
+  "description": {
+    "zh": "把「先诊断再改」写成可勾选清单，适合排障会话开场使用。",
+    "en": "Turn diagnose-before-change into a checkbox checklist for troubleshooting sessions."
+  },
+  "target": "AGENTS.md",
+  "tags": [
+    "diagnostics",
+    "checklist",
+    "troubleshooting"
+  ],
+  "variables": [
+    {
+      "name": "projectName",
+      "label": {
+        "zh": "项目名",
+        "en": "Project name"
+      },
+      "example": "my-service",
+      "required": true
+    },
+    {
+      "name": "healthCommand",
+      "label": {
+        "zh": "健康检查命令",
+        "en": "Health check command"
+      },
+      "default": "pnpm run verify"
+    }
+  ],
+  "content": "## 排障清单（{{projectName}}）\n\n改动之前按顺序做完，结论写进回复：\n\n- [ ] 复现路径确定：给出最小复现步骤与期望/实际结果。\n- [ ] 运行 `{{healthCommand}}`，记录失败项（贴原始错误，不转述）。\n- [ ] 检查最近改动：`git log --oneline -n 10`、`git diff`。\n- [ ] 检查环境：Node/依赖版本、相关环境变量是否设置（不打印其值）。\n- [ ] 用日志/断点确认第一个错误发生点，而不是猜。\n- [ ] 写出假设，并说明如何证伪。\n- [ ] 修复后重跑第一步的复现路径，确认症状消失。\n- [ ] 回归：跑相邻模块测试，确认没有连带破坏。\n\n### 禁止\n\n- 未复现就改代码。\n- 用「重试一次看看」代替定位原因。\n- 在未确认影响面前删除数据或重置环境。\n"
+}

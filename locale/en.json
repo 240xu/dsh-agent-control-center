@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent Control Center",
+    "description": "One entry point for AGENTS.md editing with backups, tool inventory, sessions, token usage, agent metadata, diagnostics and templates.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

@@ -1,0 +1,643 @@
+/**
+ * Module D (usage) contract: real collection from `assistant/message` usage,
+ * idempotent replay (the same event never counts twice), local-day buckets with
+ * strict date-key validation, retention pruning, unknown routing, and the
+ * degraded mode where the host cannot replay history at all.
+ *
+ * Every test uses a temporary storage home and a fake `sessionQuery`; none
+ * touches the real `$DSH_HOME` or a real session.
+ */
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { test } from 'node:test'
+import { createCore, normalizeConfig } from '../lib/core/index.js'
+import createUsageModule from '../lib/modules/d-usage.js'
+import { isLocalDayKey, localDayKey } from '../lib/core/util.js'
+import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** @param {Date} date @param {number} offset @returns {number} local noon of a day */
+function localNoon(date, offset = 0) {
+  const copy = new Date(date.getTime())
+  copy.setDate(copy.getDate() + offset)
+  copy.setHours(12, 0, 0, 0)
+  return copy.getTime()
+}
+
+/** @param {number} seq @param {string} provider @param {string} model @param {number} time */
+function routeEvent(seq, provider, model, time) {
+  return { type: 'request/header', seq, time, data: { header: { config: { provider, model } }, reason: 'initial' } }
+}
+
+/**
+ * One recorded model call. `usage` follows `TokenUsage` exactly:
+ * `inputTokens` is uncached input only.
+ * @param {number} seq
+ * @param {number} time
+ * @param {{ inputTokens?: number, outputTokens?: number, cacheReadTokens?: number, cacheWriteTokens?: number, reasoningTokens?: number }} usage
+ */
+function callEvent(seq, time, usage) {
+  return {
+    type: 'assistant/message',
+    seq,
+    time,
+    data: {
+      turn: 1,
+      step: 1,
+      message: { role: 'assistant', content: [] },
+      stream: [],
+      usage: {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        ...(usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: usage.cacheReadTokens }),
+        ...(usage.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: usage.cacheWriteTokens }),
+        ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
+      },
+    },
+  }
+}
+
+/**
+ * @param {Record<string, { createdAt: number, events: readonly unknown[], inheritedEventCount?: number }>} sessions
+ */
+function fakeSessionQuery(sessions) {
+  return {
+    async listSessions() {
+      return Object.entries(sessions).map(([id, session]) => ({ header: { id, createdAt: session.createdAt }, live: true, persisted: true }))
+    },
+    async readSession(id) {
+      const session = sessions[id]
+      if (session === undefined) {
+        throw Object.assign(new Error(`session not found: ${id}`), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      }
+      return { session: { id, createdAt: session.createdAt }, inheritedEventCount: session.inheritedEventCount ?? 0, events: session.events }
+    },
+  }
+}
+
+/**
+ * Build one module over a throwaway home. `services` is the fake host surface;
+ * a live `session/event` bus is always provided so capture can be exercised.
+ * @param {{ home: string, services?: Record<string, unknown>, config?: Record<string, unknown> }} options
+ */
+function buildUsage(options) {
+  const listeners = []
+  const ctx = fakeCtx({ services: options.services ?? {} })
+  ctx.on = (name, handler) => {
+    if (name !== 'session/event') return () => {}
+    listeners.push(handler)
+    return () => {
+      const index = listeners.indexOf(handler)
+      if (index >= 0) listeners.splice(index, 1)
+    }
+  }
+  const config = normalizeConfig(testConfig({ storageDir: path.join(options.home, 'acc'), ...(options.config ?? {}) }))
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  core.version = '0.0.0-test'
+  const module = createUsageModule(core)
+  return {
+    module,
+    core,
+    config,
+    /** @param {{ id: string }} session @param {unknown} event */
+    emit(session, event) {
+      for (const listener of [...listeners]) listener(session, event)
+    },
+    listenerCount: () => listeners.length,
+    ledgerPath: core.storage.paths.ledger,
+  }
+}
+
+/** @param {string} file @returns {Promise<Record<string, any>>} */
+async function readLedgerFile(file) {
+  return JSON.parse(await readFile(file, 'utf8'))
+}
+
+/**
+ * Two calls on one day, one provider/model, plus one cached call:
+ * billed input = 100 + 40 + 10 = 150 for call 1; total = 150 + 30 = 180.
+ * @param {number} time
+ */
+function mixedSessionEvents(time) {
+  return [
+    routeEvent(0, 'deepseek', 'deepseek-chat', time),
+    callEvent(1, time, { inputTokens: 100, outputTokens: 30, cacheReadTokens: 40, cacheWriteTokens: 10 }),
+    callEvent(2, time, { inputTokens: 5, outputTokens: 7, cacheReadTokens: 1 }),
+  ]
+}
+
+/* -------------------------------------------------------------------------- */
+/* Collection and idempotency                                                 */
+/* -------------------------------------------------------------------------- */
+
+test('usage: cold-start replay folds one day by provider and model with the documented token accounting', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        s1: { createdAt: now - 60_000, events: mixedSessionEvents(localNoon(new Date())) },
+      }),
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+
+  assert.equal(overview.available, true)
+  assert.equal(overview.enabled, true)
+  // 105 uncached input, 41 cache read, 10 cache write, 37 output, 2 calls.
+  assert.deepEqual(
+    {
+      calls: overview.today.totals.calls,
+      uncachedInputTokens: overview.today.totals.uncachedInputTokens,
+      cacheReadTokens: overview.today.totals.cacheReadTokens,
+      cacheWriteTokens: overview.today.totals.cacheWriteTokens,
+      outputTokens: overview.today.totals.outputTokens,
+    },
+    { calls: 2, uncachedInputTokens: 105, cacheReadTokens: 41, cacheWriteTokens: 10, outputTokens: 37 },
+  )
+  // billed input = 105 + 41 + 10; total = billed input + output.
+  assert.equal(overview.today.totals.billedInputTokens, 156)
+  assert.equal(overview.today.totals.totalTokens, 193)
+  assert.equal(overview.day.date, localDayKey())
+  assert.equal(overview.trend.providers.length, 1)
+  assert.equal(overview.trend.providers[0].provider, 'deepseek')
+  assert.equal(overview.trend.providers[0].models[0].model, 'deepseek-chat')
+  assert.equal(overview.trend.providers[0].models[0].totals.calls, 2)
+  // Chart shares are computed server-side so the CSS bars need no math.
+  assert.equal(overview.trend.providers[0].share, 1)
+  assert.equal(overview.trend.providers[0].models[0].share, 1)
+  assert.deepEqual(overview.availableDays, [localDayKey()])
+  assert.equal(overview.source.historyReplay, true)
+  assert.equal(overview.source.since, null)
+  assert.equal(overview.calibration.totalTokens, 'uncachedInputTokens+cacheReadTokens+cacheWriteTokens+outputTokens')
+  assert.equal(overview.calibration.includesDeletedSessions, true)
+})
+
+test('usage: replaying the same events twice never doubles the ledger', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        s1: { createdAt: now - 60_000, events: mixedSessionEvents(localNoon(new Date())) },
+        s2: {
+          createdAt: now - 30_000,
+          events: [routeEvent(0, 'acme', 'acme-1', localNoon(new Date())), callEvent(1, localNoon(new Date()), { inputTokens: 9, outputTokens: 3 })],
+        },
+      }),
+    },
+  })
+  await env.module.init()
+  const first = await env.module.methods['usage.overview']({ refresh: true })
+  const second = await env.module.methods['usage.overview']({ refresh: true })
+  const third = await env.module.methods['usage.summary']()
+
+  const expected = { calls: 3, uncachedInputTokens: 114, cacheReadTokens: 41, cacheWriteTokens: 10, outputTokens: 40 }
+  for (const view of [first, second]) {
+    assert.deepEqual(
+      {
+        calls: view.today.totals.calls,
+        uncachedInputTokens: view.today.totals.uncachedInputTokens,
+        cacheReadTokens: view.today.totals.cacheReadTokens,
+        cacheWriteTokens: view.today.totals.cacheWriteTokens,
+        outputTokens: view.today.totals.outputTokens,
+      },
+      expected,
+    )
+  }
+  assert.equal(third.calls, 3)
+  assert.equal(third.totalTokens, 205)
+  const ledger = await readLedgerFile(env.ledgerPath)
+  assert.equal(ledger.version, 1)
+  assert.deepEqual(Object.keys(ledger.days), [localDayKey()])
+  assert.equal(ledger.days[localDayKey()].deepseek['deepseek-chat'].calls, 2)
+  assert.equal(ledger.cursor.s1.seq, 2)
+  assert.equal(ledger.cursor.s2.seq, 1)
+})
+
+test('usage: a live event is counted once and stays counted after a replay', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: { sessionQuery: fakeSessionQuery({ live: { createdAt: now, events: [] } }) },
+  })
+  await env.module.init()
+  const time = localNoon(new Date())
+  env.emit({ id: 'live' }, routeEvent(0, 'deepseek', 'deepseek-reasoner', time))
+  env.emit({ id: 'live' }, callEvent(1, time, { inputTokens: 10, outputTokens: 5, cacheReadTokens: 2 }))
+  const afterLive = await env.module.methods['usage.overview']({})
+  assert.equal(afterLive.today.totals.calls, 1)
+  assert.equal(afterLive.today.totals.totalTokens, 17)
+
+  // A replay must not re-count the live event (cursor = seq 1).
+  const replayed = await env.module.methods['usage.overview']({ refresh: true })
+  assert.equal(replayed.today.totals.calls, 1)
+  assert.equal(replayed.today.totals.totalTokens, 17)
+  assert.equal(replayed.trend.providers[0].provider, 'deepseek')
+  assert.equal(replayed.trend.providers[0].models[0].model, 'deepseek-reasoner')
+})
+
+test('usage: an assistant/message without usage is not a call', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        s1: {
+          createdAt: now,
+          events: [
+            routeEvent(0, 'deepseek', 'deepseek-chat', now),
+            { type: 'assistant/message', seq: 1, time: now, data: { turn: 1, step: 1, message: {}, stream: [] } },
+            { type: 'assistant/attempt', seq: 2, time: now, data: { turn: 1, step: 1, stream: [] } },
+          ],
+        },
+      }),
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.today.totals.calls, 0)
+  assert.equal(overview.today.totals.totalTokens, 0)
+  assert.equal(overview.day.hasData, false)
+  assert.deepEqual(overview.availableDays, [])
+})
+
+test('usage: a fork-inherited prefix is not counted in the child session', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const time = localNoon(new Date())
+  const parentEvents = mixedSessionEvents(time)
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        parent: { createdAt: now - 5_000, events: parentEvents },
+        // The child log replays the parent prefix and adds one own call.
+        child: {
+          createdAt: now,
+          events: [...parentEvents, callEvent(3, time, { inputTokens: 1, outputTokens: 1 })],
+          inheritedEventCount: parentEvents.length,
+        },
+      }),
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.today.totals.calls, 3)
+  assert.equal(overview.today.totals.totalTokens, 195)
+})
+
+/* -------------------------------------------------------------------------- */
+/* Date keys, retention, unknown routing                                      */
+/* -------------------------------------------------------------------------- */
+
+test('usage: invalid date keys are rejected on the way in and dropped on the way out', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }),
+    },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+  // 2026-02-30 / 9999-99-99 are not real calendar days.
+  await assert.rejects(() => env.module.methods['usage.overview']({ date: '2026-02-30' }), /非法日期/)
+  await assert.rejects(() => env.module.methods['usage.overview']({ date: '9999-99-99' }), /非法日期/)
+  await assert.rejects(() => env.module.methods['usage.overview']({ from: '2026-02-30', to: localDayKey() }), /非法日期/)
+  await assert.rejects(() => env.module.methods['usage.overview']({ days: 3, date: 'yesterday' }), /非法日期/)
+
+  // Seed the document with two impossible day keys plus one real day.
+  const today = localDayKey()
+  await writeFile(
+    env.ledgerPath,
+    `${JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      cursor: {},
+      // History replay already succeeded, so the statistics start is the
+      // retention window rather than the plugin start instant.
+      meta: { historyReplay: true, since: null, replayAt: new Date().toISOString(), replayStatus: 'ready' },
+      days: {
+        '2026-02-30': { deepseek: { 'deepseek-chat': { inputTokens: 999, outputTokens: 0, calls: 9 } } },
+        '9999-99-99': { ghost: { ghost: { inputTokens: 5, outputTokens: 0, calls: 1 } } },
+        [today]: { deepseek: { 'deepseek-chat': { inputTokens: 1, outputTokens: 1, calls: 1 } } },
+      },
+    })}\n`,
+  )
+  const view = await env.module.methods['usage.overview']({})
+  assert.deepEqual(view.availableDays, [today])
+  assert.equal(view.today.totals.calls, 1)
+  assert.equal(view.today.totals.totalTokens, 2)
+  assert.equal(view.consistency.invalidDayKeyCount, 2)
+  const diagnose = await env.module.methods['usage.diagnose']()
+  const codes = diagnose.issues.map((issue) => issue.code)
+  assert.ok(codes.includes('invalid-day-keys'), `expected invalid-day-keys in ${codes.join(',')}`)
+})
+
+test('usage: retention pruning removes day buckets older than usageRetentionDays', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    config: { usageRetentionDays: 7 },
+    services: {
+      sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }),
+    },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+
+  const today = localDayKey()
+  const old = localDayKey(new Date(localNoon(new Date(), -30)))
+  const fresh = localDayKey(new Date(localNoon(new Date(), -2)))
+  const bucket = (calls) => ({ deepseek: { 'deepseek-chat': { inputTokens: 1, outputTokens: 1, calls } } })
+  await writeFile(
+    env.ledgerPath,
+    `${JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      cursor: {},
+      meta: { historyReplay: true, since: null, replayAt: new Date().toISOString(), replayStatus: 'ready' },
+      days: { [old]: bucket(5), [fresh]: bucket(2), [today]: bucket(1) },
+    })}\n`,
+  )
+  const view = await env.module.methods['usage.overview']({ days: 30 })
+  assert.deepEqual(view.availableDays, [fresh, today])
+  assert.equal(view.trend.daysWithData, 2)
+  assert.equal(view.trend.totals.calls, 3)
+  assert.equal(view.stats.retainedDays, 2)
+
+  // The next write persists the pruned document.
+  env.emit({ id: 's1' }, callEvent(9, localNoon(new Date()), { inputTokens: 1, outputTokens: 0 }))
+  const summary = await env.module.methods['usage.summary']()
+  assert.equal(summary.available, true)
+  const ledger = await readLedgerFile(env.ledgerPath)
+  assert.deepEqual(Object.keys(ledger.days).sort(), [fresh, today])
+})
+
+test('usage: an unresolvable route lands in the unknown bucket and is labelled', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const time = localNoon(new Date())
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        s1: { createdAt: now, events: [callEvent(0, time, { inputTokens: 4, outputTokens: 6 })] },
+      }),
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.today.totals.calls, 1)
+  assert.equal(overview.trend.providers[0].provider, 'unknown')
+  assert.equal(overview.trend.providers[0].unknown, true)
+  assert.equal(overview.trend.providers[0].models[0].model, 'unknown')
+  assert.equal(overview.trend.providers[0].models[0].unknown, true)
+  assert.equal(overview.calibration.unknownBucket, 'unknown')
+})
+
+/* -------------------------------------------------------------------------- */
+/* Time windows                                                               */
+/* -------------------------------------------------------------------------- */
+
+test('usage: today, the 30-day trend and a custom range are all local-day based', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const day = localNoon(new Date())
+  const env = buildUsage({
+    home,
+    config: { usageReplayDays: 30, usageRetentionDays: 90 },
+    services: {
+      sessionQuery: fakeSessionQuery({
+        today: { createdAt: now, events: [routeEvent(0, 'p1', 'm1', day), callEvent(1, day, { inputTokens: 10, outputTokens: 10 })] },
+        yesterday: {
+          createdAt: now - 3_600_000,
+          events: [routeEvent(0, 'p2', 'm2', localNoon(new Date(), -1)), callEvent(1, localNoon(new Date(), -1), { inputTokens: 5, outputTokens: 5 })],
+        },
+      }),
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({ days: 30 })
+  assert.equal(overview.trend.days, 30)
+  assert.equal(overview.trend.totals.calls, 2)
+  assert.equal(overview.availableDays.length, 2)
+  assert.equal(overview.trend.providers.length, 2)
+
+  const yesterdayKey = localDayKey(new Date(localNoon(new Date(), -1)))
+  const yesterday = await env.module.methods['usage.overview']({ date: yesterdayKey })
+  assert.equal(yesterday.day.date, yesterdayKey)
+  assert.equal(yesterday.day.totals.calls, 1)
+  assert.equal(yesterday.today.totals.calls, 1)
+
+  const custom = await env.module.methods['usage.overview']({ from: yesterdayKey, to: yesterdayKey })
+  assert.equal(custom.trend.from, yesterdayKey)
+  assert.equal(custom.trend.to, yesterdayKey)
+  assert.equal(custom.trend.totals.calls, 1)
+
+  // Ranges that are impossible or out of retention are rejected.
+  await assert.rejects(() => env.module.methods['usage.overview']({ from: localDayKey(), to: '2000-01-01' }), /颠倒/)
+  await assert.rejects(() => env.module.methods['usage.overview']({ from: localDayKey(new Date(localNoon(new Date(), -200))), to: localDayKey() }), /保留期/)
+  await assert.rejects(() => env.module.methods['usage.overview']({ from: localDayKey() }), /同时提供/)
+})
+
+/* -------------------------------------------------------------------------- */
+/* Degradation and switch                                                     */
+/* -------------------------------------------------------------------------- */
+
+test('usage: without history replay it reports a statistics start instead of zeros', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  const time = localNoon(new Date())
+  env.emit({ id: 'live' }, routeEvent(0, 'deepseek', 'deepseek-chat', time))
+  env.emit({ id: 'live' }, callEvent(1, time, { inputTokens: 3, outputTokens: 4 }))
+
+  const overview = await env.module.methods['usage.overview']({ days: 30 })
+  assert.equal(overview.available, true)
+  assert.equal(overview.source.historyReplay, false)
+  assert.equal(overview.source.capable, false)
+  assert.equal(typeof overview.source.since, 'string')
+  assert.ok(!Number.isNaN(Date.parse(overview.source.since)), 'since must be a timestamp')
+  assert.equal(overview.source.sinceDay, localDayKey())
+  assert.equal(typeof overview.source.sinceReason, 'string')
+  assert.ok(overview.source.sinceReason.length > 0)
+  // The window is clamped to the statistics start: pre-enable days are absent,
+  // never rendered as zero.
+  assert.equal(overview.trend.from, overview.source.sinceDay)
+  assert.deepEqual(overview.availableDays, [localDayKey()])
+  assert.equal(overview.today.totals.calls, 1)
+
+  const summary = await env.module.methods['usage.summary']()
+  assert.equal(summary.historyReplay, false)
+  assert.equal(summary.since, overview.source.since)
+
+  const probe = env.module.probe()
+  assert.equal(probe.state, 'PARTIAL')
+  assert.ok(probe.detail.includes('sessionQuery') || probe.detail.length > 0)
+
+  const diagnose = await env.module.methods['usage.diagnose']()
+  assert.ok(diagnose.issues.some((issue) => issue.code === 'no-history-replay'))
+})
+
+test('usage: a dead sessionQuery is reported, not thrown', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: {
+        listSessions: async () => {
+          throw new Error('index offline')
+        },
+        readSession: async () => {
+          throw new Error('index offline')
+        },
+      },
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.available, true)
+  assert.equal(overview.source.status === 'failed' || overview.source.status === 'unavailable', true)
+  const diagnose = await env.module.methods['usage.diagnose']()
+  assert.equal(diagnose.available, true)
+  assert.ok(diagnose.issues.some((issue) => issue.code === 'replay-failed' || issue.code === 'no-history-replay'))
+})
+
+test('usage: turning statistics off stops capture and blocks recompute', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }) },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+  const disabled = await env.module.methods['usage.setEnabled']({ enabled: false })
+  assert.equal(disabled.enabled, false)
+
+  const time = localNoon(new Date())
+  env.emit({ id: 's1' }, callEvent(40, time, { inputTokens: 1000, outputTokens: 1000 }))
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.enabled, false)
+  // Recorded data is kept; the disabled flag is what stops collection.
+  assert.equal(overview.today.totals.calls, 2)
+  await assert.rejects(() => env.module.methods['usage.recompute']({ mode: 'full' }), /已停用/)
+
+  const enabled = await env.module.methods['usage.setEnabled']({ enabled: true })
+  assert.equal(enabled.enabled, true)
+  env.emit({ id: 's1' }, callEvent(41, time, { inputTokens: 1, outputTokens: 1 }))
+  const resumed = await env.module.methods['usage.overview']({})
+  assert.equal(resumed.enabled, true)
+  assert.equal(resumed.today.totals.calls, 3)
+})
+
+/* -------------------------------------------------------------------------- */
+/* Recompute                                                                  */
+/* -------------------------------------------------------------------------- */
+
+test('usage: recompute rebuilds the ledger from recorded sessions', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }) },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+
+  // Pollute the document: a bogus provider bucket and a stale cursor.
+  const ledger = await readLedgerFile(env.ledgerPath)
+  ledger.days[localDayKey()].ghost = { ghost: { inputTokens: 500, outputTokens: 500, calls: 50 } }
+  delete ledger.cursor.s1
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledger)}\n`)
+
+  const result = await env.module.methods['usage.recompute']({ mode: 'full' })
+  assert.equal(result.ok, true)
+  assert.equal(result.sessions, 1)
+  assert.equal(result.calls, 2)
+  assert.equal(result.totalTokens, 193)
+  const rebuilt = await readLedgerFile(env.ledgerPath)
+  assert.equal(rebuilt.days[localDayKey()].ghost, undefined)
+  assert.equal(rebuilt.cursor.s1.seq, 2)
+  assert.equal(rebuilt.meta.recomputeMode, 'full')
+
+  await assert.rejects(() => env.module.methods['usage.recompute']({ mode: 'nonsense' }), /未知重算模式/)
+  // Recompute is idempotent as well.
+  const again = await env.module.methods['usage.recompute']({ mode: 'window' })
+  assert.equal(again.calls, 2)
+  const audit = await readFile(env.core.storage.paths.audit, 'utf8')
+  assert.ok(audit.includes('usage.recompute'), 'recompute must be audited')
+})
+
+/* -------------------------------------------------------------------------- */
+/* Client source contract (static: the bundle is built by scripts/build-*)     */
+/* -------------------------------------------------------------------------- */
+
+test('usage: the client page keeps the required accessibility and switch hooks', async () => {
+  const root = path.resolve(import.meta.dirname, '..')
+  const page = await readFile(path.join(root, 'src/client/pages/usage.js'), 'utf8')
+  assert.ok(page.includes('ACC.registerPage('), 'page must register itself')
+  assert.ok(page.includes("id: 'usage'"), 'page id must be usage')
+  // Toggle is a real switch for assistive tech.
+  assert.ok(page.includes("role: 'switch'"), 'toggle needs role=switch')
+  assert.ok(page.includes("'aria-checked'"), 'toggle needs aria-checked')
+  // Chart bars need a text equivalent and keyboard focus.
+  assert.ok(page.includes('title:'), 'chart bars need a title text equivalent')
+  assert.ok(page.includes('tabIndex'), 'chart rows must be keyboard focusable')
+  assert.ok(page.includes("role: 'img'") || page.includes("role: 'group'"), 'chart needs an accessible container role')
+  // Polling must be gated by the enabled flag.
+  assert.ok(page.includes('enabled'), 'page must react to the enabled flag')
+  assert.ok(page.includes('setInterval'), 'auto refresh must exist')
+  assert.ok(page.includes('clearInterval'), 'auto refresh must be cleaned up')
+  // Host theme tokens only: no private palette, no --dsw-static-*, no dark branch.
+  assert.ok(page.includes('--dsw-alias-state-business-primary'), 'bars must use the host business colour')
+  assert.ok(page.includes('--dsw-alias-label-secondary'), 'secondary text must use the host token')
+  assert.ok(page.includes('--dsw-alias-border-l2'), 'borders must use the host token')
+  assert.ok(!page.includes('--dsw-static-'), 'raw palette tokens are forbidden')
+  assert.ok(!page.includes('prefers-color-scheme'), 'no self-hosted dark branch')
+  // The host content column scrolls; the page must not take over height/overflow.
+  assert.ok(page.includes("padding: '8px 0'"), 'page root supplies its own padding only')
+  assert.ok(!page.includes("overflow: 'auto'"), 'page root must not own scrolling')
+  // No transport of its own: data goes through the kernel API helper only.
+  assert.ok(!page.includes('require('), 'page must not require host packages')
+  assert.ok(!page.includes('fetch('), 'page must not fetch directly')
+
+  const i18n = await readFile(path.join(root, 'src/client/i18n/usage.js'), 'utf8')
+  for (const key of ['usage.title', 'usage.caliberTotal', 'usage.caliberBilledInput', 'usage.empty', 'usage.failed', 'usage.since']) {
+    assert.ok(i18n.includes(`'${key}'`), `missing i18n key ${key}`)
+  }
+  const built = await readFile(path.join(root, 'client.js'), 'utf8').catch(() => '')
+  if (built.length > 0) assert.ok(built.includes('usage'), 'built client must include the usage page')
+})
+
+test('usage: every day key written by the module is a real local calendar day', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        s1: { createdAt: now, events: [routeEvent(0, 'p', 'm', localNoon(new Date(), -400)), callEvent(1, localNoon(new Date(), -400), { inputTokens: 1, outputTokens: 1 })] },
+      }),
+    },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+  const ledger = await readLedgerFile(env.ledgerPath)
+  for (const key of Object.keys(ledger.days)) assert.equal(isLocalDayKey(key), true, `invalid day key written: ${key}`)
+  // 400 days ago is outside the retention window and must not be kept.
+  assert.equal(Object.keys(ledger.days).includes(localDayKey(new Date(localNoon(new Date(), -400)))), false)
+})

@@ -1,0 +1,25 @@
+# dsh-agent-control-center bundle patch.
+#
+# Inserts exactly one row: this plugin. Everything the plugin needs is optional
+# at load time (the row never blocks a profile that lacks web services), and all
+# behaviour is configured through the row `config`.
+- insert:
+    - id: agent-control-center
+      name: 'dsh-agent-control-center'
+      config:
+        enabled: true
+        # Empty string means `$DSH_HOME/dsh-agent-control-center`.
+        storageDir: ''
+        # Session deletion stays hidden unless a host capability is proven
+        # (PROMPT-FINAL C1-8). This flag only allows the UI to *offer* it.
+        exposeDelete: false
+        # Backups kept per instruction file before the oldest is pruned.
+        maxBackups: 20
+        # Local-day retention window for the usage ledger (7..730).
+        usageRetentionDays: 180
+        # Cap on the number of sessions the usage ledger replays on cold start.
+        usageReplaySessions: 200
+        # Days of history the ledger replays on cold start.
+        usageReplayDays: 30
+        # Set false to disable the AI suggestion entry point entirely.
+        aiAnalysisEnabled: false

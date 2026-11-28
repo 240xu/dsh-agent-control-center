@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "agents-md-skeleton",
+  "category": "agents",
+  "title": {
+    "zh": "AGENTS.md 骨架",
+    "en": "AGENTS.md skeleton"
+  },
+  "description": {
+    "zh": "面向新项目的完整 AGENTS.md 起点：项目概览、常用命令、代码约定、完成标准。",
+    "en": "A complete starting AGENTS.md: overview, commands, conventions and done criteria."
+  },
+  "target": "AGENTS.md",
+  "tags": [
+    "agents-md",
+    "skeleton",
+    "onboarding"
+  ],
+  "variables": [
+    {
+      "name": "projectName",
+      "label": {
+        "zh": "项目名",
+        "en": "Project name"
+      },
+      "example": "my-service",
+      "required": true
+    },
+    {
+      "name": "projectPurpose",
+      "label": {
+        "zh": "项目用途（一句话）",
+        "en": "What the project does (one line)"
+      },
+      "example": "订单服务，对外提供 REST API",
+      "required": true
+    },
+    {
+      "name": "packageManager",
+      "label": {
+        "zh": "包管理器",
+        "en": "Package manager"
+      },
+      "default": "pnpm"
+    },
+    {
+      "name": "testCommand",
+      "label": {
+        "zh": "测试命令",
+        "en": "Test command"
+      },
+      "default": "pnpm test"
+    },
+    {
+      "name": "lintCommand",
+      "label": {
+        "zh": "静态检查命令",
+        "en": "Lint command"
+      },
+      "default": "pnpm run lint"
+    }
+  ],
+  "content": "# {{projectName}}\n\n> 生成日期：{{date}}。本文件是 Agent 的项目级长期记忆，保持精简、可执行。\n\n## 项目概览\n\n- 用途：{{projectPurpose}}\n- 技术栈：待补充（语言 / 框架 / 数据库）\n- 关键目录：`src/`（源码）、`tests/`（测试）、`docs/`（文档）\n\n## 常用命令\n\n| 目的 | 命令 |\n| --- | --- |\n| 安装依赖 | `{{packageManager}} install` |\n| 运行测试 | `{{testCommand}}` |\n| 静态检查 | `{{lintCommand}}` |\n| 本地启动 | 待补充 |\n\n## 代码约定\n\n- 改动前先读本文件与目标目录的最近提交，理解现状再动手。\n- 小步提交：一次只做一件事，提交信息说明「做了什么、为什么」。\n- 新增行为必须带测试；修 bug 先写能复现的失败测试。\n- 不提交密钥、令牌或本机绝对路径。\n- 公共接口变更同步更新 `docs/` 与 changelog。\n\n## 完成标准\n\n1. {{testCommand}} 通过。\n2. {{lintCommand}} 通过。\n3. 改动有对应测试或可复现的验证步骤。\n4. 没有遗留 TODO 未说明原因。\n\n## 需要人工确认的操作\n\n- 删除或重命名公共接口。\n- 修改数据库 schema 或迁移脚本。\n- 变更 CI / 发布配置。\n"
+}

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "convention-code-style",
+  "category": "convention",
+  "title": {
+    "zh": "项目约定片段（代码风格）",
+    "en": "Project convention snippet (code style)"
+  },
+  "description": {
+    "zh": "可追加到现有 AGENTS.md 的代码风格与提交约定，避免重复长文。",
+    "en": "Appendable code-style and commit conventions for an existing AGENTS.md."
+  },
+  "target": "AGENTS.md",
+  "tags": [
+    "convention",
+    "style",
+    "commit"
+  ],
+  "variables": [
+    {
+      "name": "language",
+      "label": {
+        "zh": "主语言",
+        "en": "Primary language"
+      },
+      "default": "TypeScript"
+    },
+    {
+      "name": "indent",
+      "label": {
+        "zh": "缩进",
+        "en": "Indent"
+      },
+      "default": "2 空格"
+    },
+    {
+      "name": "maxLineLength",
+      "label": {
+        "zh": "单行上限（字符）",
+        "en": "Max line length (chars)"
+      },
+      "default": "120"
+    },
+    {
+      "name": "commitStyle",
+      "label": {
+        "zh": "提交信息风格",
+        "en": "Commit message style"
+      },
+      "default": "Conventional Commits"
+    }
+  ],
+  "content": "## 代码风格（{{language}}）\n\n- 缩进：{{indent}}；单行不超过 {{maxLineLength}} 字符。\n- 命名：类型用 PascalCase，变量/函数用 camelCase，常量用 UPPER_SNAKE_CASE。\n- 一个函数只做一件事；超过 40 行先考虑拆分。\n- 错误信息要能定位问题，不吞异常、不空 catch。\n- 注释解释「为什么」，不复述「做了什么」。\n\n## 提交约定\n\n- 风格：{{commitStyle}}（`type(scope): summary`，body 说明动机与影响）。\n- 一个提交只包含一个逻辑变更；格式化改动单独提交。\n- 提交前本地跑测试与静态检查。\n"
+}

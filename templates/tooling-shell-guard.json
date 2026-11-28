@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "tooling-shell-guard",
+  "category": "tooling",
+  "title": {
+    "zh": "工具配置片段：命令安全边界",
+    "en": "Tooling snippet: shell safety rules"
+  },
+  "description": {
+    "zh": "约束 Agent 的 shell 工具使用：允许范围、必须确认的操作、日志留存。",
+    "en": "Constrain how the agent may use shell tools: allowed scope, confirmation-required actions, logging."
+  },
+  "target": "AGENTS.md",
+  "tags": [
+    "tooling",
+    "shell",
+    "safety"
+  ],
+  "variables": [
+    {
+      "name": "allowedCommands",
+      "label": {
+        "zh": "允许的命令前缀（逗号分隔）",
+        "en": "Allowed command prefixes (comma separated)"
+      },
+      "default": "pnpm, node, git status, git diff, rg"
+    },
+    {
+      "name": "confirmCommands",
+      "label": {
+        "zh": "必须确认的命令（逗号分隔）",
+        "en": "Commands requiring confirmation (comma separated)"
+      },
+      "default": "rm, git reset, git push, npm publish, docker"
+    },
+    {
+      "name": "workdir",
+      "label": {
+        "zh": "工作目录",
+        "en": "Working directory"
+      },
+      "example": "~/work/my-service"
+    }
+  ],
+  "content": "## 工具使用边界（shell）\n\n工作目录：`{{workdir}}`\n\n### 允许直接执行\n\n{{allowedCommands}}\n\n### 必须先获得用户确认\n\n{{confirmCommands}}\n\n### 规则\n\n- 命令只在自己负责的目录内执行；不使用 `cd ..` 越过工作目录。\n- 不使用会自伤的匹配（例如 `pkill -f` 直接写进程名），需要时用括号技巧。\n- 长命令加超时；输出过长时先截断再读。\n- 任何会改磁盘的命令执行前说明预期结果，执行后回报实际结果。\n- 失败命令不静默重试超过一次；失败原因写进回报。\n"
+}

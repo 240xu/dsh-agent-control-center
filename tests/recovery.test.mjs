@@ -1,0 +1,614 @@
+/**
+ * Recovery module contract: interruption detection is event-semantic and strictly
+ * read-only. Synthetic event sequences cover the host's real crash-repair shapes
+ * (`TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED`, `turn/end { kind:'interrupted' }`)
+ * so no test touches a real session.
+ */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { test } from 'node:test'
+import { createCore, normalizeConfig } from '../lib/core/index.js'
+import createRecoveryModule from '../lib/modules/i-recovery.js'
+import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
+
+const T0 = 1_795_000_000_000
+
+/** @param {string} type @param {number} seq @param {object} data @param {object} [extra] */
+function ev(type, seq, data, extra = {}) {
+  return { type, seq, time: T0 + seq * 100, data, ...extra }
+}
+
+/** @param {number} seq @param {string} text */
+function userMessage(seq, text) {
+  return ev('user/message', seq, {
+    id: `user-${seq}`,
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+}
+
+/** @param {number} seq @param {string} [text] */
+function injectedUserMessage(seq, text) {
+  return ev('user/message', seq, {
+    id: `inject-${seq}`,
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'agent-instructions', form: 'instructions' },
+  }, { surfaceOp: 'append' })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step */
+function turnStart(seq, turn = 1) {
+  return ev('turn/start', seq, { turn })
+}
+
+/** @param {number} seq @param {number} turn */
+function turnEnd(seq, turn = 1, kind = 'completed') {
+  return ev('turn/end', seq, { turn, reason: { kind } })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step */
+function stepStart(seq, turn = 1, step = 1) {
+  return ev('step/start', seq, { turn, step })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step */
+function stepEnd(seq, turn = 1, step = 1) {
+  return ev('step/end', seq, { turn, step })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step @param {string} callId @param {string} name */
+function assistantToolCall(seq, turn, step, callId, name) {
+  return ev('assistant/message', seq, {
+    turn,
+    step,
+    message: {
+      id: `assistant-${seq}`,
+      role: 'assistant',
+      content: [{ type: 'tool-call', id: callId, name, arguments: '{}' }],
+      source: { kind: 'model', provider: 'test-provider', model: 'test-model' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step @param {string} callId @param {string} name */
+function toolCall(seq, turn, step, callId, name) {
+  return ev('tool/call', seq, { turn, step, callId, name, arguments: '{}' })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step @param {string} callId @param {boolean} [isError] */
+function toolResult(seq, turn, step, callId, isError = false) {
+  return ev('tool/result', seq, {
+    turn,
+    step,
+    message: {
+      id: `result-${seq}`,
+      role: 'tool',
+      toolCallId: callId,
+      isError,
+      source: { kind: 'tool', callId },
+      content: [{ type: 'text', text: isError ? 'tool failed' : 'tool ok' }],
+    },
+  }, { surfaceOp: 'append', sourceEventSeqs: [seq - 1] })
+}
+
+/** @param {number} seq @param {number} turn @param {number} step @param {string} callId @param {string} code */
+function syntheticUnknownResult(seq, turn, step, callId, code = 'TOOL_OUTCOME_UNKNOWN') {
+  return ev('tool/result', seq, {
+    turn,
+    step,
+    message: {
+      id: `interrupted-tool-result-${callId}-${seq}`,
+      role: 'tool',
+      toolCallId: callId,
+      isError: true,
+      source: { kind: 'tool', callId },
+      content: [{ type: 'text', text: 'The tool call was interrupted ... outcome is unknown.' }],
+    },
+    error: { name: code === 'TOOL_NOT_STARTED' ? 'ToolNotStartedError' : 'ToolOutcomeUnknownError', code },
+  }, { surfaceOp: 'append', sourceEventSeqs: [seq - 1] })
+}
+
+/** @param {number} seq @param {string} title */
+function titleEvent(seq, title) {
+  return ev('session/title', seq, { title, messageSeqs: [], source: { kind: 'fallback' } })
+}
+
+/** @param {string} id @param {Record<string, unknown>} [extra] */
+function header(id, extra = {}) {
+  return { id, createdAt: T0, ...extra }
+}
+
+/** @param {string} id @param {{ live?: boolean, persisted?: boolean, cwd?: string }} [options] */
+function sessionRecord(id, options = {}) {
+  return { header: header(id, options.cwd === undefined ? {} : { cwd: options.cwd }), live: options.live === true, persisted: options.persisted !== false }
+}
+
+/**
+ * A fake `sessionQuery` with the two methods this module uses.
+ * @param {Array<{ record: object, events: any[] }>} sessions
+ * @param {{ readThrows?: Set<string>, listThrows?: boolean }} [options]
+ */
+function fakeSessionQuery(sessions, options = {}) {
+  const byId = new Map(sessions.map((session) => [session.record.header.id, session]))
+  return {
+    async listSessions() {
+      if (options.listThrows === true) throw new Error('session listing exploded')
+      return sessions.map((session) => session.record)
+    },
+    async readSession(sessionId) {
+      if (options.readThrows !== undefined && options.readThrows.has(sessionId)) {
+        const error = new Error(`cannot read ${sessionId}`)
+        error.code = 'SESSION_QUERY_CORRUPT_SESSION'
+        throw error
+      }
+      const session = byId.get(sessionId)
+      if (session === undefined) {
+        const error = new Error(`missing ${sessionId}`)
+        error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'
+        throw error
+      }
+      return { session: session.record.header, inheritedEventCount: 0, events: session.events }
+    },
+  }
+}
+
+/** A fake `agents` service exposing only the read-only liveness probe. */
+function fakeAgents(statusById) {
+  return {
+    get(sessionId) {
+      const status = statusById[sessionId]
+      return status === undefined ? undefined : { status }
+    },
+  }
+}
+
+/**
+ * @param {string} home
+ * @param {Record<string, unknown>} services
+ */
+async function buildModule(home, services) {
+  const ctx = fakeCtx({ services })
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') }))
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  return { core, module: createRecoveryModule(core) }
+}
+
+/** @param {any[]} events */
+function eventsTime(events) {
+  return new Date(events[events.length - 1].time).toISOString()
+}
+
+test('recovery: a balanced, completed final turn is not a candidate', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '请修一下构建'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_1', 'bash'),
+    toolCall(4, 1, 1, 'call_1', 'bash'),
+    toolResult(5, 1, 1, 'call_1'),
+    stepEnd(6),
+    turnEnd(7),
+    titleEvent(8, '正常会话'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-normal'), events }]),
+    agents: fakeAgents({}),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.available, true)
+  assert.equal(result.scanned, 1)
+  assert.equal(result.candidateCount, 0)
+  assert.deepEqual(result.candidates, [])
+  assert.equal(result.capabilities.scan.available, true)
+  assert.equal(result.capabilities.scan.method, 'readSession')
+  assert.equal(result.policy.autoResume, false)
+  assert.equal(result.policy.writesSessionLog, false)
+  assert.equal(result.audit.recorded, true)
+})
+
+test('recovery: a missing turn/end is reported as a stalled live turn', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '继续'),
+    stepStart(2),
+    toolCall(3, 1, 1, 'call_2', 'edit'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-open', { live: true }), events }]),
+    agents: fakeAgents({ 's-open': 'idle' }),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 1)
+  const candidate = result.candidates[0]
+  assert.equal(candidate.sessionId, 's-open')
+  assert.equal(candidate.live, true)
+  assert.equal(candidate.confidence, 'medium')
+  assert.equal(candidate.recommendation, 'check-stalled-turn')
+  assert.equal(candidate.interruptedAt, eventsTime(events))
+  assert.equal(candidate.lastEvent.type, 'tool/call')
+  assert.ok(candidate.signals.includes('turn-open'))
+  assert.ok(candidate.signals.includes('step-open'))
+  assert.deepEqual(candidate.tools, [{ name: 'edit', count: 1 }])
+  assert.equal(candidate.toolsSource, 'pending')
+  assert.equal(candidate.pendingCallCount, 1)
+  assert.equal(candidate.lastUserMessage.text, '继续')
+  assert.ok(candidate.evidence.some((item) => item.kind === 'turn-open' && item.type === 'turn/start'))
+  assert.ok(candidate.evidence.some((item) => item.kind === 'tool-pending' && item.tool === 'edit'))
+  assert.ok(candidate.suggestion.length > 0)
+  assert.equal(result.active.length, 0)
+})
+
+test('recovery: a session whose Agent is running is active, not interrupted', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [turnStart(0), userMessage(1, '跑一下测试'), stepStart(2)]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-live', { live: true }), events }]),
+    agents: fakeAgents({ 's-live': 'running' }),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 0)
+  assert.equal(result.active.length, 1)
+  assert.equal(result.active[0].sessionId, 's-live')
+  assert.equal(result.active[0].status, 'running')
+  assert.equal(result.active[0].turn, 1)
+})
+
+test('recovery: a missing Agent service leaves liveness unknown but still reports the open turn', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [turnStart(0), userMessage(1, 'x'), stepStart(2)]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-unknown'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 1)
+  assert.equal(result.candidates[0].liveness, 'unknown')
+  assert.ok(result.candidates[0].signals.includes('turn-open'))
+})
+
+test('recovery: a host-repaired interrupted turn with TOOL_OUTCOME_UNKNOWN is reported', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '升级部署'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_x', 'bash'),
+    toolCall(4, 1, 1, 'call_x', 'bash'),
+    syntheticUnknownResult(5, 1, 1, 'call_x'),
+    stepEnd(6),
+    turnEnd(7, 1, 'interrupted'),
+    titleEvent(8, '部署会话'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-crashed', { persisted: true }), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 1)
+  const candidate = result.candidates[0]
+  assert.equal(candidate.title, '部署会话')
+  assert.equal(candidate.confidence, 'high')
+  assert.equal(candidate.recommendation, 'continue-in-native-ui')
+  assert.equal(candidate.lastTurnEndReason, 'interrupted')
+  assert.equal(candidate.interruptedAt, eventsTime(events))
+  assert.ok(candidate.signals.includes('turn-interrupted'))
+  assert.ok(candidate.signals.includes('tool-outcome-unknown'))
+  assert.equal(candidate.unknownCallCount, 1)
+  assert.deepEqual(candidate.tools, [{ name: 'bash', count: 1 }])
+  assert.equal(candidate.toolsSource, 'unknown-outcome')
+  assert.ok(candidate.evidence.some((item) => item.kind === 'turn-interrupted' && item.seq === 7))
+  const outcomeEvidence = candidate.evidence.find((item) => item.kind === 'tool-outcome-unknown')
+  assert.equal(outcomeEvidence.seq, 5)
+  assert.equal(outcomeEvidence.code, 'TOOL_OUTCOME_UNKNOWN')
+  assert.ok(candidate.suggestion.includes('bash'))
+  assert.ok(candidate.suggestion.includes('原生会话界面'))
+})
+
+test('recovery: TOOL_NOT_STARTED resolves the tool name from the assistant request', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '读文件'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_y', 'read'),
+    syntheticUnknownResult(4, 1, 1, 'call_y', 'TOOL_NOT_STARTED'),
+    stepEnd(5),
+    turnEnd(6, 1, 'interrupted'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-not-started'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  const candidate = result.candidates[0]
+  assert.equal(candidate.unknownCallCount, 1)
+  assert.deepEqual(candidate.tools, [{ name: 'read', count: 1 }])
+  assert.ok(candidate.signals.includes('tool-not-started'))
+  assert.equal(candidate.evidence.some((item) => item.kind === 'tool-not-started'), true)
+})
+
+test('recovery: forked closers are inherited history, never an interruption', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, 'branch'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_f', 'bash'),
+    toolCall(4, 1, 1, 'call_f', 'bash'),
+    syntheticUnknownResult(5, 1, 1, 'call_f'),
+    stepEnd(6),
+    turnEnd(7, 1, 'forked'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-fork'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 0)
+})
+
+test('recovery: an old repaired turn that was continued is not reported again', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    // turn 1 crashed, repaired, then the session continued with a completed turn 2.
+    turnStart(0, 1),
+    userMessage(1, '第一次'),
+    stepStart(2, 1, 1),
+    assistantToolCall(3, 1, 1, 'call_old', 'bash'),
+    toolCall(4, 1, 1, 'call_old', 'bash'),
+    syntheticUnknownResult(5, 1, 1, 'call_old'),
+    stepEnd(6, 1, 1),
+    turnEnd(7, 1, 'interrupted'),
+    turnStart(8, 2),
+    userMessage(9, '继续'),
+    stepStart(10, 2, 1),
+    stepEnd(11, 2, 1),
+    turnEnd(12, 2, 'completed'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-continued'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 0)
+})
+
+test('recovery: unknown results inside the final turn are reported even without an interrupted close', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, 'check'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_z', 'grep'),
+    toolCall(4, 1, 1, 'call_z', 'grep'),
+    syntheticUnknownResult(5, 1, 1, 'call_z'),
+    stepEnd(6),
+    turnEnd(7, 1, 'error'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-error'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.candidateCount, 1)
+  assert.equal(result.candidates[0].recommendation, 'verify-tool-outcome')
+  assert.equal(result.candidates[0].confidence, 'medium')
+})
+
+test('recovery: an empty session log is not a candidate', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-empty'), events: [] }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.scanned, 1)
+  assert.equal(result.candidateCount, 0)
+})
+
+test('recovery: one unreadable session degrades to errors[] and other results survive', async (t) => {
+  const home = await makeTempHome(t)
+  const broken = [turnStart(0)]
+  const repaired = [
+    turnStart(0),
+    stepStart(1),
+    stepEnd(2),
+    turnEnd(3, 1, 'interrupted'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery(
+      [
+        { record: sessionRecord('s-broken'), events: broken },
+        { record: sessionRecord('s-repaired'), events: repaired },
+      ],
+      { readThrows: new Set(['s-broken']) },
+    ),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.errors[0].sessionId, 's-broken')
+  assert.equal(result.errors[0].code, 'SESSION_QUERY_CORRUPT_SESSION')
+  assert.equal(result.scanned, 1)
+  assert.equal(result.candidateCount, 1)
+  assert.equal(result.candidates[0].sessionId, 's-repaired')
+})
+
+test('recovery: a failing listSessions returns unavailable instead of throwing', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([], { listThrows: true }),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.available, false)
+  assert.match(result.reason, /读取会话列表失败/)
+  assert.match(result.hint, /session listing exploded/)
+  assert.equal(result.audit.recorded, false)
+})
+
+test('recovery: a missing sessionQuery is unavailable with an alternative, never a fake zero', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {})
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.available, false)
+  assert.match(result.reason, /sessionQuery/)
+  assert.ok(module.probe().state === 'BLOCKED')
+  const summary = await module.methods['recovery.summary']()
+  assert.equal(summary.available, false)
+  assert.equal(summary.candidates.available, false)
+  assert.equal(summary.candidates.value, undefined)
+  assert.equal(summary.resume.autoResume, false)
+})
+
+test('recovery: inspectSession is used when readSession is absent', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [turnStart(0), userMessage(1, 'x'), stepStart(2), stepEnd(3), turnEnd(4, 1, 'interrupted')]
+  const inspectOnly = {
+    async listSessions() {
+      return [sessionRecord('s-inspect')]
+    },
+    async inspectSession(sessionId, read) {
+      assert.equal(sessionId, 's-inspect')
+      return read({ header: header('s-inspect'), inheritedEventCount: 0, snapshotEvents: () => events })
+    },
+  }
+  const { module } = await buildModule(home, { sessionQuery: inspectOnly })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.capabilities.scan.method, 'inspectSession')
+  assert.equal(result.candidateCount, 1)
+  assert.equal(result.candidates[0].sessionId, 's-inspect')
+})
+
+test('recovery: limit truncates the scan and reports totals', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = ['s-1', 's-2', 's-3'].map((id) => ({ record: sessionRecord(id), events: [turnStart(0), turnEnd(1)] }))
+  const { module } = await buildModule(home, { sessionQuery: fakeSessionQuery(sessions) })
+  const result = await module.methods['recovery.scan']({ limit: 1 })
+  assert.equal(result.total, 3)
+  assert.equal(result.scanned, 1)
+  assert.equal(result.limit, 1)
+  assert.equal(result.truncated, true)
+})
+
+test('recovery: rejects prototype-pollution parameter names', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s'), events: [] }]),
+  })
+  await assert.rejects(() => module.methods['recovery.scan'](JSON.parse('{"__proto__":1}')), (error) => {
+    assert.equal(error.code, 'bad_request')
+    return true
+  })
+  await assert.rejects(() => module.methods['recovery.scan']({ limit: 0 }), (error) => {
+    assert.equal(error.code, 'bad_request')
+    return true
+  })
+})
+
+test('recovery: the last user prompt is preferred over injected context, redacted and bounded', async (t) => {
+  const home = await makeTempHome(t)
+  const longText = `请检查 sk-abcdefgh12345678 这个令牌 ${'很长的内容'.repeat(80)}`
+  const events = [
+    turnStart(0),
+    userMessage(1, '旧的用户消息'),
+    injectedUserMessage(2, '<system-reminder>workspace instructions</system-reminder>'),
+    userMessage(3, longText),
+    injectedUserMessage(4, 'later injected context'),
+    stepStart(5),
+    stepEnd(6),
+    turnEnd(7, 1, 'interrupted'),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-redact'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  const message = result.candidates[0].lastUserMessage
+  assert.equal(message.source, 'user')
+  assert.ok(message.text.length <= 200)
+  assert.ok(message.text.includes('[redacted]'))
+  assert.equal(message.text.includes('sk-abcdefgh12345678'), false)
+})
+
+test('recovery: the latest session/title wins and evidence is capped', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [turnStart(0), userMessage(1, 'x'), titleEvent(2, '旧标题'), titleEvent(3, '新标题'), stepStart(4)]
+  for (let index = 0; index < 13; index += 1) {
+    const base = 5 + index * 3
+    const callId = `call_${index}`
+    events.push(assistantToolCall(base, 1, 1, callId, 'bash'))
+    events.push(toolCall(base + 1, 1, 1, callId, 'bash'))
+    events.push(syntheticUnknownResult(base + 2, 1, 1, callId))
+  }
+  events.push(ev('step/end', 50, { turn: 1, step: 1 }))
+  events.push(turnEnd(51, 1, 'interrupted'))
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-capped'), events }]),
+  })
+  const result = await module.methods['recovery.scan']({})
+  const candidate = result.candidates[0]
+  assert.equal(candidate.title, '新标题')
+  assert.equal(candidate.unknownCallCount, 13)
+  assert.deepEqual(candidate.tools, [{ name: 'bash', count: 13 }])
+  assert.equal(candidate.evidence.length, 12)
+  assert.ok(candidate.evidenceTruncated >= 1)
+})
+
+test('recovery: summary reports a real candidate count, resume capability and audit without session bodies', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [turnStart(0), userMessage(1, '机密提示词不要进审计'), stepStart(2), stepEnd(3), turnEnd(4, 1, 'interrupted')]
+  const { core, module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-summary'), events }]),
+    agents: { get: () => undefined, resume: async () => { throw new Error('must never be called') } },
+  })
+  const summary = await module.methods['recovery.summary']()
+  assert.equal(summary.available, true)
+  assert.deepEqual(summary.candidates, { available: true, value: 1 })
+  assert.equal(summary.resume.available, true)
+  assert.equal(summary.resume.hostApi, 'agents.resume')
+  assert.equal(summary.resume.autoResume, false)
+  assert.equal(summary.lastScan.scanned, 1)
+  // A second summary reuses the recent scan instead of rescanning.
+  const again = await module.methods['recovery.summary']()
+  assert.equal(again.lastScan.scanned, 1)
+  const audit = await module.methods['recovery.audit']({ limit: 10 })
+  assert.equal(audit.available, true)
+  assert.equal(audit.entries.length, 1)
+  assert.equal(audit.entries[0].op, 'recovery.scan')
+  const auditText = await readFile(core.storage.paths.audit, 'utf8')
+  assert.equal(auditText.includes('机密提示词'), false)
+  assert.equal(auditText.includes('s-summary'), false)
+})
+
+test('recovery: audit returns only recovery records and tolerates a missing file', async (t) => {
+  const home = await makeTempHome(t)
+  const { core, module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-audit'), events: [] }]),
+  })
+  const empty = await module.methods['recovery.audit']({})
+  assert.equal(empty.available, true)
+  assert.deepEqual(empty.entries, [])
+  await core.storage.audit({ op: 'startup', result: 'ok' })
+  await module.methods['recovery.scan']({})
+  const audit = await module.methods['recovery.audit']({})
+  assert.equal(audit.entries.length, 1)
+  assert.equal(audit.entries[0].op, 'recovery.scan')
+})
+
+test('recovery: every Host method is namespaced and the module policy forbids writes', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {})
+  assert.equal(module.id, 'recovery')
+  assert.equal(module.title, 'nav.recovery')
+  assert.deepEqual(module.requires, ['sessionQuery'])
+  for (const name of Object.keys(module.methods)) assert.ok(name.startsWith('recovery.'), name)
+  for (const method of ['recovery.scan', 'recovery.summary', 'recovery.audit']) assert.equal(typeof module.methods[method], 'function')
+  assert.equal(module.probe().state, 'BLOCKED')
+})
+
+test('recovery: the module source never calls a resident write or resume surface', async () => {
+  const source = await readFile(path.resolve(import.meta.dirname, '..', 'lib', 'modules', 'i-recovery.js'), 'utf8')
+  for (const forbidden of ['.resume(', '.append(', '.flush(', 'sessionPersistence', 'workspaceRegistry', 'workspaceController', '.delete(', 'injectSession', 'sessions.get(']) {
+    assert.equal(source.includes(forbidden), false, `i-recovery.js must not contain ${forbidden}`)
+  }
+  // The only host writes this module performs are audit appends to its own store.
+  assert.ok(source.includes('core.storage.audit('))
+  assert.ok(source.includes("service('sessionQuery')"))
+})

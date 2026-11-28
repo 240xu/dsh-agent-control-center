@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+/**
+ * Static contract self-check for the plugin source tree: file presence, no
+ * forbidden client capabilities, i18n parity, and the module manifest.
+ * Prints a report and exits non-zero when a hard rule is violated.
+ * @module dsh-agent-control-center/scripts/verify
+ */
+import { readdir, readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+
+const ROOT = path.resolve(import.meta.dirname, '..')
+const problems = []
+const notes = []
+
+/** @param {string} relative */
+async function exists(relative) {
+  try {
+    await stat(path.join(ROOT, relative))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** @param {string} relative @returns {Promise<string>} */
+async function text(relative) {
+  return readFile(path.join(ROOT, relative), 'utf8')
+}
+
+/** Client-loaders seed modules: the only specifiers a plugin bundle may require. */
+const ALLOWED_REQUIRES = new Set([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  'zod',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+])
+
+/** Strip block and line comments so prose never trips a source gate. */
+function stripComments(source) {
+  let out = ''
+  let index = 0
+  let mode = 'code'
+  while (index < source.length) {
+    const two = source.slice(index, index + 2)
+    if (mode === 'code') {
+      if (two === '/*') { mode = 'block'; index += 2; continue }
+      if (two === '//') { mode = 'line'; index += 2; continue }
+      out += source[index]
+      index += 1
+      continue
+    }
+    if (mode === 'block') {
+      if (two === '*/') { mode = 'code'; index += 2; continue }
+      index += 1
+      continue
+    }
+    if (source[index] === '\n') { mode = 'code'; out += '\n' }
+    index += 1
+  }
+  return out
+}
+
+const REQUIRED = [
+  'package.json',
+  'cordis.patch.yml',
+  'index.js',
+  'client.js',
+  'icon.svg',
+  'locale/zh.json',
+  'locale/en.json',
+  'lib/core/index.js',
+  'lib/core/http.js',
+  'lib/core/registry.js',
+  'lib/core/store.js',
+  'lib/core/atomic.js',
+  'lib/core/paths.js',
+  'lib/core/caps.js',
+  'lib/core/errors.js',
+  'lib/core/util.js',
+  'scripts/build-client.mjs',
+  'src/client/kernel.js',
+  'src/client/app.js',
+  'src/client/i18n/common.js',
+]
+for (const relative of REQUIRED) {
+  if (!(await exists(relative))) problems.push(`missing required file: ${relative}`)
+}
+
+const MODULES = [
+  ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
+  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/tools.js', 'src/client/i18n/tools.js', 'tests/tools.test.mjs'],
+  ['sessions', 'lib/modules/c-sessions.js', 'src/client/pages/sessions.js', 'src/client/i18n/sessions.js', 'tests/sessions.test.mjs'],
+  ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
+  ['meta', 'lib/modules/e-meta.js', 'src/client/pages/meta.js', 'src/client/i18n/meta.js', 'tests/meta.test.mjs'],
+  ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
+  ['templates', 'lib/modules/g-templates.js', 'src/client/pages/templates.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
+  ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
+  ['recovery', 'lib/modules/i-recovery.js', 'src/client/pages/recovery.js', 'src/client/i18n/recovery.js', 'tests/recovery.test.mjs'],
+]
+
+const present = []
+for (const [id, host, page, i18n, test] of MODULES) {
+  const files = { host: await exists(host), page: await exists(page), i18n: await exists(i18n), test: await exists(test) }
+  const done = files.host && files.page && files.i18n && files.test
+  present.push({ id, ...files, done })
+  if (!done) notes.push(`module ${id}: ${Object.entries(files).filter(([, value]) => !value).map(([key]) => key).join(', ')} incomplete`)
+}
+
+if (await exists('client.js')) {
+  const client = await text('client.js')
+  if (!client.includes('window.__ModuleLoader__.load(')) problems.push('client.js: missing __ModuleLoader__.load registration')
+  if (!client.includes('"dsh-agent-control-center"')) problems.push('client.js: module id mismatch')
+  const code = stripComments(client)
+  const requires = [...code.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((match) => match[1])
+  for (const specifier of new Set(requires)) {
+    if (!ALLOWED_REQUIRES.has(specifier)) problems.push(`client.js: forbidden external require('${specifier}')`)
+  }
+  // A plugin must not reach into other plugins' DOM or replace the application.
+  // (Native `Modal` portals itself; we never call document.body directly.)
+  for (const forbidden of ['document.body', 'document.querySelector', 'eval(', 'new Function']) {
+    if (code.includes(forbidden)) problems.push(`client.js: forbidden pattern "${forbidden}"`)
+  }
+  const imports = client.split('\n').filter((line) => /^\s*(import|export)\b/.test(line))
+  if (imports.length > 0) problems.push(`client.js: ESM import/export leaked into the bundle (${imports.length} lines)`)
+}
+
+if (await exists('index.js')) {
+  const index = await text('index.js')
+  for (const token of ["export const name", 'export function apply', 'createHttp', 'createRegistry', 'webServer']) {
+    if (!index.includes(token)) problems.push(`index.js: missing "${token}"`)
+  }
+}
+
+if (await exists('package.json')) {
+  const pkg = JSON.parse(await text('package.json'))
+  if (pkg.name !== 'dsh-agent-control-center') problems.push('package.json: name must be dsh-agent-control-center')
+  if (pkg.dsh?.client?.platform !== 'web') problems.push('package.json: dsh.client.platform must be web')
+  if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml') problems.push('package.json: dsh.bundle.patch must point at cordis.patch.yml')
+  if (!pkg.exports?.['./client']) problems.push('package.json: exports["./client"] missing')
+}
+
+process.stdout.write(`modules: ${present.map((entry) => `${entry.id}:${entry.done ? 'ready' : 'incomplete'}`).join(' ')}\n`)
+for (const note of notes) process.stdout.write(`note: ${note}\n`)
+if (problems.length > 0) {
+  for (const problem of problems) process.stderr.write(`ERROR ${problem}\n`)
+  process.exit(1)
+}
+process.stdout.write('verify: ok\n')
