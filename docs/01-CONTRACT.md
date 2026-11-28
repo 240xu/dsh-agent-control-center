@@ -39,7 +39,7 @@ dsh-agent-control-center/
 | HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.1.0` |
+| 版本 | `0.2.0` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（照抄，勿改语义）：
@@ -103,7 +103,7 @@ ctx.inject(['connection', 'webServer'], (routeCtx) => {
 
 | 项 | 规则 |
 |---|---|
-| `GET <PREFIX>/health` | 200，`{ok:true,value:{version,capabilities:{...},modules:[...]}}` |
+| `GET <PREFIX>/health` | 200，`{ok:true,value:{version,compat:{...},capabilities:{...},modules:[...]}}`；`compat` 为兼容层结论：`{status:'ready'\|'detecting', level:'full'\|'degraded'\|'unsupported'\|'unknown', version, versionSource, versionKnown, tested, readOnly, limits, reasons[]}` |
 | `POST <PREFIX>/api` | 唯一写/读通道，body `{method:string, params?:object}` |
 | Content-Type | 必须含 `application/json`，否则 415 |
 | body 上限 | 1 MiB（超限 413） |
@@ -116,6 +116,7 @@ ctx.inject(['connection', 'webServer'], (routeCtx) => {
 
 - 所有 handler 返回**纯 JSON 可序列化值**；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
 - handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（`perm` 见 §3.3）。
+- **只读写闸**：`compat.readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save/restore`、`sessions.archive/unarchive`、`templates.apply/create/update/delete/import`、`meta.importApply`、`diagnostics.fix`）返回 403 `forbidden`；插件自有存储的只读页面不受影响。
 
 ### 2.3 方法命名
 

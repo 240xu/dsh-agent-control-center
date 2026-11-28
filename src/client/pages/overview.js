@@ -67,7 +67,7 @@
         className: `acc-card acc-stat${available ? '' : ' acc-stat-unavailable'}`,
         onClick: props.onOpen,
         title: available ? openLabel : `${reason}${hint ? ` · ${hint}` : ''}`,
-        'aria-label': `${props.label}：${value}${available ? '' : `（${props.t('common.unavailable')}: ${reason}）`}${openLabel ? ` — ${openLabel}` : ''}`,
+        'aria-label': `${props.label}: ${value}${available ? '' : ` (${props.t('common.unavailable')}: ${reason})`}${openLabel ? ` - ${openLabel}` : ''}`,
       },
       h('span', { className: 'acc-stat-label' }, props.label),
       h('span', { className: 'acc-stat-value' }, value),
@@ -109,7 +109,7 @@
           'div',
           { key: 'diag', className: 'acc-row' },
           h(C.Badge, { tone: diagnostics.error > 0 ? 'danger' : 'warn' }, t('overview.attentionDiagnostics', { errors: diagnostics.error, warnings: diagnostics.warn })),
-          h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('overview.viewDiagnostics')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics'), ariaLabel: t('overview.attentionDiagnosticsCta') }, t('overview.viewDiagnostics')),
         ),
       )
     }
@@ -182,7 +182,7 @@
           subtitle: `${String(environment.platform || '')} · Node ${String(environment.node || '')}`,
           actions: [
             generatedAt ? h('span', { key: 'at', className: 'acc-muted' }, t('overview.generatedAt', { time: generatedAt })) : null,
-            h(C.Btn, { key: 'refresh', onClick: reload, title: t('common.refresh') }, t('common.refresh')),
+            h(C.Btn, { key: 'refresh', onClick: reload, title: t('overview.refreshAll'), ariaLabel: t('overview.refreshAll') }, t('common.refresh')),
           ],
         },
         h(C.KeyValues, {
@@ -275,8 +275,10 @@
                   h(
                     'span',
                     { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.detail || '') },
-                    `${t('overview.methodsValue', { count: row.methodCount })}${row.detail ? ` · ${String(row.detail)}` : ''}`,
+                    t('overview.methodsValue', { count: row.methodCount }),
                   ),
+                  row.detail ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, #81858c)' } }, ACC.l10n.host(`overview.moduleDetail.${row.id}`, row.detail)) : null,
+                  row.detail ? ACC.l10n.raw(t('overview.rawHostText'), row.detail) : null,
                 ),
             },
             {
@@ -288,7 +290,17 @@
               key: 'open',
               label: '',
               align: 'right',
-              render: (row) => h(C.Btn, { tone: 'ghost', onClick: () => navigate(row.id), title: t('overview.openPage', { page: t(row.titleKey) }) }, t('overview.open')),
+              render: (row) =>
+                h(
+                  C.Btn,
+                  {
+                    tone: 'ghost',
+                    onClick: () => navigate(row.id),
+                    title: t('overview.openPage', { page: t(row.titleKey) }),
+                    ariaLabel: t('overview.openPage', { page: t(row.titleKey) }),
+                  },
+                  t('overview.open'),
+                ),
             },
           ],
           rows: modules,

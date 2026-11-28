@@ -14,6 +14,50 @@
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
   const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '260px' }
 
+  /** Host prose is folded in the English UI; ASCII host text stays inline. */
+  function hostInline(text, t, mappingKey) {
+    const raw = text === null || text === undefined ? '' : String(text)
+    if (raw.length === 0) return ''
+    if (mappingKey !== undefined) {
+      const mapped = ACC.l10n.host(mappingKey, raw)
+      if (mapped.length > 0) return mapped
+    }
+    if (ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(raw)) return ''
+    return raw
+  }
+
+  /** @param {{ text: unknown, t: Function }} props */
+  function RawFold(props) {
+    return ACC.l10n.raw(props.t('tools.rawHostText'), props.text)
+  }
+
+  /** Collapsed explanation block so the inventory stays on the first screen. */
+  function InfoPanel(props) {
+    const [open, setOpen] = ACC.useState(false)
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: () => setOpen((value) => !value),
+          'aria-expanded': open,
+          style: { display: 'flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '11px', cursor: 'pointer', textAlign: 'left' },
+        },
+        h('span', { 'aria-hidden': 'true' }, open ? '▾' : '▸'),
+        h('span', { className: 'acc-muted' }, `${props.t('tools.aboutTitle')} - ${props.t('tools.aboutSummary')}`),
+      ),
+      open
+        ? h(
+            'ul',
+            { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #61666b)' } },
+            props.items.map((text, index) => h('li', { key: String(index) }, text)),
+          )
+        : null,
+    )
+  }
+
   /** @param {string} value @param {Function} t */
   function statusBadge(value, t) {
     const tone = value === 'yes' ? 'success' : value === 'no' ? 'neutral' : 'warn'
@@ -121,7 +165,7 @@
     const source = props.value || {}
     const tone = source.kind === 'mcp' ? 'info' : source.kind === 'global' ? 'neutral' : source.kind === 'scoped' ? 'warn' : 'neutral'
     const label = source.kind === 'mcp' ? `MCP${source.server ? ` · ${source.server}` : ''}` : source.kind === 'global' ? props.t('tools.sourceGlobal') : source.kind === 'scoped' ? props.t('tools.sourceScoped') : props.t('tools.sourceUnknown')
-    return h(C.Badge, { tone, title: String(source.basis || '') }, label)
+    return h(C.Badge, { tone, title: hostInline(source.basis, props.t) || undefined }, label)
   }
 
   /** @param {{ detail: any, t: Function, onClose: Function }} props */
@@ -163,7 +207,15 @@
       h(C.KeyValues, {
         items: [
           { label: t('tools.registeredWhere'), value: Array.isArray(detail.registeredWhere) && detail.registeredWhere.length > 0 ? detail.registeredWhere.join(', ') : '—' },
-          { label: t('tools.visibilityBasis'), value: String((detail.visibility && detail.visibility.basis) || '') },
+          {
+            label: t('tools.visibilityBasis'),
+            value: h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', null, hostInline(detail.visibility && detail.visibility.basis, t, 'tools.basisGeneric')),
+              h(RawFold, { text: detail.visibility && detail.visibility.basis, t }),
+            ),
+          },
           { label: t('tools.conditional'), value: detail.conditional === true ? t('tools.conditionalTool') : detail.conditional === false ? t('tools.unconditionalTool') : t('common.unknown') },
         ],
       }),
@@ -172,7 +224,7 @@
         : null,
       h('h4', { className: 'acc-section-title' }, t('tools.sectionDefinition')),
       definition.available === false
-        ? h(C.Notice, { tone: 'warn' }, String(definition.reason || ''))
+        ? h(C.Notice, { tone: 'warn' }, hostInline(definition.reason, t, 'tools.definitionUnavailable'), h(RawFold, { text: definition.reason, t }))
         : h(C.KeyValues, {
             items: [
               { label: t('tools.definitionComplete'), value: statusBadge(definition.definitionComplete === true ? 'yes' : 'no', t) },
@@ -189,7 +241,17 @@
         : h(C.Table, {
             columns: [
               { key: 'code', label: t('tools.issueCode'), render: (row) => h('span', { className: 'acc-mono' }, row.code) },
-              { key: 'message', label: t('tools.issueMessage'), render: (row) => h('span', { title: String(row.message || '') }, String(row.message || '')) },
+              {
+                key: 'message',
+                label: t('tools.issueMessage'),
+                render: (row) =>
+                  h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                    h('span', { title: String(row.message || '') }, hostInline(row.message, t, `tools.issue.${row.code}`)),
+                    h(RawFold, { text: row.message, t }),
+                  ),
+              },
             ],
             rows: issues,
             rowKey: 'code',
@@ -238,7 +300,7 @@
           ),
       h('h4', { className: 'acc-section-title' }, t('tools.sectionHistory')),
       history.available === false
-        ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}`)
+        ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${hostInline(history.reason, t, 'tools.historyUnavailableReason')}`, h(RawFold, { text: history.reason, t }))
         : h(
             'div',
             { style: STACK_STYLE },
@@ -257,10 +319,15 @@
               ],
             }),
             history.duration && history.duration.available === true
-              ? h(C.Notice, { tone: 'info' }, `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)} · ${String(history.duration.basis || '')}`)
+              ? h(
+                  C.Notice,
+                  { tone: 'info' },
+                  `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)}`,
+                  h(RawFold, { text: history.duration.basis, t }),
+                )
               : h(C.Notice, { tone: 'warn' }, String((history.duration && history.duration.reason) || t('tools.durationUnavailable'))),
             history.errorState && history.errorState.available === false
-              ? h(C.Notice, { tone: 'info' }, `${t('tools.historyNoErrorState')} ${String(history.errorState.reason || '')}`)
+              ? h(C.Notice, { tone: 'info' }, `${t('tools.historyNoErrorState')} ${hostInline(history.errorState.reason, t, 'tools.errorStateReason')}`, h(RawFold, { text: history.errorState.reason, t }))
               : null,
           ),
       history.available === false
@@ -302,8 +369,11 @@
                       h(
                         'div',
                         { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexWrap: 'wrap', gap: '6px' } },
-                        h('span', null, cluster.lastAt ? ACC.fmt.dateTime(cluster.lastAt) : '—'),
-                        cluster.example ? h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' }, title: String(cluster.example) }, String(cluster.example)) : null,
+                        h('span', null, cluster.lastAt ? ACC.l10n.dateTime(cluster.lastAt, t) : '—'),
+                        hostInline(cluster.example, t).length > 0
+                          ? h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' }, title: String(cluster.example) }, hostInline(cluster.example, t))
+                          : null,
+                        h(RawFold, { text: cluster.example, t }),
                       ),
                     ),
                   ),
@@ -316,6 +386,7 @@
                 text: samples.map((sample) => `${sample.at ? new Date(Number(sample.at)).toISOString() : ''}\t${sample.tool}\t${sample.summary}`).join('\n'),
                 t,
                 label: t('tools.copySamples'),
+                ariaLabel: t('tools.copySamplesAria'),
               }),
             ),
             h(C.Notice, { tone: 'info' }, t('tools.redactionNote')),
@@ -330,14 +401,22 @@
                         h(
                           'div',
                           { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
-                          h('span', { style: { fontSize: '11px' } }, row.at ? ACC.fmt.dateTime(row.at) : '—'),
+                          h('span', { style: { fontSize: '11px' } }, row.at ? ACC.l10n.dateTime(row.at, t) : '—'),
                           h('span', { className: 'acc-mono', style: { fontSize: '11px' } }, String(row.tool)),
                         ),
                     },
                     {
                       key: 'summary',
                       label: t('tools.sampleError'),
-                      render: (row) => h('span', { style: { maxWidth: '190px', display: 'inline-block' }, title: String(row.summary || '') }, String(row.summary || '')),
+                      render: (row) =>
+                        h(
+                          'div',
+                          { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                          hostInline(row.summary, t).length > 0
+                            ? h('span', { style: { maxWidth: '190px', display: 'inline-block' }, title: String(row.summary || '') }, hostInline(row.summary, t))
+                            : h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('tools.sampleFolded')),
+                          h(RawFold, { text: row.summary, t }),
+                        ),
                     },
                   ],
                   rows: samples,
@@ -376,9 +455,22 @@
     const [selected, setSelected] = ACC.useState('')
     const searchRef = ACC.useRef(null)
 
-    const list = ACC.useAsync((context) => ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true }, context), [days, agentId])
+    // One-shot bypass flags: the first load may use the cache, an explicit
+    // Refresh must see fresh host state.
+    const forceList = ACC.useRef(false)
+    const forceDetail = ACC.useRef(false)
+    const list = ACC.useAsync((context) => {
+      const refresh = forceList.current
+      forceList.current = false
+      return ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true, ...(refresh ? { refresh: true } : {}) }, context)
+    }, [days, agentId])
     const detail = ACC.useAsync(
-      (context) => (selected.length === 0 ? Promise.resolve(null) : ACC.api('tools.detail', { name: selected, days, agentId: agentId.length > 0 ? agentId : undefined }, context)),
+      (context) => {
+        if (selected.length === 0) return Promise.resolve(null)
+        const refresh = forceDetail.current
+        forceDetail.current = false
+        return ACC.api('tools.detail', { name: selected, days, agentId: agentId.length > 0 ? agentId : undefined, ...(refresh ? { refresh: true } : {}) }, context)
+      },
       [selected, days, agentId],
     )
 
@@ -432,7 +524,16 @@
         {
           title: t('tools.listTitle'),
           subtitle: t('tools.subtitle'),
-          actions: [h(C.Btn, { key: 'r', onClick: () => { list.reload(); if (selected.length > 0) detail.reload() } }, t('common.refresh'))],
+          actions: [h(C.Btn, {
+            key: 'r',
+            onClick: () => {
+              forceList.current = true
+              if (selected.length > 0) forceDetail.current = true
+              list.reload()
+              if (selected.length > 0) detail.reload()
+            },
+            ariaLabel: t('tools.refreshList'),
+          }, t('common.refresh'))],
         },
         h(
           'div',
@@ -505,12 +606,21 @@
             t('tools.layersSummary', { registered: registeredCount, visible: visibleCount, called: calledCount }),
           ),
         ),
-        h(C.Notice, { tone: 'info' }, t('tools.statusLegend')),
+        h(InfoPanel, { t, items: [t('tools.statusLegend'), t('tools.probeNotice'), t('tools.hostNotesFold')] }),
         history.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}${history.hint ? ` · ${history.hint}` : ''}`)
-          : history.empty === true
-            ? h(C.Notice, { tone: 'info' }, `${t('tools.historyEmpty')} · ${t('tools.scanned')} ${history.scannedSessions}`)
-            : h(C.Notice, { tone: 'info' }, `${t('tools.historyAvailable')} · ${t('tools.scanned')} ${history.scannedSessions} · ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} · ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` · ${t('tools.historyTruncated')}` : ''}`),
+          ? h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', null, `${t('tools.historyUnavailable')} ${hostInline(history.reason, t, 'tools.historyUnavailableReason')}`),
+              h(RawFold, { text: `${String(history.reason || '')}\n${String(history.hint || '')}`, t }),
+            )
+          : h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px' } },
+              history.empty === true
+                ? `${t('tools.historyEmpty')} - ${t('tools.scanned')} ${history.scannedSessions}`
+                : `${t('tools.historyAvailable')} - ${t('tools.scanned')} ${history.scannedSessions} - ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} - ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` - ${t('tools.historyTruncated')}` : ''}`,
+            ),
         filtered.length === 0
           ? h(C.Empty, {
               title: items.length === 0 ? t('tools.empty') : t('tools.filterEmpty'),
@@ -577,7 +687,14 @@
             ),
         h(C.Truncated, { truncated: data.truncated === true, label: `${t('tools.truncatedList')} · ${t('tools.registryCount')} ${registry.globalCount === undefined ? '' : registry.globalCount}` }),
         h('div', { className: 'acc-muted' }, t('tools.selectHint')),
-        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted' }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
+        Array.isArray(data.notes) && data.notes.length > 0
+          ? h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', null, t('tools.hostNotesFold')),
+              h(RawFold, { text: data.notes.join('\n'), t }),
+            )
+          : null,
       ),
       selected.length === 0
         ? null

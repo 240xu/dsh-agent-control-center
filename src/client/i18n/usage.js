@@ -2,6 +2,7 @@ ACC.addI18n({
   zh: {
     'nav.usage': '使用统计',
     'usage.title': '使用统计',
+    'usage.cardTitle': '用量概览',
     'usage.description': '从会话事件里的真实 token 用量聚合：本地日 → provider → model，重启与重复回放都不会重复计数。',
 
     'usage.switch': '统计开关',
@@ -90,10 +91,14 @@ ACC.addI18n({
     'usage.caliberToggle': '展开完整口径说明',
     'usage.consistencyWarn': '台账中有 {count} 个非法日期键已被忽略（可能是手工改坏或版本不匹配）。',
     'usage.toggleFailed': '切换统计开关失败',
+    'usage.sinceReasonGeneric': '宿主无法回放历史事件，统计从可回放的时间点开始。',
+    'usage.rawHostText': '宿主原始文本（英文界面下默认收起）',
+    'usage.refreshUsage': '刷新用量统计',
   },
   en: {
     'nav.usage': 'Usage',
     'usage.title': 'Usage',
+    'usage.cardTitle': 'Usage overview',
     'usage.description': 'Real token usage aggregated from session events: local day → provider → model, with no double counting across restarts or repeated replays.',
 
     'usage.switch': 'Collection switch',
@@ -182,5 +187,8 @@ ACC.addI18n({
     'usage.caliberToggle': 'Show the full accounting definition',
     'usage.consistencyWarn': '{count} invalid day keys in the ledger were ignored (hand-edited or written by another version).',
     'usage.toggleFailed': 'Failed to switch usage collection',
+    'usage.sinceReasonGeneric': 'The host cannot replay historical events, so statistics start at the first replayable point.',
+    'usage.rawHostText': 'Raw host text (collapsed in the English UI)',
+    'usage.refreshUsage': 'Refresh usage statistics',
   },
 })

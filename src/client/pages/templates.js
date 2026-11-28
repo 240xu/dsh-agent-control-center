@@ -13,6 +13,7 @@
   const DIFF_ADD_BG = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)'
   const DIFF_DEL_BG = 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 14%, transparent)'
   const DIFF_HUNK_BG = 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))'
+  const RAW_HOST_LABEL_KEY = 'templates.rawHostText'
 
   /** @returns {'zh' | 'en'} the language the host document declares */
   function currentLang() {
@@ -162,7 +163,7 @@
             'aria-invalid': missing ? 'true' : undefined,
             onChange: (event) => onChange(item.name, event.target.value),
           }),
-      missing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.varRequired')) : null,
+      missing ? h('span', { style: { fontSize: '11px', color: 'var(--acc-danger-text, #b42318)' } }, t('templates.varRequired')) : null,
     )
   }
 
@@ -312,7 +313,7 @@
             { label: 'ID', value: h('span', { className: 'acc-mono' }, data.id) },
             { label: t('templates.targetHint'), value: data.target ? h('span', { className: 'acc-mono' }, data.target) : '—' },
             { label: t('templates.vars'), value: placeholders.length > 0 ? placeholders.map((item) => item.name).join(', ') : '—' },
-            { label: t('common.updatedAt'), value: data.updatedAt ? ACC.fmt.dateTime(data.updatedAt) : '—' },
+            { label: t('common.updatedAt'), value: data.updatedAt ? ACC.l10n.dateTime(data.updatedAt, t) : '—' },
           ],
         }),
         data.source === 'builtin' ? h(C.Notice, { tone: 'info' }, t('templates.builtinReadonly')) : null,
@@ -347,7 +348,12 @@
             'div',
             { className: 'acc-row' },
             h(C.Btn, { onClick: runRender, disabled: rendering || missingRequired.length > 0, icon: 'check' }, rendering ? t('templates.rendering') : t('templates.render')),
-            h(CopyButton, { text: tab === 'source' ? String(data.content || '') : String(renderedText || ''), t, label: t('templates.copyContent') }),
+            h(CopyButton, {
+              text: tab === 'source' ? String(data.content || '') : String(renderedText || ''),
+              t,
+              label: t('templates.copyContent'),
+              ariaLabel: `${t('templates.copyContent')}: ${localized(data.title)}`,
+            }),
           ),
         },
         h(
@@ -429,7 +435,12 @@
                     : h(DiffLines, { text: String(preview.diff || ''), t }),
                   applied !== null
                     ? applied.available === false
-                      ? h(C.Notice, { tone: 'warn' }, `${t('templates.applyBlocked')}: ${applied.code} — ${applied.reason}`)
+                      ? h(
+                          C.Notice,
+                          { tone: 'warn' },
+                          `${t('templates.applyBlocked')}: ${applied.code}`,
+                          ACC.l10n.raw(t('templates.rawHostText'), applied.reason),
+                        )
                       : h(C.Notice, { tone: 'success' }, `${t('templates.applyDone')}: ${applied.path}${applied.backup ? ` · ${t('templates.backup')}=${applied.backup.name || applied.backup}` : ''}`)
                     : null,
                   h(
@@ -442,7 +453,7 @@
                         disabled: applying || preview.changed === false || preview.writable === false || applied !== null,
                         onClick: runApply,
                       },
-                      applying ? t('templates.applying') : t('templates.confirmApply'),
+                      applying ? t('templates.applying') : t('templates.confirmApplyTo', { path: pathValue }),
                     ),
                     h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.applySafety')),
                   ),
@@ -526,7 +537,7 @@
             { className: 'acc-row' },
             h(C.Btn, { tone: 'primary', onClick: () => setModal({ kind: 'create' }) }, t('templates.create')),
             h(C.Btn, { onClick: () => setModal({ kind: 'import' }) }, t('templates.import')),
-            h(C.Btn, { tone: 'ghost', onClick: list.reload, icon: 'retry', ariaLabel: t('templates.refresh') }, t('templates.refresh')),
+            h(C.Btn, { tone: 'ghost', onClick: list.reload, icon: 'retry', ariaLabel: t('templates.refreshList') }, t('templates.refresh')),
           ),
         },
         h(
@@ -563,7 +574,14 @@
           }),
           h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${items.length} / ${data.total}`),
         ),
-        data.problem ? h(C.Notice, { tone: 'warn' }, `${t('templates.problem')}: ${data.problem}`) : null,
+        data.problem
+          ? h(
+              C.Notice,
+              { tone: 'warn' },
+              `${t('templates.problem')}: ${ACC.l10n.host('templates.problemGeneric', data.problem)}`,
+              ACC.l10n.raw(t('templates.rawHostText'), data.problem),
+            )
+          : null,
         errorNotice ? h(C.ErrorBox, { error: errorNotice, label: t('templates.failed') }) : null,
         notice ? h(C.Notice, { tone: 'success' }, String(notice)) : null,
         items.length === 0
@@ -607,7 +625,7 @@
                     { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
                     h('span', { className: 'acc-muted', style: { ...CLAMP_STYLE } }, localized(item.description) || '—'),
                     h('span', { className: 'acc-muted' }, `${ACC.fmt.bytes(item.bytes)} · ${t('templates.variables')} ${item.variableCount}`),
-                    item.updatedAt ? h('span', { className: 'acc-muted' }, ACC.fmt.relTime(item.updatedAt)) : null,
+                    item.updatedAt ? h('span', { className: 'acc-muted' }, ACC.l10n.relTime(item.updatedAt, t)) : null,
                   ),
                 ),
               ),
@@ -623,7 +641,19 @@
           : null,
       ),
       selectedId === null
-        ? null
+        ? items.length > 0
+          ? h(C.Empty, {
+              title: t('templates.selectTitle'),
+              hint: t('templates.select'),
+              icon: 'inbox',
+              action: h(
+                'div',
+                { className: 'acc-row' },
+                h(C.Btn, { onClick: () => { setCategory(''); setSearchInput(''); }, icon: 'retry' }, t('templates.selectBrowseAll')),
+                h(C.Btn, { tone: 'ghost', onClick: () => setModal({ kind: 'create' }), ariaLabel: t('templates.createFirst') }, t('templates.create')),
+              ),
+            })
+          : null
         : h(TemplateDetail, { id: selectedId, t, onClose: () => setSelectedId(null), onChanged: list.reload }),
       modal === null
         ? null
@@ -934,7 +964,7 @@
             ...fieldError(titleZhMissing),
             onChange: (event) => setField('titleZh', event.target.value),
           }),
-          titleZhMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+          titleZhMissing ? h('span', { style: { fontSize: '11px', color: 'var(--acc-danger-text, #b42318)' } }, t('templates.form.required')) : null,
         ),
         h(
           'div',
@@ -948,7 +978,7 @@
             ...fieldError(titleEnMissing),
             onChange: (event) => setField('titleEn', event.target.value),
           }),
-          titleEnMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+          titleEnMissing ? h('span', { style: { fontSize: '11px', color: 'var(--acc-danger-text, #b42318)' } }, t('templates.form.required')) : null,
         ),
         h(
           'div',
@@ -989,7 +1019,7 @@
           ...fieldError(contentMissing),
           onChange: (event) => setField('content', event.target.value),
         }),
-        contentMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+        contentMissing ? h('span', { style: { fontSize: '11px', color: 'var(--acc-danger-text, #b42318)' } }, t('templates.form.required')) : null,
         h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${t('templates.form.variablesNote')}: ${placeholdersOf(form.content).join(', ') || '—'}`),
       ),
       localError ? h(C.ErrorBox, { error: localError, label: t('templates.applyFailed') }) : null,

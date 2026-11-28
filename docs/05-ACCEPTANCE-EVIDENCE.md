@@ -203,3 +203,45 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - 客户端契约：`/tmp/acc/module-reports/COMPAT-CLIENT.md`（802 行）
 - 恢复研究：`/tmp/acc/module-reports/COMPAT-RECOVERY.md`
 - 各模块证据：`/tmp/acc/module-reports/{agents,sessions,usage,tools-meta,diag-templates}.md`
+
+---
+
+# 附：0.2.0 验收补充（2026-11-29）
+
+0.1.0 的结论仍然有效；0.2.0 在其上完成了一轮 UX 重构、性能缓存、兼容层与安全修复。本节只记录**新增证据**。
+
+## 测试
+
+- `node --test tests/*.test.mjs` → **309 / 309 pass**，0 fail，0 skip（0.1.0 为 153）。
+- 新增套件：`contract`（17）、`capability-matrix`（13）、`http-limits`（15）、`storage`（30）、
+  `compat`（35）、`perf`（29）、`security`（17）。
+- `scripts/verify.mjs` 新增两项门禁：`lib/core/{cache,compat}.js` 必须在清单内；
+  `index.js` 的 `VERSION` 必须等于 `package.json.version`。
+
+## 真机（隔离 profile `accverify`，重启后实测）
+
+| 项 | 结果 |
+|---|---|
+| `/health` | `version 0.2.0`；`compat {status:ready, level:full, version:0.2.2-rc.5, tested:true, readOnly:false}`；能力 21/21 |
+| 模块状态 | 8×FULL + `recovery=PARTIAL`（按规格即为检测档）；`sessions` 由 BLOCKED 恢复为 FULL（`refresh()` 重新 probe 的修复） |
+| `tools.list` | 首次 5.8 s → 缓存命中 **73 ms**；`refresh:true` 回到 5.4 s |
+| `diagnostics.run` | 首次冷启动 46.7 s（与并行构建争 CPU）→ 缓存命中 **14 ms**；`refresh:true` 1.2 s |
+| `recovery.scan(30)` | 首次 8.3 s → 缓存命中 **8 ms**；`refresh:true` 8.9 s |
+| 安全 H1 | `templates.preview` 指向 `~/.dsh/.credentials.yaml` / `~/.npmrc` → **403**（修复前会整份回传） |
+| 安全 H2 | 工作区 `AGENTS.md` 符号链接指向凭据文件 → `agents.read` **403**（fence 拒绝宿主凭据路径） |
+
+## 浏览器（真实 Chrome headless）
+
+- 9 页渲染、`console/pageerror` **0**；页面级 H2 与描述逐页不同；状态显示为文字药丸。
+- 对比度：44 个测量点，亮色最小 **4.93:1**、暗色最小 **5.09:1**（审计报告要求 ≥4.5）。
+- 英文界面汉字泄漏：UI 文本 **0 处**（会话标题等用户数据保留原文并标 `lang="zh"`）。
+- 截图已更新：`docs/assets/{overview,agents,sessions,usage,diagnostics}.png`。
+
+## 未验证 / 已知限制（0.2.0 新增部分）
+
+- 兼容层只对 `0.2.2-rc.5` 标记为 `tested`；`0.2.3+` / `0.3.x` 会被判为 `degraded + readOnly`，
+  写方法 403——这是**有意的保守行为**，没有真机验证过高版本。
+- 安全审计的 M2（`cwd` 可切到任意历史会话以扩大读根）与 L2–L8 未修复，已记录在
+  `/tmp/acc/security.md`；其中 M2 是「查看历史会话指令链」这一功能的固有代价，
+  现在由 `$DSH_HOME` 敏感路径拒绝清单兜底。
+- 安全审计 H1/H2/M1/M3/L1 已修复并有回归测试。

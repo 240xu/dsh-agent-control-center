@@ -1,0 +1,126 @@
+name: Bug report
+description: Report a reproducible defect in the Agent Control Center plugin.
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Before filing:
+
+        - Check the [user guide](https://github.com/240xu/dsh-agent-control-center/blob/main/docs/07-GUIDE.md) for the failure hints of each page.
+        - **Do not report security issues here** — use private reporting as described in [SECURITY.md](https://github.com/240xu/dsh-agent-control-center/blob/main/SECURITY.md).
+        - Redact credentials, session contents, and personal paths from every log or screenshot.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the defect and the page or feature involved.
+      placeholder: "e.g. Saving AGENTS.md returned 500 after the disk was full; the editor kept my changes."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including the values you entered.
+      placeholder: |
+        1. Open Settings → Agent Control Center → AGENTS.md
+        2. Select the user-global AGENTS.md
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include the exact error code/message shown by the page if there is one.
+    validations:
+      required: true
+  - type: dropdown
+    id: page
+    attributes:
+      label: Which page or part?
+      options:
+        - Overview
+        - AGENTS.md
+        - Tools
+        - Sessions
+        - Usage
+        - Agent info
+        - Diagnostics
+        - Templates
+        - Restart & Resume
+        - Plugin activation / Settings entry
+        - HTTP channel (/__agent-control-center)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: Shown as a pill on the control centre pages, or in package.json.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH version
+      description: From the Overview page or the Diagnostics report.
+      placeholder: "0.2.2-rc.5"
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      placeholder: "v24.22.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How was the plugin installed?
+      options:
+        - npm
+        - Packed tarball
+        - Local checkout
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and profile
+      description: Operating system, architecture, and the DSH profile name.
+      placeholder: "Linux x86_64, profile=web"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics report (optional, redacted)
+      description: Diagnostics → "Export Markdown" output. It contains no credential values or file bodies, but check it before pasting.
+      render: markdown
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (optional, redacted)
+      description: Lines from the host log that start with [agent-control-center], and any browser console errors.
+      render: shell
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I redacted credentials, session contents and personal paths from this report.
+          required: true
+        - label: I searched existing issues and the documented deliberate limits before filing.
+          required: true

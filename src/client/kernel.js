@@ -336,7 +336,12 @@ C.Toolbar = function Toolbar(props) {
   return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}`, role: 'group' }, props.children)
 }
 
-/** @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string, icon?: string, ariaLabel?: string }} props */
+/**
+ * A labelled button. `ariaLabel` gives icon-only or repeated controls a unique
+ * accessible name; when no `title` is given the label doubles as the tooltip so
+ * sighted hover and assistive tech agree.
+ * @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string, icon?: string, ariaLabel?: string }} props
+ */
 C.Btn = function Btn(props) {
   const tone = props.tone || 'default'
   return h(
@@ -346,7 +351,7 @@ C.Btn = function Btn(props) {
       className: `acc-btn acc-btn-${tone}`,
       onClick: props.onClick,
       disabled: props.disabled === true,
-      title: props.title,
+      title: props.title === undefined ? props.ariaLabel : props.title,
       'aria-label': props.ariaLabel,
     },
     props.icon ? h(C.Icon, { name: props.icon, className: 'acc-btn-icon' }) : null,
@@ -498,11 +503,15 @@ function InlineModal(props) {
  * plain objects addressed by column key. Optional `rowProps(row, index)` and
  * `rowClassName(row, index)` let a page make rows focusable/selectable without
  * forking the grid.
+ * `truncate` (table-wide) or a column's own `truncate` clips the cell to one
+ * line with an ellipsis and exposes the full value as the `title`; string
+ * returns from a custom `render` are clipped the same way.
  * @param {{
- *   columns: Array<{ key: string, label: unknown, align?: string, render?: Function }>,
+ *   columns: Array<{ key: string, label: unknown, align?: string, render?: Function, truncate?: boolean }>,
  *   rows: readonly any[],
  *   empty?: unknown,
  *   rowKey?: string,
+ *   truncate?: boolean,
  *   rowProps?: (row: any, index: number) => Record<string, unknown>,
  *   rowClassName?: (row: any, index: number) => string,
  * }} props
@@ -544,7 +553,7 @@ C.Table = function Table(props) {
             'tr',
             attributes,
             props.columns.map((column) =>
-              h('td', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, column.render ? column.render(row, index) : renderCell(row[column.key])),
+              h('td', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, renderCellContent(column, row, index, props.truncate === true)),
             ),
           )
         }),
@@ -556,10 +565,38 @@ C.Table = function Table(props) {
 /** Long default cells keep one line and expose the full text through `title`. */
 const ACC_CELL_ELLIPSIS_AT = 44
 
-/** @param {unknown} value @returns {unknown} */
-function renderCell(value) {
+/** @param {unknown} value @returns {string} */
+function cellText(value) {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ') : JSON.stringify(value)
+}
+
+/**
+ * Resolve one cell. Clipping is opt-in per table or per column, so pages that
+ * already render structured cells keep full control.
+ * @param {{ render?: Function, truncate?: boolean, key: string }} column
+ * @param {Record<string, unknown>} row
+ * @param {number} index
+ * @param {boolean} truncateAll
+ * @returns {unknown}
+ */
+function renderCellContent(column, row, index, truncateAll) {
+  const clip = truncateAll || column.truncate === true
+  if (column.render) {
+    const rendered = column.render(row, index)
+    if (clip && (typeof rendered === 'string' || typeof rendered === 'number')) {
+      const text = String(rendered)
+      return h('span', { className: 'acc-cell-text is-clip', title: text }, text)
+    }
+    return rendered
+  }
+  return renderCell(row[column.key], clip)
+}
+
+/** @param {unknown} value @param {boolean} clip @returns {unknown} */
+function renderCell(value, clip) {
   if (value === null || value === undefined) return h('span', { className: 'acc-cell-empty' }, '—')
-  const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ') : JSON.stringify(value)
+  const text = cellText(value)
+  if (clip) return h('span', { className: 'acc-cell-text is-clip', title: text }, text)
   const long = text.length > ACC_CELL_ELLIPSIS_AT
   return h('span', { className: long ? 'acc-cell-text is-long' : 'acc-cell-text', title: long ? text : undefined }, text)
 }
@@ -573,6 +610,18 @@ C.KeyValues = function KeyValues(props) {
       h('div', { className: 'acc-kv-row', key: String(index) }, h('dt', { className: 'acc-kv-key' }, item.label), h('dd', { className: 'acc-kv-value' }, item.value === null || item.value === undefined || item.value === '' ? '—' : item.value)),
     ),
   )
+}
+
+/**
+ * One-line monospace value (id, path, hash). Long values elide and expose the
+ * full string through `title`, so a table or card never grows sideways.
+ * @param {{ text?: unknown, children?: unknown, title?: string, className?: string }} props
+ */
+C.Mono = function Mono(props) {
+  const content = props.text === undefined ? props.children : props.text
+  const own = typeof content === 'string' || typeof content === 'number' ? String(content) : null
+  const title = props.title === undefined ? (own !== null && own.length > 12 ? own : undefined) : props.title
+  return h('span', { className: `acc-mono${props.className ? ` ${props.className}` : ''}`, title }, content)
 }
 
 /** @param {{ text: string }} props — monospace block used for diffs / previews */
@@ -634,6 +683,39 @@ ACC.fmt = {
     const pad = (input) => String(input).padStart(2, '0')
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   },
+}
+
+/**
+ * Give every clipped one-line value a native tooltip. Pages render ids and
+ * paths as plain `.acc-mono` spans, so the shell annotates whatever the current
+ * page produced (and re-annotates after data-driven DOM updates) instead of
+ * asking nine pages to repeat the same `title` logic. Returns a disposer.
+ * @param {Element | null} container
+ * @returns {() => void}
+ */
+ACC.annotateTruncation = function annotateTruncation(container) {
+  if (container === null || container === undefined || typeof MutationObserver !== 'function') return () => {}
+  let frame = 0
+  const annotate = () => {
+    frame = 0
+    for (const element of container.querySelectorAll('.acc-mono, .acc-cell-text')) {
+      if (element.hasAttribute('title')) continue
+      const text = element.textContent === null ? '' : String(element.textContent)
+      if (text.length < 8) continue
+      if (element.scrollWidth > element.clientWidth + 1) element.setAttribute('title', text)
+    }
+  }
+  const schedule = () => {
+    if (frame !== 0) return
+    frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(annotate) : setTimeout(annotate, 60)
+  }
+  const observer = new MutationObserver(schedule)
+  observer.observe(container, { childList: true, subtree: true })
+  schedule()
+  return () => {
+    observer.disconnect()
+    if (frame !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+  }
 }
 
 ACC.components = C

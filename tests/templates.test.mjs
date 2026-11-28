@@ -212,7 +212,7 @@ test('templates: preview diffs the target file without writing it', async (t) =>
 
   const missing = await module.methods['templates.preview']({
     id: 'agents-md-skeleton',
-    path: path.join(home, 'not-created.md'),
+    path: path.join(home, 'CLAUDE.md'),
     variables: { projectName: 'demo', projectPurpose: 'demo purpose' },
   })
   assert.equal(missing.exists, false)
@@ -222,6 +222,14 @@ test('templates: preview diffs the target file without writing it', async (t) =>
 
   await assert.rejects(
     () => module.methods['templates.preview']({ id: 'agents-md-skeleton', path: '/etc/passwd' }),
+    (error) => error.code === 'forbidden',
+  )
+  // A file inside the read roots is still refused unless it is an instruction
+  // file: the preview must not become a generic file-read primitive.
+  const plain = path.join(home, 'notes.md')
+  await writeFile(plain, 'secret\n', 'utf8')
+  await assert.rejects(
+    () => module.methods['templates.preview']({ id: 'agents-md-skeleton', path: plain }),
     (error) => error.code === 'forbidden',
   )
 })
@@ -277,7 +285,7 @@ test('templates: apply maps conflicts and never writes an unchanged or missing t
   assert.equal(await readFile(target, 'utf8'), '# Old\n')
 
   const missing = await module.methods['templates.apply'](
-    { id: 'agents-md-minimal', path: path.join(home, 'new-file.md'), variables: { projectName: 'demo' }, expectedHash: null },
+    { id: 'agents-md-minimal', path: path.join(home, 'CLAUDE.md'), variables: { projectName: 'demo' }, expectedHash: null },
     AUTH,
   )
   assert.equal(missing.available, false)

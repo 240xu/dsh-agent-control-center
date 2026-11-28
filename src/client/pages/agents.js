@@ -7,6 +7,171 @@
  * the same names). The settings content column already scrolls and is narrow
  * (~360px), so the file list stacks above the editor and only the list itself
  * scrolls; the page never claims height/overflow. */
+/* --------------------------------------------------------------------------
+ * Shared page-side formatting attached to the kernel object.
+ *
+ * agents.js is the first page in the build order (scripts/build-client.mjs
+ * concatenates pages alphabetically), so these helpers exist before any page
+ * renders. Cross-file symbols belong on `ACC` per the client contract
+ * (docs/01-CONTRACT.md §4.1); nothing here touches the host or the document
+ * tree beyond reading the declared UI language.
+ * ------------------------------------------------------------------------ */
+ACC.l10n = (function createL10n() {
+  /* CJK ideographs plus CJK/full-width punctuation: what the English UI must
+   * never render as its own copy. Data the user authored (file bodies, session
+   * titles, tool output) is exempt and stays visible. */
+  const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/
+
+  function lang() {
+    try {
+      if (typeof ACC.lang === 'function') {
+        const value = ACC.lang()
+        if (value === 'en' || value === 'zh') return value
+      }
+    } catch {
+      // fall through to the document language
+    }
+    let declared = 'zh'
+    try {
+      declared = String(document.documentElement.lang || 'zh')
+    } catch {
+      declared = 'zh'
+    }
+    return declared.toLowerCase().indexOf('en') === 0 ? 'en' : 'zh'
+  }
+
+  function locale() {
+    return lang() === 'en' ? 'en-US' : 'zh-CN'
+  }
+
+  function hasCjk(text) {
+    return CJK.test(String(text === null || text === undefined ? '' : text))
+  }
+
+  function lookup(key) {
+    const dictionary = ACC.i18n && ACC.i18n[lang()]
+    return dictionary && typeof dictionary[key] === 'string' ? dictionary[key] : undefined
+  }
+
+  /** Dictionary value for the current language, or `fallback`. */
+  function map(key, fallback) {
+    const value = lookup(key)
+    if (value !== undefined) return value
+    return fallback === undefined || fallback === null ? '' : String(fallback)
+  }
+
+  /**
+   * Host-provided free text. In Chinese it is shown as-is; in English a mapped
+   * translation wins, then ASCII-only host text is shown verbatim, and text
+   * that would leak CJK into the English UI is replaced by '' (the caller
+   * offers the original through `raw()`).
+   */
+  function host(key, hostText) {
+    const original = hostText === null || hostText === undefined ? '' : String(hostText)
+    if (original.length === 0) return ''
+    if (lang() !== 'en') return original
+    const mapped = lookup(key)
+    if (mapped !== undefined) return mapped
+    /* ASCII-only host text (evidence, codes, paths) is safe to show verbatim. */
+    if (hasCjk(original)) return ''
+    return original
+  }
+
+  /** Same as `host()` but never returns an empty string. */
+  function hostOr(key, hostText, fallback) {
+    const value = host(key, hostText)
+    return value.length > 0 ? value : String(fallback === undefined ? '' : fallback)
+  }
+
+  function toTime(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN
+    const parsed = Date.parse(String(value))
+    return Number.isFinite(parsed) ? parsed : NaN
+  }
+
+  /** Locale-aware relative time ("4 minutes ago" / "4 分钟前"); '' when unknown. */
+  function relTime(value, t) {
+    const time = toTime(value)
+    if (!Number.isFinite(time)) return t ? t('common.unknown') : ''
+    const delta = time - Date.now()
+    const abs = Math.abs(delta)
+    const minute = 60_000
+    const hour = 60 * minute
+    const day = 24 * hour
+    const month = 30 * day
+    const year = 365 * day
+    let unit = 'second'
+    let amount = Math.round(delta / 1000)
+    if (abs >= year) {
+      unit = 'year'
+      amount = Math.round(delta / year)
+    } else if (abs >= month) {
+      unit = 'month'
+      amount = Math.round(delta / month)
+    } else if (abs >= day) {
+      unit = 'day'
+      amount = Math.round(delta / day)
+    } else if (abs >= hour) {
+      unit = 'hour'
+      amount = Math.round(delta / hour)
+    } else if (abs >= minute) {
+      unit = 'minute'
+      amount = Math.round(delta / minute)
+    }
+    try {
+      return new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' }).format(amount, unit)
+    } catch {
+      return t ? t('common.unknown') : ''
+    }
+  }
+
+  /** Absolute local date-time; `t('common.unknown')` when the value is invalid. */
+  function dateTime(value, t) {
+    const text = ACC.fmt.dateTime(value)
+    if (text !== '未知') return text
+    return t ? t('common.unknown') : ''
+  }
+
+  /** Byte size; `t('common.unknown')` when the value is invalid (never a fake 0). */
+  function bytes(value, t) {
+    const text = ACC.fmt.bytes(value)
+    if (text !== '未知') return text
+    return t ? t('common.unknown') : ''
+  }
+
+  function rawBlock(label, text) {
+    const value = text === null || text === undefined ? '' : String(text)
+    if (value.length === 0) return null
+    if (!(lang() === 'en' && hasCjk(value))) return null
+    return h(
+      'details',
+      { style: { marginTop: '2px' } },
+      h('summary', { style: { cursor: 'pointer', fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, #81858c)' } }, label),
+      h(
+        'pre',
+        {
+          style: {
+            margin: '4px 0 0',
+            padding: '6px 8px',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+            fontSize: '11px',
+            lineHeight: '16px',
+            border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+            borderRadius: '6px',
+            color: 'var(--dsw-alias-label-secondary, #61666b)',
+          },
+          lang: 'zh',
+        },
+        value,
+      ),
+    )
+  }
+
+  return { lang, locale, hasCjk, map, host, hostOr, relTime, dateTime, bytes, raw: rawBlock }
+})();
+
 (function agentsPage() {
   /** Host theme tokens actually present in the shell (COMPAT-CLIENT §4.2). */
   const V = {
@@ -152,7 +317,7 @@
         h('span', null, item.bytes === null || item.bytes === undefined ? props.t('agents.unknown') : ACC.fmt.bytes(item.bytes)),
         item.eol ? h('span', null, props.t(item.eol === 'crlf' ? 'agents.eolCrlf' : item.eol === 'mixed' ? 'agents.eolMixed' : item.eol === 'none' ? 'agents.eolNone' : 'agents.eolLf')) : null,
         item.lineCount !== undefined ? h('span', null, `${props.t('agents.lineCount')} ${ACC.fmt.num(item.lineCount)}`) : null,
-        item.mtimeMs ? h('span', null, ACC.fmt.relTime(item.mtimeMs)) : null,
+        item.mtimeMs ? h('span', null, ACC.l10n.relTime(item.mtimeMs, props.t)) : null,
       ),
       badges.length > 0 ? h('span', { style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, badges) : null,
     )
@@ -179,7 +344,12 @@
         ],
       }),
       Array.isArray(chain.warnings) && chain.warnings.length > 0
-        ? h(C.Notice, { tone: 'warn' }, chain.warnings.map((warning, index) => h('div', { key: String(index) }, String(warning))))
+        ? h(
+            C.Notice,
+            { tone: 'warn' },
+            h('div', null, props.t('agents.warningsFallback')),
+            ACC.l10n.raw(props.t('agents.rawHostText'), chain.warnings.join('\n')),
+          )
         : null,
     )
   }
@@ -242,7 +412,10 @@
             { tone: 'danger' },
             h('div', { style: { fontWeight: 600 } }, props.t('agents.conflictTitle')),
             h('div', null, props.t('agents.conflictHint')),
-            props.conflict.detail ? h('div', { style: S.monoText }, props.t('agents.conflictDetail', { detail: String(props.conflict.detail) })) : null,
+            props.conflict.detail
+              ? h('div', { style: S.monoText }, ACC.l10n.host('agents.conflictDetailGeneric', props.conflict.detail) || props.t('agents.conflictDetailGeneric'))
+              : null,
+            ACC.l10n.raw(props.t('agents.rawHostText'), props.conflict.detail),
             h(C.Notice, { tone: 'info' }, props.t('agents.conflictReloadHint')),
             h(
               'div',
@@ -326,8 +499,11 @@
               ),
               openGroups[group.severity] === false
                 ? null
-                : group.items.map((issue) =>
-                    h(
+                : group.items.map((issue) => {
+                    const ruleKey = typeof issue.rule === 'string' && issue.rule.length > 0 ? issue.rule : 'generic'
+                    const reasonText = ACC.l10n.host(`agents.rule.${ruleKey}.reason`, issue.reason)
+                    const fixText = ACC.l10n.host(`agents.rule.${ruleKey}.fix`, issue.fix)
+                    return h(
                       'div',
                       { key: issue.fingerprint, style: { ...S.issueRow, opacity: issue.ignored ? 0.55 : 1 } },
                       h(
@@ -339,20 +515,22 @@
                           className: 'acc-btn acc-btn-ghost',
                           onClick: () => props.onGoto(issue.line),
                           title: props.t('agents.gotoLine', { line: issue.line }),
+                          'aria-label': props.t('agents.gotoLine', { line: issue.line }),
                           style: { padding: '0 6px', fontFamily: V.mono, fontSize: 11 },
                         }, `↦ ${props.t('agents.line')} ${issue.line}${issue.lineEnd && issue.lineEnd !== issue.line ? `–${issue.lineEnd}` : ''}`),
                         h('span', { className: 'acc-mono', style: { fontSize: 11, ...S.clamp, maxWidth: '110px' }, title: String(issue.rule || issue.type || '') }, String(issue.rule || issue.type || '')),
                         h('span', { className: 'acc-grow' }),
-                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), style: { padding: '0 6px' } }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
+                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), style: { padding: '0 6px' }, ariaLabel: `${issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')} — ${props.t(`diagnostics.check.${issue.rule}`)}` }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
                       ),
-                      h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, String(issue.reason || '')),
+                      h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, reasonText),
                       h(
                         'div',
                         { style: S.monoText },
-                        `${props.t('agents.issueKind')}: ${noteFor(issue)}${issue.fix ? ` · ${props.t('agents.fix')}: ${String(issue.fix)}` : ''}${issue.ignored ? ` · ${props.t('agents.ignoredBadge')}` : ''}`,
+                        `${props.t('agents.issueKind')}: ${noteFor(issue)}${fixText ? ` · ${props.t('agents.fix')}: ${fixText}` : ''}${issue.ignored ? ` · ${props.t('agents.ignoredBadge')}` : ''}`,
                       ),
-                    ),
-                  ),
+                      ACC.l10n.raw(props.t('agents.rawHostText'), `${String(issue.reason || '')}\n${String(issue.fix || '')}`),
+                    )
+                  }),
             ),
       ),
     )
@@ -376,8 +554,8 @@
               h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
-                h('span', { style: { fontSize: 11 } }, ACC.fmt.dateTime(row.createdAt)),
-                h('span', { className: 'acc-muted', style: { fontSize: 11 } }, ACC.fmt.relTime(row.createdAt)),
+                h('span', { style: { fontSize: 11 } }, ACC.l10n.dateTime(row.createdAt, props.t)),
+                h('span', { className: 'acc-muted', style: { fontSize: 11 } }, ACC.l10n.relTime(row.createdAt, props.t)),
                 h('span', { className: 'acc-muted', style: { fontSize: 11, ...S.clamp, maxWidth: '150px' }, title: String(row.note || '') }, row.note ? String(row.note) : '—'),
               ),
           },
@@ -397,35 +575,101 @@
         ],
         rows: items,
         rowKey: 'name',
-        empty: h(C.Empty, { title: props.t('agents.noBackups'), hint: props.t('agents.noBackupsHint'), icon: 'inbox' }),
+        empty: h(C.Empty, {
+          title: props.t('agents.noBackups'),
+          hint: props.t('agents.noBackupsHint'),
+          icon: 'inbox',
+          action: h(C.Btn, { onClick: props.onRefresh, icon: 'retry' }, props.t('agents.noBackupsAction')),
+        }),
       },
+    )
+  }
+
+  /**
+   * Host diff headers carry Chinese labels; they are the only non-content lines
+   * of a diff, so map just those two header lines in the English UI.
+   * @param {unknown} text @param {Function} t @returns {string}
+   */
+  function localizeDiff(text, t) {
+    const source = String(text === null || text === undefined ? '' : text)
+    if (ACC.l10n.lang() !== 'en') return source
+    return source
+      .split('\n')
+      .map((line) => {
+        if (/^---\s*磁盘当前内容/.test(line)) return line.replace('磁盘当前内容', t('agents.diffFrom'))
+        if (/^\+\+\+\s*编辑器内容/.test(line)) return line.replace('编辑器内容', t('agents.diffTo'))
+        return line
+      })
+      .join('\n')
+  }
+
+  /** Line-level diff block shared by the diff dialog and the save confirmation. */
+  function DiffView(props) {
+    const lines = localizeDiff(props.text, props.t).split('\n')
+    if (lines.length === 0 || (lines.length === 1 && lines[0].length === 0)) {
+      return h(C.Notice, { tone: 'info' }, props.t('agents.diffEmpty'))
+    }
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', border: `0.5px solid ${V.border}`, borderRadius: V.radiusSm, overflow: 'hidden' } },
+      lines.slice(0, 600).map((line, index) => {
+        const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'context'
+        const background = kind === 'add' ? 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)'
+          : kind === 'del' ? 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 14%, transparent)'
+            : kind === 'hunk' ? V.hover : 'transparent'
+        const color = kind === 'add' ? V.success : kind === 'del' ? V.error : 'inherit'
+        return h(
+          'div',
+          { key: String(index), style: { padding: '0 8px', background, color: kind === 'context' ? 'inherit' : color, fontFamily: V.mono, fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
+          line.length === 0 ? ' ' : line,
+        )
+      }),
     )
   }
 
   /** @param {{ title: string, text: string, onClose: Function, t: Function }} props */
   function DiffModal(props) {
-    const lines = String(props.text || '').split('\n')
+    return h(C.Modal, { title: props.title, onClose: props.onClose }, h(DiffView, { text: props.text, t: props.t }))
+  }
+
+  /**
+   * Save confirmation: shows the exact diff that will be written and states that
+   * the current file is backed up first. The primary action names both effects.
+   * @param {{ metadata: any, diff: any, t: Function, busy: boolean, onClose: Function, onConfirm: Function }} props
+   */
+  function SaveConfirm(props) {
+    const { t, metadata, diff } = props
     return h(
       C.Modal,
-      { title: props.title, onClose: props.onClose },
-      lines.length === 0
-        ? h(C.Notice, { tone: 'info' }, props.t('agents.diffEmpty'))
-        : h(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', border: `0.5px solid ${V.border}`, borderRadius: V.radiusSm, overflow: 'hidden' } },
-            lines.slice(0, 600).map((line, index) => {
-              const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'context'
-              const background = kind === 'add' ? 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)'
-                : kind === 'del' ? 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 14%, transparent)'
-                  : kind === 'hunk' ? V.hover : 'transparent'
-              const color = kind === 'add' ? V.success : kind === 'del' ? V.error : 'inherit'
-              return h(
-                'div',
-                { key: String(index), style: { padding: '0 8px', background, color: kind === 'context' ? 'inherit' : color, fontFamily: V.mono, fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
-                line.length === 0 ? ' ' : line,
-              )
-            }),
-          ),
+      {
+        title: t('agents.saveConfirmTitle'),
+        tone: 'warning',
+        onClose: props.onClose,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { tone: 'ghost', onClick: props.onClose, disabled: props.busy }, t('common.cancel')),
+          h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy, icon: 'check' }, props.busy ? t('agents.saving') : t('agents.saveConfirmCta')),
+        ),
+      },
+      h(C.KeyValues, {
+        items: [
+          { label: t('common.path'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(metadata.path || '')) },
+          { label: t('agents.bytes'), value: `${ACC.l10n.bytes(metadata.bytes, t)} → ${ACC.l10n.bytes(diff.nextBytes === undefined ? metadata.bytes : diff.nextBytes, t)}` },
+        ],
+      }),
+      h(C.Notice, { tone: 'info' }, t('agents.saveConfirmBackup')),
+      h(C.Notice, { tone: 'warn' }, t('agents.saveConfirmScope')),
+      diff.status === 'loading'
+        ? h(C.Loading, { label: t('agents.diffLoading') })
+        : diff.error !== undefined
+          ? h(C.ErrorBox, { error: diff.error, label: t('agents.diffUnavailable') })
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              h('div', { className: 'acc-section-title' }, diff.added === undefined && diff.removed === undefined ? t('agents.diffTitle') : t('agents.addedRemoved', { added: String(diff.added === undefined ? '—' : diff.added), removed: String(diff.removed === undefined ? '—' : diff.removed) })),
+              h(DiffView, { text: diff.text, t }),
+            ),
     )
   }
 
@@ -461,6 +705,7 @@
     const [error, setError] = ACC.useState(null)
     const [conflict, setConflict] = ACC.useState(null)
     const [diffModal, setDiffModal] = ACC.useState(null)
+    const [saveConfirm, setSaveConfirm] = ACC.useState(null)
     const [restoreTarget, setRestoreTarget] = ACC.useState(null)
     const [editorEpoch, setEditorEpoch] = ACC.useState(0)
     const [validationKey, setValidationKey] = ACC.useState(0)
@@ -551,6 +796,26 @@
       if (docData !== null) setDirty(element.value !== docData.text)
     }
 
+    /** Open the save confirmation and compute the on-disk diff first. */
+    async function requestSave() {
+      if (docData === null || editorRef.current === null) return
+      const content = editorRef.current.value
+      setSaveConfirm({ metadata: docData, status: 'loading', text: '', added: undefined, removed: undefined })
+      try {
+        const result = await ACC.api('agents.diff', { path: docData.path, content })
+        setSaveConfirm({
+          metadata: docData,
+          status: 'ready',
+          text: String(result.diff || ''),
+          added: result.added,
+          removed: result.removed,
+          nextBytes: result.nextBytes,
+        })
+      } catch (failure) {
+        setSaveConfirm({ metadata: docData, status: 'error', error: failure, text: '' })
+      }
+    }
+
     async function doSave(force) {
       if (docData === null || editorRef.current === null) return
       const content = editorRef.current.value
@@ -566,6 +831,7 @@
           ...(force ? { force: true } : {}),
         })
         setDirty(false)
+        setSaveConfirm(null)
         setNotice(force ? t('agents.forceSavedOk', { name: String(saved.backup.name) }) : t('agents.savedOk', { name: String(saved.backup.name) }))
         setEditorEpoch((value) => value + 1)
         reloadAll()
@@ -733,7 +999,7 @@
                     conflict,
                     notice,
                     error,
-                    onSave: () => doSave(false),
+                    onSave: requestSave,
                     onForce: () => doSave(true),
                     onRevert: () => {
                       setDirty(false)
@@ -778,9 +1044,23 @@
           : backups.status === 'error'
             ? h(C.ErrorBox, { error: backups.error, onRetry: backups.reload, label: t('agents.backupsFailed') })
             : backupsData !== null
-              ? h(BackupsPanel, { backups: backupsData, t, busy: busy === 'restore', onRestore: setRestoreTarget, onDiff: showBackupDiff })
+              ? h(BackupsPanel, { backups: backupsData, t, busy: busy === 'restore', onRestore: setRestoreTarget, onDiff: showBackupDiff, onRefresh: backups.reload })
               : null,
       ),
+      saveConfirm !== null
+        ? h(SaveConfirm, {
+            metadata: saveConfirm.metadata,
+            diff: saveConfirm.status === 'loading'
+              ? { status: 'loading' }
+              : saveConfirm.status === 'error'
+                ? { status: 'error', error: saveConfirm.error }
+                : { status: 'ready', text: saveConfirm.text, added: saveConfirm.added, removed: saveConfirm.removed, nextBytes: saveConfirm.nextBytes },
+            t,
+            busy: busy === 'save',
+            onClose: () => setSaveConfirm(null),
+            onConfirm: () => doSave(false),
+          })
+        : null,
       diffModal !== null ? h(DiffModal, { title: diffModal.title, text: diffModal.text, onClose: () => setDiffModal(null), t }) : null,
       restoreTarget !== null
         ? h(RestoreModal, { backup: restoreTarget, t, busy: busy === 'restore', onClose: () => setRestoreTarget(null), onConfirm: confirmRestore })

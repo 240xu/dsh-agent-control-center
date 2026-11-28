@@ -23,3 +23,8 @@
         usageReplayDays: 30
         # Set false to disable the AI suggestion entry point entirely.
         aiAnalysisEnabled: false
+        # Read-through cache lifetime for the expensive read-only views.
+        # null keeps each module's own default (tools 30s, diagnostics 30s,
+        # summary 5min, recovery scan 30s + summary 60s); a number applies to all of them; an
+        # object tunes one at a time, e.g. { tools: 60000 }. 0 disables caching.
+        cacheTtlMs: null

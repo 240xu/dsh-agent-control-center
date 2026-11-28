@@ -56,7 +56,7 @@
     if (!Array.isArray(tools) || tools.length === 0) return String(t('recovery.noTools'))
     return tools
       .map((tool) => `${tool.name === null || tool.name === undefined ? t('common.unknown') : String(tool.name)} × ${ACC.fmt.num(tool.count)}`)
-      .join('，')
+      .join(ACC.l10n.lang() === 'en' ? ', ' : '，')
   }
 
   /** @param {Record<string, unknown>} item @param {Function} t @returns {string} */
@@ -239,9 +239,50 @@
     )
   }
 
-  /** Loading state for the scan: elapsed time plus what the scan actually reads. */
+  /**
+   * A read-only scan with a visible clock and a cancel path. The scan is one
+   * request; cancelling aborts it so a slow host never looks stuck.
+   * @param {number} limit
+   */
+  function useScan(limit) {
+    const [state, setState] = ACC.useState({ status: 'loading' })
+    const [attempt, setAttempt] = ACC.useState(0)
+    const controllerRef = ACC.useRef(null)
+    ACC.useEffect(() => {
+      const controller = new AbortController()
+      controllerRef.current = controller
+      let alive = true
+      setState({ status: 'loading' })
+      ACC.api('recovery.scan', { limit, refresh: true }, { signal: controller.signal }).then(
+        (data) => {
+          if (alive) setState({ status: 'ready', data })
+        },
+        (error) => {
+          if (!alive) return
+          if (error && error.name === 'AbortError') {
+            setState({ status: 'cancelled' })
+            return
+          }
+          setState({ status: 'error', error })
+        },
+      )
+      return () => {
+        alive = false
+        controller.abort()
+      }
+    }, [limit, attempt])
+    return {
+      ...state,
+      reload: ACC.useCallback(() => setAttempt((value) => value + 1), []),
+      cancel: ACC.useCallback(() => {
+        if (controllerRef.current !== null) controllerRef.current.abort()
+      }, []),
+    }
+  }
+
+  /** Loading state for the scan: elapsed time, scan bound and a cancel button. */
   function ScanProgress(props) {
-    const { t, limit } = props
+    const { t, limit, onCancel } = props
     const [elapsed, setElapsed] = ACC.useState(0)
     ACC.useEffect(() => {
       const started = Date.now()
@@ -250,9 +291,19 @@
     }, [])
     return h(
       'div',
-      { className: 'acc-card', 'aria-live': 'polite', style: { padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '6px' } },
-      h('div', { className: 'acc-row' }, h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }), h('strong', null, t('recovery.scanningProgress', { seconds: elapsed }))),
-      h('div', { style: MUTED_STYLE }, t('recovery.scanningHint', { limit: ACC.fmt.num(limit) })),
+      { className: 'acc-card', 'aria-live': 'polite', style: { padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'div',
+          { className: 'acc-row' },
+          h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }),
+          h('strong', null, t('recovery.scanningProgress', { seconds: elapsed })),
+        ),
+        h(C.Btn, { tone: 'ghost', onClick: onCancel, title: t('recovery.cancelHint') }, t('recovery.cancel')),
+      ),
+      h('div', { style: MUTED_STYLE }, `${t('recovery.scanningHint', { limit: ACC.fmt.num(limit) })} · ${t('recovery.elapsed', { seconds: elapsed })}`),
     )
   }
 
@@ -271,8 +322,14 @@
         h(
           C.Card,
           { title: t('recovery.unavailableTitle'), actions: h(C.Btn, { onClick: props.reload }, t('recovery.scan')) },
-          h(C.Notice, { tone: 'warn' }, String(data.reason || t('common.unavailable'))),
-          data.hint ? h('div', { style: MUTED_STYLE }, String(data.hint)) : null,
+          h(
+            C.Notice,
+            { tone: 'warn' },
+            ACC.l10n.host('recovery.scanUnavailable', data.reason) || t('common.unavailable'),
+            ACC.l10n.raw(t('recovery.rawHostText'), data.reason),
+          ),
+          ACC.l10n.host('recovery.scanUnavailableHint', data.hint) ? h('div', { style: MUTED_STYLE }, ACC.l10n.host('recovery.scanUnavailableHint', data.hint)) : null,
+          ACC.l10n.raw(t('recovery.rawHostText'), data.hint),
           h('div', null, t('recovery.alternative')),
           h(C.Btn, { onClick: () => props.navigate('diagnostics') }, t('recovery.openDiagnostics')),
         ),
@@ -293,7 +350,7 @@
         C.Card,
         {
           title: t('recovery.summaryTitle'),
-          subtitle: data.generatedAt ? `${t('recovery.generatedAt')}: ${ACC.fmt.dateTime(data.generatedAt)}` : undefined,
+          subtitle: data.generatedAt ? `${t('recovery.generatedAt')}: ${ACC.l10n.dateTime(data.generatedAt, t)}` : undefined,
           actions: h(
             'div',
             { className: 'acc-row' },
@@ -306,7 +363,7 @@
                 title: t('recovery.scanRangeHint'),
                 onChange: (event) => props.onLimit(Number(event.target.value)),
               },
-              [30, 60, 120].map((value) => h('option', { key: String(value), value: String(value) }, t('recovery.scanRangeN', { count: value }))),
+              [30, 60, 100].map((value) => h('option', { key: String(value), value: String(value) }, t('recovery.scanRangeN', { count: value }))),
             ),
             h(C.Btn, { onClick: props.reload }, t('recovery.scan')),
           ),
@@ -376,7 +433,7 @@
             items: [
               {
                 label: t('recovery.capabilityScan'),
-                value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
+                value: scan.available === false ? ACC.l10n.host('recovery.scanUnavailable', scan.reason) || t('common.unavailable') : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
               },
               {
                 label: t('recovery.capabilityResume'),
@@ -385,7 +442,10 @@
               { label: t('recovery.policyTitle'), value: t('recovery.policyBody') },
               {
                 label: t('recovery.auditLabel'),
-                value: audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailed', { reason: String(audit.reason || t('common.unknown')) }),
+                value:
+                  audit.recorded === true
+                    ? t('recovery.auditRecorded')
+                    : t('recovery.auditFailedGeneric'),
               },
             ],
           }),
@@ -397,16 +457,23 @@
   /** @param {{ t: Function, navigate: Function }} props */
   function RecoveryPage(props) {
     const [limit, setLimit] = ACC.useState(30)
-    const state = ACC.useAsync((context) => ACC.api('recovery.scan', { limit }, context), [limit])
+    const state = useScan(limit)
     return h(
       'div',
       { style: PAGE_ROOT_STYLE },
       h(PolicyBanner, { t: props.t }),
       state.status === 'loading'
-        ? h(ScanProgress, { t: props.t, limit })
-        : state.status === 'error'
-          ? h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
-          : h(RecoveryBody, {
+        ? h(ScanProgress, { t: props.t, limit, onCancel: state.cancel })
+        : state.status === 'cancelled'
+          ? h(
+              C.Notice,
+              { tone: 'info' },
+              props.t('recovery.cancelled'),
+              h(C.Btn, { onClick: state.reload, icon: 'retry' }, props.t('recovery.rescan')),
+            )
+          : state.status === 'error'
+            ? h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
+            : h(RecoveryBody, {
               data: state.data,
               t: props.t,
               reload: state.reload,

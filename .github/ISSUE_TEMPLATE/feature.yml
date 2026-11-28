@@ -1,0 +1,64 @@
+name: Feature request
+description: Propose a capability or improvement for the Agent Control Center plugin.
+title: "[feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, read the "Deliberate limits" section of the
+        [README](https://github.com/240xu/dsh-agent-control-center#deliberate-limits).
+        Session deletion, automatic resume, cost estimation and AI analysis are
+        intentionally absent because the host exposes no safe capability for them.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the user task, not the implementation. What do you do today, and where does it fail or cost time?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should the plugin do? If it uses host data or services, say which ones if you know.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve it, including doing nothing, or an upstream DSH change that would be needed.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Overview
+        - AGENTS.md
+        - Tools
+        - Sessions
+        - Usage
+        - Agent info
+        - Diagnostics
+        - Templates
+        - Restart & Resume
+        - Cross-page / navigation
+        - Configuration / storage
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints and data sources
+      description: Is the data publicly available from a host service in DSH 0.2.x? Is a fallback or an explicit "unavailable" state acceptable?
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for duplicates.
+          required: true
+        - label: This request does not require inventing data, writing host configuration, or faking a capability the host lacks.
+          required: true

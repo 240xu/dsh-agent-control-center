@@ -23,7 +23,11 @@ ACC.CSS = `
 body, .acc-root {
   --acc-fg: var(--dsw-alias-label-primary, #0f1115);
   --acc-fg-weak: var(--dsw-alias-label-secondary, #61666b);
-  --acc-fg-faint: var(--dsw-alias-label-tertiary, #81858c);
+  /* Text roles are pulled toward the theme's own text colour so the ratio
+   * adapts to light AND dark without a dark-mode branch: on light surfaces
+   * the mix darkens, on dark surfaces it lightens. The raw semantic colours
+   * below are for borders, icons and fills only. */
+  --acc-fg-faint: color-mix(in srgb, var(--dsw-alias-label-tertiary, #81858c) 82%, var(--dsw-alias-label-primary, #0f1115));
   --acc-fg-caption: var(--dsw-alias-label-caption, #adb2b8);
   --acc-card: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, #fff));
   --acc-card-stroke: var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(0, 0, 0, .1)));
@@ -32,10 +36,21 @@ body, .acc-root {
   --acc-border: var(--dsw-alias-border-l2, rgba(0, 0, 0, .1));
   --acc-border-strong: var(--dsw-alias-border-l4, rgba(0, 0, 0, .16));
   --acc-selected: var(--dsw-alias-border-selected, #adb2b8);
+  /* Raw semantic colours: borders, icons, bars and tinted fills only. */
   --acc-accent: var(--dsw-alias-state-business-primary, #4176e6);
   --acc-danger: var(--dsw-alias-state-error-primary, #ec1313);
   --acc-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
   --acc-success: var(--dsw-alias-state-success-primary, #22c55e);
+  /* Readable text variants of the same hues (measured, see DESIGN2.md). */
+  --acc-accent-text: color-mix(in srgb, var(--acc-accent) 70%, var(--dsw-alias-label-primary, #0f1115));
+  --acc-danger-text: color-mix(in srgb, var(--acc-danger) 70%, var(--dsw-alias-label-primary, #0f1115));
+  --acc-warn-text: color-mix(in srgb, var(--acc-warn) 55%, var(--dsw-alias-label-primary, #0f1115));
+  --acc-success-text: color-mix(in srgb, var(--acc-success) 56%, var(--dsw-alias-label-primary, #0f1115));
+  /* Primary action pair comes from the host's own button tokens, so the
+   * foreground flips with the theme (white/black) and the pair stays AA. */
+  --acc-primary-fill: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #0f1115));
+  --acc-primary-fg: var(--dsw-alias-label-primary-foreground, #fff);
+  --acc-primary-hover: var(--dsw-alias-button-primary-hover, color-mix(in srgb, var(--acc-primary-fill) 82%, var(--acc-primary-fg)));
   --acc-mask: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, .35));
   --acc-elev: var(--dsw-elevation-panel, 0 0 0 .5px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .03));
   --acc-radius: var(--dsw-radius-md, 12px);
@@ -78,6 +93,10 @@ body, .acc-root {
 /* ---- header ------------------------------------------------------------- */
 .acc-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
 .acc-header-text { min-width: 0; flex: 1 1 260px; }
+/* Plugin identity as a breadcrumb eyebrow; the page name owns the H2. */
+.acc-eyebrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; color: var(--acc-fg-faint); font: 600 11px/16px var(--acc-font); letter-spacing: .04em; }
+.acc-eyebrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-eyebrow .acc-version { height: 16px; padding: 0 5px; font-size: 10px; }
 .acc-title { margin: 0; color: var(--acc-fg); font: 600 20px/28px var(--acc-font); letter-spacing: -.01em; }
 .acc-subtitle { margin: 4px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 60ch; }
 .acc-header-meta { display: flex; align-items: center; gap: 8px; flex: none; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
@@ -122,34 +141,29 @@ body, .acc-root {
 }
 .acc-nav-item:hover { background: var(--acc-hover); color: var(--acc-fg); }
 .acc-nav-item:active { background: var(--acc-active); }
-.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent); font-weight: 600; }
+.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent-text); font-weight: 600; }
 .acc-root[data-acc-layout="wide"] .acc-nav-item.is-active::before { content: ''; position: absolute; inset-block: 7px; inset-inline-start: 0; width: 2px; border-radius: 2px; background: var(--acc-accent); }
 .acc-nav-icon { flex: none; color: var(--acc-fg-faint); transition: color var(--acc-fast) var(--acc-ease); }
 .acc-nav-item:hover .acc-nav-icon { color: var(--acc-fg-weak); }
-.acc-nav-item.is-active .acc-nav-icon { color: var(--acc-accent); }
+.acc-nav-item.is-active .acc-nav-icon { color: var(--acc-accent-text); }
 .acc-nav-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Module health as a dot in the navigation (never a pill): the state text stays
- * in the accessible name and the tooltip, the paint is a 6px coloured dot.
- * The .acc-nav ancestor raises specificity above the shared .acc-badge. */
+/* Module health is a short TEXT pill (WCAG 1.4.1: never colour alone): the
+ * state name is visible, the detail string is the tooltip, the tint/ink pair
+ * is the measured badge pairing. Geometry only here — the tint, border and ink
+ * come from the shared badge tones so the nav cannot drift from them. */
 .acc-nav .acc-nav-state {
   flex: none;
-  width: 6px;
-  height: 6px;
-  min-width: 6px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: currentColor;
-  color: var(--acc-fg-caption);
-  font: 0/0 var(--acc-font);
-  letter-spacing: 0;
+  min-width: 0;
+  max-width: 84px;
+  height: 16px;
+  padding: 0 5px;
+  gap: 0;
+  font: 600 10px/16px var(--acc-font);
+  letter-spacing: .02em;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.acc-nav .acc-nav-state.acc-badge-neutral { color: var(--acc-fg-caption); }
-.acc-nav .acc-nav-state.acc-badge-info { color: var(--acc-accent); }
-.acc-nav .acc-nav-state.acc-badge-success { color: var(--acc-success); }
-.acc-nav .acc-nav-state.acc-badge-warn { color: var(--acc-warn); }
-.acc-nav .acc-nav-state.acc-badge-danger { color: var(--acc-danger); }
 
 /* ---- navigation: wrapped bar (mid) ------------------------------------- */
 .acc-nav-horizontal {
@@ -166,7 +180,7 @@ body, .acc-root {
 .acc-nav-horizontal .acc-nav-item.is-active { font-weight: 600; }
 .acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
 .acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
-.acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 4px; }
+.acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 2px; max-width: 72px; }
 
 /* ---- navigation: dropdown (narrow) ------------------------------------- */
 .acc-narrowbar { position: relative; display: flex; align-items: center; min-width: 0; }
@@ -207,14 +221,16 @@ body, .acc-root {
 }
 .acc-btn:hover:not(:disabled) { background: var(--acc-hover); border-color: var(--acc-border-strong); }
 .acc-btn:active:not(:disabled) { background: var(--acc-active); }
-.acc-btn:disabled { opacity: .45; cursor: not-allowed; }
 .acc-btn-icon { flex: none; }
-.acc-btn-primary { border-color: transparent; background: var(--acc-accent); color: #fff; }
-.acc-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-accent) 88%, #000); border-color: transparent; }
-.acc-btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--acc-accent) 78%, #000); }
-.acc-btn-danger { border-color: color-mix(in srgb, var(--acc-danger) 40%, transparent); background: transparent; color: var(--acc-danger); }
+.acc-btn-primary { border-color: transparent; background: var(--acc-primary-fill); color: var(--acc-primary-fg); }
+.acc-btn-primary:hover:not(:disabled) { background: var(--acc-primary-hover); border-color: transparent; }
+.acc-btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--acc-primary-hover) 65%, var(--acc-primary-fill)); }
+.acc-btn-danger { border-color: color-mix(in srgb, var(--acc-danger) 40%, transparent); background: transparent; color: var(--acc-danger-text); }
 .acc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-danger) 8%, transparent); border-color: var(--acc-danger); }
 .acc-btn-danger:active:not(:disabled) { background: color-mix(in srgb, var(--acc-danger) 14%, transparent); }
+/* Disabled keeps a readable label: a neutral fill instead of fading coloured
+ * text below half contrast. */
+.acc-btn:disabled { background: var(--acc-hover); border-color: transparent; color: var(--acc-fg-weak); opacity: 1; cursor: not-allowed; }
 .acc-btn-ghost { border-color: transparent; background: transparent; color: var(--acc-fg-weak); }
 .acc-btn-ghost:hover:not(:disabled) { background: var(--acc-hover); border-color: transparent; color: var(--acc-fg); }
 
@@ -234,10 +250,10 @@ body, .acc-root {
   white-space: nowrap;
 }
 .acc-badge-neutral { background: var(--acc-hover); color: var(--acc-fg-weak); }
-.acc-badge-info { background: color-mix(in srgb, var(--acc-accent) 11%, transparent); border-color: color-mix(in srgb, var(--acc-accent) 26%, transparent); color: var(--acc-accent); }
-.acc-badge-success { background: color-mix(in srgb, var(--acc-success) 12%, transparent); border-color: color-mix(in srgb, var(--acc-success) 30%, transparent); color: var(--acc-success); }
-.acc-badge-warn { background: color-mix(in srgb, var(--acc-warn) 14%, transparent); border-color: color-mix(in srgb, var(--acc-warn) 34%, transparent); color: color-mix(in srgb, var(--acc-warn) 78%, var(--acc-fg)); }
-.acc-badge-danger { background: color-mix(in srgb, var(--acc-danger) 10%, transparent); border-color: color-mix(in srgb, var(--acc-danger) 28%, transparent); color: var(--acc-danger); }
+.acc-badge-info { background: color-mix(in srgb, var(--acc-accent) 12%, transparent); border-color: color-mix(in srgb, var(--acc-accent) 28%, transparent); color: var(--acc-accent-text); }
+.acc-badge-success { background: color-mix(in srgb, var(--acc-success) 14%, transparent); border-color: color-mix(in srgb, var(--acc-success) 32%, transparent); color: var(--acc-success-text); }
+.acc-badge-warn { background: color-mix(in srgb, var(--acc-warn) 16%, transparent); border-color: color-mix(in srgb, var(--acc-warn) 36%, transparent); color: var(--acc-warn-text); }
+.acc-badge-danger { background: color-mix(in srgb, var(--acc-danger) 12%, transparent); border-color: color-mix(in srgb, var(--acc-danger) 30%, transparent); color: var(--acc-danger-text); }
 
 /* ---- empty / loading / error states ------------------------------------ */
 .acc-state {
@@ -257,7 +273,7 @@ body, .acc-root {
 .acc-state-title { color: var(--acc-fg); font: 600 14px/22px var(--acc-font); }
 .acc-state-hint, .acc-state-message { max-width: 56ch; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-state-message { word-break: break-word; }
-.acc-state-code { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid color-mix(in srgb, var(--acc-danger) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--acc-danger) 8%, transparent); color: var(--acc-danger); font-family: var(--acc-mono); font-size: 11px; letter-spacing: .02em; }
+.acc-state-code { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid color-mix(in srgb, var(--acc-danger) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--acc-danger) 8%, transparent); color: var(--acc-danger-text); font-family: var(--acc-mono); font-size: 11px; letter-spacing: .02em; }
 .acc-state-action { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 /* error: solid danger frame, left-aligned so long messages stay readable */
 .acc-state-error {
@@ -334,8 +350,9 @@ body, .acc-root {
 .acc-align-right, .acc-table th.acc-align-right, .acc-table td.acc-align-right { text-align: right; font-variant-numeric: tabular-nums; }
 .acc-align-center, .acc-table th.acc-align-center, .acc-table td.acc-align-center { text-align: center; }
 .acc-cell-text { display: inline; }
-.acc-cell-text.is-long { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.acc-cell-empty { color: var(--acc-fg-caption); }
+.acc-cell-text.is-long { display: inline-block; max-width: min(34ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.acc-cell-text.is-clip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-cell-empty { color: var(--acc-fg-faint); }
 
 /* ---- key/value list ----------------------------------------------------- */
 .acc-kv { display: flex; flex-direction: column; margin: 0; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
@@ -369,7 +386,7 @@ body, .acc-root {
 .acc-stat:active { background: var(--acc-hover); }
 .acc-stat-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); letter-spacing: .01em; }
 .acc-stat-value { color: var(--acc-fg); font: 600 20px/28px var(--acc-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.acc-stat-reason { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--acc-danger); font: 11px/16px var(--acc-font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.acc-stat-reason { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--acc-danger-text); font: 11px/16px var(--acc-font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .acc-stat-unavailable .acc-stat-value { color: var(--acc-fg-faint); font-size: 14px; font-weight: 500; line-height: 22px; }
 
 /* ---- tabs --------------------------------------------------------------- */
@@ -433,7 +450,7 @@ body, .acc-root {
 .acc-select[aria-invalid="true"], .acc-input[aria-invalid="true"], .acc-textarea[aria-invalid="true"] { border-color: var(--acc-danger); }
 .acc-input { height: 32px; }
 .acc-textarea { min-height: 96px; padding: 8px; resize: vertical; font-family: var(--acc-mono); font-size: 12px; line-height: 18px; }
-.acc-input::placeholder, .acc-textarea::placeholder { color: var(--acc-fg-caption); }
+.acc-input::placeholder, .acc-textarea::placeholder { color: var(--acc-fg-faint); }
 .acc-select option { background: var(--acc-card); color: var(--acc-fg); }
 
 /* ---- grids & utilities -------------------------------------------------- */
@@ -443,7 +460,7 @@ body, .acc-root {
 .acc-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .acc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .acc-muted { color: var(--acc-fg-weak); }
-.acc-mono { font-family: var(--acc-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.acc-mono { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-family: var(--acc-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .acc-grow { flex: 1 1 auto; min-width: 0; }
 .acc-hidden { display: none; }
 
@@ -493,6 +510,29 @@ const ACC_PAGE_ICONS = {
   diagnostics: 'diagnostics',
   templates: 'templates',
   recovery: 'recovery',
+}
+
+/** Fallback one-line descriptions when a page registers no `descriptionKey`. */
+const ACC_PAGE_DESCRIPTIONS = {
+  overview: 'nav.desc.overview',
+  agents: 'nav.desc.agents',
+  tools: 'nav.desc.tools',
+  sessions: 'nav.desc.sessions',
+  meta: 'nav.desc.meta',
+  usage: 'nav.desc.usage',
+  diagnostics: 'nav.desc.diagnostics',
+  templates: 'nav.desc.templates',
+  recovery: 'nav.desc.recovery',
+}
+
+/** Module state → shared i18n key for the visible navigation pill. */
+const ACC_STATE_KEYS = {
+  FULL: 'common.stateFull',
+  PARTIAL: 'common.statePartial',
+  ALTERNATIVE: 'common.stateAlternative',
+  BLOCKED: 'common.stateBlocked',
+  DEFERRED: 'common.stateDeferred',
+  UNKNOWN: 'common.stateUnknown',
 }
 
 /** Rail needs room for a 176px column; below that the navigation becomes a bar. */
@@ -561,6 +601,10 @@ function AccSection(props) {
     return () => observer.disconnect()
   }, [])
 
+  // Long ids/paths become hoverable: one observer for the whole section beats
+  // nine pages repeating title plumbing (modal content is outside this tree).
+  useEffect(() => ACC.annotateTruncation(rootRef.current), [])
+
   useEffect(() => {
     if (pages.length === 0) return
     if (!pages.some((page) => page.id === activeId)) {
@@ -584,6 +628,8 @@ function AccSection(props) {
 
   const active = pages.find((page) => page.id === activeId) || pages[0]
   const wide = layout === 'wide'
+  const pageTitle = active ? t(active.titleKey) : t('nav.title')
+  const pageDescription = active ? t(active.descriptionKey || ACC_PAGE_DESCRIPTIONS[active.id] || 'nav.description') : t('nav.description')
 
   /** @param {object} page @returns {unknown} */
   function renderNavItem(page) {
@@ -609,9 +655,8 @@ function AccSection(props) {
             {
               className: `acc-nav-state acc-badge acc-badge-${stateTone(moduleState.state)}`,
               title: String(moduleState.detail || moduleState.state),
-              'aria-label': String(moduleState.state),
             },
-            moduleState.state,
+            t(ACC_STATE_KEYS[moduleState.state] || 'common.stateUnknown'),
           )
         : null,
     )
@@ -623,13 +668,25 @@ function AccSection(props) {
     h(
       'header',
       { className: 'acc-header' },
-      h('div', { className: 'acc-header-text' }, h('h2', { className: 'acc-title' }, t('nav.title')), h('p', { className: 'acc-subtitle' }, t('nav.description'))),
+      h(
+        'div',
+        { className: 'acc-header-text' },
+        h(
+          'div',
+          { className: 'acc-eyebrow' },
+          h('span', { className: 'acc-eyebrow-name' }, t('nav.title')),
+          health.status === 'ready' && health.data
+            ? h('span', { className: 'acc-version', title: String(health.data.storageRoot || '') }, `v${health.data.version}`)
+            : null,
+        ),
+        h('h2', { className: 'acc-title' }, pageTitle),
+        h('p', { className: 'acc-subtitle' }, pageDescription),
+      ),
       h(
         'div',
         { className: 'acc-header-meta' },
         health.status === 'error' ? h(C.Badge, { tone: 'danger', title: String(health.error && health.error.message) }, t('common.hostUnavailable')) : null,
-        health.status === 'ready' && health.data ? h('span', { className: 'acc-version', title: String(health.data.storageRoot || '') }, `v${health.data.version}`) : null,
-        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('common.refresh') }, t('common.refresh')),
+        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('nav.refreshStatusHint'), ariaLabel: t('nav.refreshStatus') }, t('nav.refreshStatus')),
       ),
     ),
     pages.length === 0

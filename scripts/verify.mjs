@@ -84,11 +84,21 @@ const REQUIRED = [
   'lib/core/caps.js',
   'lib/core/errors.js',
   'lib/core/util.js',
+  'lib/core/cache.js',
+  'lib/core/compat.js',
   'scripts/build-client.mjs',
   'src/client/kernel.js',
   'src/client/app.js',
   'src/client/i18n/common.js',
 ]
+// The host entry declares its own VERSION literal; a release that bumps one and
+// not the other would report a wrong version in /health.
+const pkgVersion = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version
+const entryVersion = /export const VERSION = '([^']+)'/.exec(await readFile(path.join(ROOT, 'index.js'), 'utf8'))?.[1]
+if (pkgVersion !== entryVersion) {
+  problems.push(`index.js VERSION (${entryVersion}) must equal package.json version (${pkgVersion})`)
+}
+
 for (const relative of REQUIRED) {
   if (!(await exists(relative))) problems.push(`missing required file: ${relative}`)
 }

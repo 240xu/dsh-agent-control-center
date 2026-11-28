@@ -140,7 +140,7 @@
     const providerName = row.unknown ? props.t('usage.unknownProvider') : String(row.provider)
     const modelText = row.models
       .map((model) => `${model.unknown ? props.t('usage.unknownProvider') : model.model} ${num(model.totals.totalTokens)} tokens · ${num(model.totals.calls)} ${props.t('usage.calls')} · ${percent(model.share)}`)
-      .join('；')
+      .join(ACC.l10n.lang() === 'en' ? '; ' : '；')
     const text = props.t('usage.chartAria', {
       provider: providerName,
       tokens: num(row.totals.totalTokens),
@@ -498,7 +498,7 @@
     const today = overview.today && overview.today.date ? overview.today.date : ''
     const dates = [...new Set([...availableDays, today].filter((key) => typeof key === 'string' && key.length === 10))].sort()
     const selected = date.length > 0 && dates.includes(date) ? date : today
-    const updatedAt = overview.updatedAt ? ACC.fmt.dateTime(overview.updatedAt) : t('usage.never')
+    const updatedAt = overview.updatedAt ? ACC.l10n.dateTime(overview.updatedAt, t) : t('usage.never')
     const hasDayData = day.hasData === true
     const trendProviders = Array.isArray(overview.trend && overview.trend.providers) ? overview.trend.providers : []
     const empty = hasDayData !== true && trendProviders.length === 0
@@ -522,7 +522,7 @@
       h(
         C.Card,
         {
-          title: t('usage.title'),
+          title: t('usage.cardTitle'),
           subtitle: t('usage.description'),
           actions: h(
             'div',
@@ -530,7 +530,7 @@
             h('span', { style: { fontSize: '11px', color: TOKENS.weak } }, t('usage.updatedAt', { time: updatedAt })),
             h(
               C.Btn,
-              { onClick: () => state.reload(true), disabled: state.refreshing === true || switching, title: t('usage.refresh') },
+              { onClick: () => state.reload(true), disabled: state.refreshing === true || switching, title: t('usage.refresh'), ariaLabel: t('usage.refreshUsage') },
               state.refreshing === true ? t('usage.refreshing') : t('usage.refresh'),
             ),
           ),
@@ -559,7 +559,8 @@
               C.Notice,
               { tone: 'warn' },
               h('div', null, t('usage.since', { since: source.since ? ACC.fmt.dateTime(source.since) : t('usage.never') })),
-              h('div', null, t('usage.sinceReason', { reason: String(source.sinceReason || t('usage.replayUnavailable')) })),
+              h('div', null, ACC.l10n.host('usage.sinceReasonGeneric', source.sinceReason) || t('usage.replayUnavailable')),
+              ACC.l10n.raw(t('usage.rawHostText'), source.sinceReason),
             )
           : null,
         Number(consistency.invalidDayKeyCount) > 0

@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.2.0 — 2026-11-29
+
+Verified against DSH `0.2.2-rc.5`. Everything below was exercised on an isolated
+`accverify` profile; the numbers in the acceptance report come from that run.
+
+### Added
+
+- **Read-through cache** for the three expensive read-only views: `tools.list`
+  (~5.5 s -> ~0.07 s on a hit), `diagnostics.run` (seconds -> ~14 ms), and
+  `recovery.scan` (seconds -> ~8 ms). Same-key concurrency shares one scan,
+  errors are never cached, `refresh: true` bypasses, `cacheTtlMs` tunes the TTL
+  (null = module defaults, number = all, object = one module, 0 = off), and each
+  module warms up after activation without blocking it.
+- **Compatibility layer** (`lib/core/compat.js`): version detection from
+  `profileContext`/argv/`DSH_INSTALL_DIR`, semver comparison, a capability ->
+  module requirement matrix, and a verdict exposed as `compat` in `/health`
+  (`full|degraded|unsupported`, `tested`, `readOnly`, per-module reasons). Host
+  write methods are refused with 403 while the verdict is read-only, so an
+  untested host version cannot corrupt host files; plugin-owned storage keeps
+  working.
+- **Refusals are audited**: a denied request now appends `http.rejected` to the
+  plugin audit log instead of leaving no trail.
+- **Documentation and community files**: rewritten `README.md`/`README.zh.md`,
+  `docs/07-GUIDE.md` (task-oriented user guide), `docs/08-COMPATIBILITY.md`,
+  `docs/09-ARCHITECTURE.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms, PR
+  template, CODEOWNERS, `.editorconfig`, `.nvmrc`, `.gitattributes`.
+- **Release tooling**: `scripts/release.mjs` (gates -> version -> tag -> push ->
+  publish) and a CI workflow that runs the build, the full suite, the contract
+  gate and a packed-artifact smoke on Node 22 and 24.
+- **Product roadmap** (`docs/ROADMAP.md`) with IA review, three release
+  proposals, and the capabilities the host cannot support.
+
+### Changed
+
+- **UI/UX overhaul (two rounds, browser-verified)**: per-page titles and
+  descriptions, icon navigation with text status pills, contrast-safe semantic
+  colours (44 measurements, minimum 4.93:1 light / 5.09:1 dark), unified
+  loading/error/empty states, sticky table heads, row hover, truncation with
+  `title`, focus rings, reduced-motion support, responsive breakpoints driven by
+  the panel width, English UI without Chinese leakage (host text is mapped per
+  id, raw text stays in a labelled `Raw` region), line-level diff confirmation
+  before writing AGENTS.md or applying a template, plural-aware confirmations,
+  actionable empty states, scan progress with a cancel button, and unique
+  accessible names for repeated controls.
+- `sessions.archive`/`unarchive` confirm through the host dialog; archive stays
+  the only session action because the host still exposes no delete API.
+- Recovery scan ranges are capped at the backend limit (120 -> 100) and every
+  explicit refresh now bypasses the cache.
+
+### Fixed
+
+- **Security**: `templates.preview` was an arbitrary-file read primitive inside
+  the read roots (could return `~/.dsh/.credentials.yaml` and `~/.npmrc`); it is
+  now restricted to real instruction files. Instruction files reached through a
+  symlink are refused instead of reading/writing their target, and the path
+  fence denies `$DSH_HOME` credentials, provider keys, profiles, storage and
+  skills. The fallback HTTP fence now rejects non-loopback `Host` headers (DNS
+  rebinding). Internal error hints are sanitized before they reach the page.
+- Registry `refresh()` re-probes modules, so a module that reported BLOCKED
+  before its host service mounted recovers instead of staying blocked for the
+  process lifetime.
+- `util.redact` covers hyphenated key prefixes (`sk-...`), so provider keys
+  cannot reach the audit log in plaintext.
+- The audit list, health aggregate and `updateState` edge cases found by the new
+  contract suite.
+
+### Tests
+
+- 153 -> **309** behaviour tests (contract, capability matrix, HTTP limits,
+  storage atomicity, compatibility, cache, security). All green.
+
 ## 0.1.0 — 2026-11-28
 
 First release, verified against DSH `0.2.2-rc.5` (web profile).

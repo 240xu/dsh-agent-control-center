@@ -10,13 +10,34 @@
  */
 import { createCore, normalizeConfig } from './lib/core/index.js'
 import { createHttp } from './lib/core/http.js'
+import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
+
+/**
+ * Methods that write host-owned data (instruction files, session archive,
+ * templates applied to disk, diagnostics repairs). A compatibility verdict of
+ * readOnly refuses them; plugin-owned storage keeps working so the user can
+ * still inspect and repair the plugin itself.
+ */
+const HOST_WRITE_METHODS = Object.freeze([
+  'agents.save',
+  'agents.restore',
+  'sessions.archive',
+  'sessions.unarchive',
+  'templates.apply',
+  'templates.create',
+  'templates.update',
+  'templates.delete',
+  'templates.import',
+  'meta.importApply',
+  'diagnostics.fix',
+])
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []
 
@@ -102,6 +123,31 @@ export function apply(ctx, rawConfig) {
       log.warn('webServer unavailable: HTTP channel disabled (module pages stay BLOCKED)')
       return
     }
+    // Compatibility verdict: probed once after mount, then reported in /health
+    // so a page can warn before a write on an untested host version.
+    const compatibility = createCompatibility({ ctx: routeCtx, caps: core.caps, log: log.info })
+    let compatDetected = false
+    void compatibility
+      .ensure()
+      .then(() => {
+        compatDetected = true
+      })
+      .catch(() => {})
+    const compatibilityHealth = () => {
+      if (!compatDetected) return { status: 'detecting', level: 'unknown' }
+      const verdict = compatibility.current()
+      return {
+        status: 'ready',
+        level: verdict.level,
+        version: verdict.version,
+        versionSource: verdict.versionSource,
+        versionKnown: verdict.versionKnown,
+        tested: verdict.tested,
+        readOnly: verdict.readOnly,
+        limits: verdict.limits,
+        reasons: verdict.reasons,
+      }
+    }
     const http = createHttp({
       prefix: HTTP_PREFIX,
       version: VERSION,
@@ -113,9 +159,26 @@ export function apply(ctx, rawConfig) {
           return undefined
         }
       },
-      dispatch: (method, params, context) => registry.dispatch(method, params, context),
+      onRejected: (info) => {
+        void core.storage
+          .audit({ op: 'http.rejected', result: 'rejected', target: info.path, detail: `${info.method} ${info.status} from ${info.address}` })
+          .catch(() => {})
+      },
+      dispatch: async (method, params, context) => {
+        if (HOST_WRITE_METHODS.includes(method)) {
+          const verdict = compatibilityHealth()
+          if (verdict.status !== 'ready' || verdict.readOnly === true) {
+            const level = verdict.status === 'ready' ? `${verdict.level} ${String(verdict.version ?? '')}`.trim() : verdict.status
+            throw core.errors.forbidden('宿主版本未验证：写操作已按只读模式拒绝', {
+              hint: `compatibility=${level}; 插件自有存储与只读页面不受影响，详见 /health 的 compat 字段`,
+            })
+          }
+        }
+        return registry.dispatch(method, params, context)
+      },
       health: () => ({
         version: VERSION,
+        compat: compatibilityHealth(),
         prefix: HTTP_PREFIX,
         startedAt: new Date(core.startedAt).toISOString(),
         storageRoot: core.storage.root,

@@ -112,7 +112,7 @@
       return () => clearTimeout(timer)
     }, [state])
     const label = state === 'done' ? props.t('meta.copied') : state === 'failed' ? props.t('meta.copyFailed') : props.label || props.t('meta.copy')
-    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, ariaLabel: props.ariaLabel || label, style: { padding: '0 6px' } }, label)
   }
 
   /** Collapsible block with a real button header. */
@@ -195,7 +195,7 @@
       'div',
       { key: label, style: { display: 'flex', gap: '6px', minWidth: 0, fontSize: '11px', lineHeight: '16px' } },
       h('span', { className: 'acc-muted', style: { flex: '0 0 auto' } }, `${label}:`),
-      h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, wordBreak: 'break-word' }, title: text }, text),
+      h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, wordBreak: 'break-word', overflowWrap: 'anywhere' }, title: text }, text),
     )
   }
 
@@ -225,7 +225,7 @@
             ? h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '4px' } },
-                composition.removed.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, `- ${line.text}`)),
+                composition.removed.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--acc-danger-text, #b42318)' } }, `- ${line.text}`)),
               )
             : null,
         ),
@@ -238,7 +238,7 @@
             ? h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '4px' } },
-                composition.added.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-state-success-primary, #22c55e)' } }, `+ ${line.text}`)),
+                composition.added.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--acc-success-text, #15803d)' } }, `+ ${line.text}`)),
               )
             : null,
         ),
@@ -273,7 +273,7 @@
             'div',
             { className: 'acc-row' },
             h(C.Badge, { tone: 'neutral' }, t('meta.agentCount', { count: agents.length })),
-            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('meta.refreshAgents') }, t('common.refresh')),
           ),
         },
         agents.length === 0
@@ -325,7 +325,14 @@
                 ),
               ),
             ),
-        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted', style: { margin: 0, paddingLeft: '18px', fontSize: '11px' } }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
+        Array.isArray(data.notes) && data.notes.length > 0
+          ? h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', null, t('meta.hostNotesFold')),
+              ACC.l10n.raw(t('meta.rawHostText'), data.notes.join('\n')),
+            )
+          : null,
       ),
       h(
         C.Card,
@@ -341,7 +348,15 @@
                   { label: t('meta.agentsMdInChain'), value: yesNoBadge(md.inChain, t) },
                   { label: t('meta.agentsMdFiles'), value: String(md.fileCount === undefined ? '—' : md.fileCount) },
                   { label: t('meta.source'), value: String(md.source || '') },
-                  { label: t('meta.basis'), value: String(md.basis || '') },
+                  {
+                    label: t('meta.basis'),
+                    value: h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                      h('span', null, ACC.l10n.host('meta.basisAgentsList', md.basis)),
+                      ACC.l10n.raw(t('meta.rawHostText'), md.basis),
+                    ),
+                  },
                 ],
               }),
               Array.isArray(md.files) && md.files.length > 0
@@ -374,7 +389,14 @@
             { label: t('meta.sessionsTotal'), value: sessions.available === true ? String(sessions.total) : String(t('common.unavailable')) },
           ],
         }),
-        models.default && models.default.available === true && models.default.basis ? h(C.Notice, { tone: 'info' }, String(models.default.basis)) : null,
+        models.default && models.default.available === true && models.default.basis
+          ? h(
+              C.Notice,
+              { tone: 'info' },
+              ACC.l10n.host('meta.modelBasisGeneric', models.default.basis),
+              ACC.l10n.raw(t('meta.rawHostText'), models.default.basis),
+            )
+          : null,
       ),
     )
   }
@@ -453,7 +475,7 @@
             'div',
             { className: 'acc-row' },
             h(C.Badge, { tone: 'neutral' }, t('meta.presetCount', { count: items.length })),
-            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('meta.refreshPresets') }, t('common.refresh')),
           ),
         },
         items.length === 0
@@ -505,7 +527,14 @@
               ),
             ),
         h(C.Truncated, { truncated: data.truncated === true, label: `${t('meta.presetsTruncated')} ${data.total}` }),
-        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted', style: { margin: 0, paddingLeft: '18px', fontSize: '11px' } }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
+        Array.isArray(data.notes) && data.notes.length > 0
+          ? h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', null, t('meta.hostNotesFold')),
+              ACC.l10n.raw(t('meta.rawHostText'), data.notes.join('\n')),
+            )
+          : null,
       ),
       selected.length > 0 ? h(PresetDetailModal, { t, presetId: selected, onClose: () => setSelected('') }) : null,
     )
@@ -556,12 +585,14 @@
               'div',
               { style: STACK_STYLE, 'aria-live': 'polite' },
               h(C.Notice, { tone: 'success' }, t('meta.exportGenerated', { presets: presetCount, agents: agentCount, bytes: ACC.fmt.bytes(utf8Bytes(text)) })),
-              Array.isArray(exported.warnings) && exported.warnings.length > 0 ? h(C.Notice, { tone: 'warn' }, exported.warnings.join(' · ')) : null,
+              Array.isArray(exported.warnings) && exported.warnings.length > 0
+                ? h(C.Notice, { tone: 'warn' }, t('meta.exportWarningsFold'), ACC.l10n.raw(t('meta.rawHostText'), exported.warnings.join('\n')))
+                : null,
               exported.truncated === true ? h(C.Notice, { tone: 'warn' }, String(exported.truncationReason || t('meta.exportTruncated'))) : null,
               h(C.KeyValues, {
                 items: [
                   { label: t('meta.exportSchemaVersion'), value: String(exported.schemaVersion) },
-                  { label: t('meta.exportedAt'), value: ACC.fmt.dateTime(exported.exportedAt) },
+                  { label: t('meta.exportedAt'), value: ACC.l10n.dateTime(exported.exportedAt, t) },
                   { label: t('meta.exportBytes'), value: ACC.fmt.bytes(utf8Bytes(text)) },
                   { label: t('meta.exportPresets'), value: String(presetCount) },
                   { label: t('meta.exportAgents'), value: String(agentCount) },
@@ -692,7 +723,7 @@
                   }),
                 },
                 { label: t('meta.exportSchemaVersion'), value: String(preview.documentSummary ? preview.documentSummary.schemaVersion : '—') },
-                { label: t('meta.exportedAt'), value: preview.documentSummary && preview.documentSummary.exportedAt ? ACC.fmt.dateTime(preview.documentSummary.exportedAt) : '—' },
+                { label: t('meta.exportedAt'), value: preview.documentSummary && preview.documentSummary.exportedAt ? ACC.l10n.dateTime(preview.documentSummary.exportedAt, t) : '—' },
                 { label: t('meta.importModels'), value: models === null ? t('meta.importUnchangedValue') : t('meta.importChangedValue') },
               ],
             }),
@@ -779,7 +810,15 @@
                 { label: t('meta.importHash'), value: h('span', { className: 'acc-mono' }, String(applied.pluginState ? applied.pluginState.hash : '')) },
                 { label: t('meta.importHostPresets'), value: applied.hostConfig && applied.hostConfig.available === false ? h(C.Badge, { tone: 'danger' }, t('meta.importBlocked')) : h(C.Badge, { tone: 'success' }, t('meta.importWritable')) },
                 { label: t('meta.importHostModels'), value: applied.models && applied.models.available === false ? h(C.Badge, { tone: 'warn' }, t('meta.importNotApplied')) : h(C.Badge, { tone: 'success' }, t('meta.importWritable')) },
-                { label: t('meta.importRollback'), value: String(applied.rollback ? applied.rollback.reason : '') },
+                {
+                  label: t('meta.importRollback'),
+                  value: h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                    h('span', null, ACC.l10n.host('meta.rollbackGeneric', applied.rollback ? applied.rollback.reason : '')),
+                    ACC.l10n.raw(t('meta.rawHostText'), applied.rollback ? applied.rollback.reason : ''),
+                  ),
+                },
               ],
             }),
             applied.hostConfig && applied.hostConfig.available === false ? h(C.Notice, { tone: 'danger' }, `${t('meta.importBlockedNotice')} ${String(applied.hostConfig.reason || '')}`) : null,
