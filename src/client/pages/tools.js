@@ -1,11 +1,18 @@
 /* Tools page — read-only registry inventory with the three status layers
- * (registered / visible to the selected Agent / called in history). Every
- * unavailable block shows its reason; the page never runs a tool probe. */
+ * (registered / visible to the selected Agent / called in history).
+ *
+ * Interaction rules kept here:
+ *   - The inventory is filterable and never calls a probe.
+ *   - A tool row is one button (`aria-expanded`) that opens the detail card;
+ *     `/` focuses the search field and Esc collapses the open detail.
+ *   - Every unavailable block shows its reason instead of a 0.
+ *   - Schema text and evidence rows are copyable, so a report can quote them. */
 (function toolsPage() {
-  /* Layout only: the host scrolls the content column, so pages never take over
-   * height/overflow. Colors/typography come from the shared acc-* classes. */
+  /* Layout only: the host scrolls the content column, so the page never takes
+   * over height/overflow. Colors/typography come from the shared acc-* classes. */
   const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
+  const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '260px' }
 
   /** @param {string} value @param {Function} t */
   function statusBadge(value, t) {
@@ -14,12 +21,31 @@
     return h(C.Badge, { tone, title: String(value) }, label)
   }
 
+  /**
+   * A named layer badge ("✓ registered" / "✗ visible") so three yes/no badges
+   * in a row stay distinguishable without hovering.
+   * @param {{ label: string, value: string, t: Function }} props
+   */
+  function layerBadge(props) {
+    const tone = props.value === 'yes' ? 'success' : props.value === 'no' ? 'neutral' : 'warn'
+    const glyph = props.value === 'yes' ? '✓' : props.value === 'no' ? '✗' : '?'
+    const text = props.value === 'yes' ? props.t('tools.yes') : props.value === 'no' ? props.t('tools.no') : props.value === 'unknown' ? props.t('tools.unknown') : props.t('common.unavailable')
+    return h(C.Badge, { tone, title: `${props.label}: ${text}` }, `${glyph} ${props.label}`)
+  }
+
+  /** @param {unknown} rate @param {Function} t */
+  function rateValue(rate) {
+    if (rate === null || typeof rate !== 'object') return null
+    const source = /** @type {Record<string, any>} */ (rate)
+    if (source.available === true && typeof source.value === 'number') return source.value
+    return null
+  }
+
   /** @param {unknown} rate @param {Function} t */
   function rateText(rate, t) {
-    if (rate === null || typeof rate !== 'object') return String(t('common.unknown'))
-    const source = /** @type {Record<string, any>} */ (rate)
-    if (source.available === true && typeof source.value === 'number') return `${(source.value * 100).toFixed(1)}%`
-    return String(t('common.unavailable'))
+    const value = rateValue(rate)
+    if (value === null) return String(t('common.unavailable'))
+    return `${(value * 100).toFixed(1)}%`
   }
 
   /** @param {number | null | undefined} value */
@@ -27,6 +53,67 @@
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
     if (value < 1000) return `${Math.round(value)} ms`
     return `${(value / 1000).toFixed(2)} s`
+  }
+
+  /**
+   * Share of one cluster inside the failed calls of the window, rendered as a
+   * bar with the exact numbers in its text alternative.
+   * @param {{ count: number, total: number, t: Function }} props
+   */
+  function RatioBar(props) {
+    const total = props.total > 0 ? props.total : 0
+    const ratio = total === 0 ? 0 : Math.min(1, props.count / total)
+    const percent = total === 0 ? '0' : (ratio * 100).toFixed(0)
+    const label = props.t('tools.clusterShare', { count: props.count, percent })
+    return h(
+      'div',
+      { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '150px' } },
+      h(
+        'div',
+        { className: 'acc-bar', role: 'img', 'aria-label': label, title: label, style: { flex: '1 1 auto' } },
+        h('div', { className: 'acc-bar-fill is-danger', style: { width: `${Math.round(ratio * 100)}%` } }),
+      ),
+      h('span', { className: 'acc-muted', style: { fontVariantNumeric: 'tabular-nums' } }, `${percent}%`),
+    )
+  }
+
+  /** Copy one block of evidence text; feedback is inline, not a toast. */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      const finish = (next) => setState(next)
+      if (text.length === 0) {
+        finish('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => finish('done'), () => finish('failed'))
+        return
+      }
+      finish('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('tools.copied') : state === 'failed' ? props.t('tools.copyFailed') : props.label || props.t('tools.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, 'aria-live': 'polite' }, label)
+  }
+
+  /** Esc collapses the open detail panel while it is open. */
+  function useEscape(active, onEscape) {
+    ACC.useEffect(() => {
+      if (!active) return undefined
+      const handler = (event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        onEscape()
+      }
+      document.addEventListener('keydown', handler)
+      return () => document.removeEventListener('keydown', handler)
+    }, [active, onEscape])
   }
 
   /** @param {{ value: unknown, onOpen: Function, t: Function }} props */
@@ -37,12 +124,13 @@
     return h(C.Badge, { tone, title: String(source.basis || '') }, label)
   }
 
-  /** @param {{ detail: any, t: Function }} props */
+  /** @param {{ detail: any, t: Function, onClose: Function }} props */
   function DetailBody(props) {
-    const { detail, t } = props
+    const { detail, t, onClose } = props
     const definition = detail.definition || {}
     const history = detail.history || {}
     const checks = detail.checks || {}
+    const status = detail.status || {}
     const clusters = Array.isArray(history.errorClusters) ? history.errorClusters : []
     const samples = Array.isArray(history.failureSamples) ? history.failureSamples : []
     const agents = Array.isArray(detail.visibility && detail.visibility.agents) ? detail.visibility.agents : []
@@ -50,77 +138,96 @@
     const parameters = detail.schema && detail.schema.parameters
     const outputSchema = detail.schema && detail.schema.outputSchema
     const issues = Array.isArray(definition.issues) ? definition.issues : []
+    const failures = typeof history.failures === 'number' ? history.failures : 0
+    const clusterMax = clusters.reduce((max, cluster) => Math.max(max, Number(cluster.count) || 0), 0)
+    const schemaText = parameters === null || parameters === undefined ? '' : String(parameters.text || '')
 
     return h(
       'div',
-      { style: PAGE_STYLE },
+      { style: STACK_STYLE },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'div',
+          { className: 'acc-row' },
+          statusBadge(status.registered, t),
+          statusBadge(status.visibleToCurrentAgent, t),
+          statusBadge(status.called, t),
+          h(SourceBadge, { value: detail.source, t }),
+        ),
+        h(C.Btn, { tone: 'ghost', onClick: onClose, title: t('tools.closeDetailHint') }, t('tools.closeDetail')),
+      ),
       h(C.Notice, { tone: 'info' }, t('tools.probeNotice')),
-      h(
-        C.Card,
-        { title: t('tools.detailChecks') },
-        definition.available === false
-          ? h(C.Notice, { tone: 'warn' }, String(definition.reason || ''))
-          : h(C.KeyValues, {
-              items: [
-                { label: t('tools.definitionComplete'), value: statusBadge(definition.definitionComplete === true ? 'yes' : 'no', t) },
-                { label: t('tools.schemaParsable'), value: statusBadge(definition.schemaParsable === true ? 'yes' : 'no', t) },
-                { label: t('tools.executablePresent'), value: statusBadge(definition.hasExecute === true ? 'yes' : 'no', t) },
-                { label: t('tools.nameUnique'), value: statusBadge(checks.nameUnique === true ? 'yes' : checks.nameUnique === false ? 'no' : 'unknown', t) },
-                { label: t('tools.parameterCount'), value: String(definition.parameterCount === undefined ? '—' : definition.parameterCount) },
-                { label: t('tools.definitionTimeout'), value: definition.timeoutMs === null || definition.timeoutMs === undefined ? '—' : msText(definition.timeoutMs) },
-                { label: t('tools.shadowedIn'), value: Array.isArray(checks.shadowedIn) && checks.shadowedIn.length > 0 ? checks.shadowedIn.join(', ') : t('common.none') },
-              ],
-            }),
-        issues.length === 0
-          ? h(C.Notice, { tone: 'success' }, t('tools.noIssues'))
-          : h(C.Table, {
-              columns: [
-                { key: 'code', label: t('tools.issueCode'), render: (row) => h('span', { className: 'acc-mono' }, row.code) },
-                { key: 'message', label: t('tools.issueMessage') },
-              ],
-              rows: issues,
-              rowKey: 'code',
-            }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.statusTitle') },
-        h(C.KeyValues, {
-          items: [
-            { label: t('tools.registered'), value: statusBadge(detail.status.registered === 'yes' ? 'yes' : 'no', t) },
-            { label: t('tools.registeredWhere'), value: Array.isArray(detail.registeredWhere) && detail.registeredWhere.length > 0 ? detail.registeredWhere.join(', ') : '—' },
-            { label: t('tools.visible'), value: statusBadge(detail.status.visibleToCurrentAgent, t) },
-            { label: t('tools.called'), value: statusBadge(detail.status.called, t) },
-            { label: t('tools.source'), value: h(SourceBadge, { value: detail.source, t }) },
-            { label: t('tools.visibilityBasis'), value: String((detail.visibility && detail.visibility.basis) || '') },
-          ],
-        }),
-        detail.visibility && detail.visibility.currentAgent && detail.visibility.currentAgent.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.noAgent')} ${String(detail.visibility.currentAgent.reason || '')}`)
-          : null,
-      ),
-      h(
-        C.Card,
-        { title: t('tools.visibilityAgents') },
-        agents.length === 0
-          ? h(C.Empty, { title: t('tools.noAgents'), hint: t('tools.noAgentsHint') })
-          : h(C.Table, {
-              columns: [
-                { key: 'id', label: t('tools.agent'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
-                { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
-                { key: 'conditional', label: t('tools.conditional'), render: (row) => (row.visible === true ? (row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')) : '—') },
-                { key: 'basis', label: t('common.detail'), render: (row) => String(row.basis || '') },
-              ],
-              rows: agents,
-              rowKey: 'id',
-            }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.visibilityPresets') },
-        presets.length === 0
-          ? h(C.Empty, { title: t('tools.noPresets') })
-          : h(C.Table, {
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionStatus')),
+      h(C.KeyValues, {
+        items: [
+          { label: t('tools.registeredWhere'), value: Array.isArray(detail.registeredWhere) && detail.registeredWhere.length > 0 ? detail.registeredWhere.join(', ') : '—' },
+          { label: t('tools.visibilityBasis'), value: String((detail.visibility && detail.visibility.basis) || '') },
+          { label: t('tools.conditional'), value: detail.conditional === true ? t('tools.conditionalTool') : detail.conditional === false ? t('tools.unconditionalTool') : t('common.unknown') },
+        ],
+      }),
+      detail.visibility && detail.visibility.currentAgent && detail.visibility.currentAgent.available === false
+        ? h(C.Notice, { tone: 'warn' }, `${t('tools.noAgent')} ${String(detail.visibility.currentAgent.reason || '')}`)
+        : null,
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionDefinition')),
+      definition.available === false
+        ? h(C.Notice, { tone: 'warn' }, String(definition.reason || ''))
+        : h(C.KeyValues, {
+            items: [
+              { label: t('tools.definitionComplete'), value: statusBadge(definition.definitionComplete === true ? 'yes' : 'no', t) },
+              { label: t('tools.schemaParsable'), value: statusBadge(definition.schemaParsable === true ? 'yes' : 'no', t) },
+              { label: t('tools.executablePresent'), value: statusBadge(definition.hasExecute === true ? 'yes' : 'no', t) },
+              { label: t('tools.nameUnique'), value: statusBadge(checks.nameUnique === true ? 'yes' : checks.nameUnique === false ? 'no' : 'unknown', t) },
+              { label: t('tools.parameterCount'), value: String(definition.parameterCount === undefined ? '—' : definition.parameterCount) },
+              { label: t('tools.definitionTimeout'), value: definition.timeoutMs === null || definition.timeoutMs === undefined ? '—' : msText(definition.timeoutMs) },
+              { label: t('tools.shadowedIn'), value: Array.isArray(checks.shadowedIn) && checks.shadowedIn.length > 0 ? checks.shadowedIn.join(', ') : t('common.none') },
+            ],
+          }),
+      issues.length === 0
+        ? h(C.Notice, { tone: 'success' }, t('tools.noIssues'))
+        : h(C.Table, {
+            columns: [
+              { key: 'code', label: t('tools.issueCode'), render: (row) => h('span', { className: 'acc-mono' }, row.code) },
+              { key: 'message', label: t('tools.issueMessage'), render: (row) => h('span', { title: String(row.message || '') }, String(row.message || '')) },
+            ],
+            rows: issues,
+            rowKey: 'code',
+          }),
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionVisibility')),
+      agents.length === 0
+        ? h(C.Empty, { title: t('tools.noAgents'), hint: t('tools.noAgentsHint') })
+        : h(C.Table, {
+            columns: [
+              {
+                key: 'id',
+                label: t('tools.agent'),
+                render: (row) =>
+                  h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                    h('span', { className: 'acc-mono' }, String(row.id)),
+                    h(
+                      'span',
+                      { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.basis || '') },
+                      row.visible === true
+                        ? row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')
+                        : String(row.basis || '—'),
+                    ),
+                  ),
+              },
+              { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
+            ],
+            rows: agents,
+            rowKey: 'id',
+          }),
+      presets.length === 0
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-muted' }, `${t('tools.visibilityPresets')} · ${presets.length}`),
+            h(C.Table, {
               columns: [
                 { key: 'id', label: t('tools.preset'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
                 { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
@@ -128,76 +235,133 @@
               rows: presets,
               rowKey: 'id',
             }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.history') },
-        history.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}`)
-          : h(
+          ),
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionHistory')),
+      history.available === false
+        ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}`)
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h(C.KeyValues, {
+              items: [
+                { label: t('tools.calls'), value: String(history.calls) },
+                { label: t('tools.successes'), value: String(history.successes) },
+                { label: t('tools.failures'), value: String(history.failures) },
+                { label: t('tools.unpaired'), value: h('span', { title: t('tools.unpairedHint') }, String(history.unpaired)) },
+                { label: t('tools.successRate'), value: rateText(history.successRate, t) },
+                { label: t('tools.lastCall'), value: history.lastCallAt ? ACC.fmt.dateTime(history.lastCallAt) : '—' },
+                {
+                  label: t('tools.duration'),
+                  value: history.duration && history.duration.available === true ? `${t('tools.durationMedian')} ${msText(history.duration.medianMs)}` : String(t('common.unavailable')),
+                },
+              ],
+            }),
+            history.duration && history.duration.available === true
+              ? h(C.Notice, { tone: 'info' }, `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)} · ${String(history.duration.basis || '')}`)
+              : h(C.Notice, { tone: 'warn' }, String((history.duration && history.duration.reason) || t('tools.durationUnavailable'))),
+            history.errorState && history.errorState.available === false
+              ? h(C.Notice, { tone: 'info' }, `${t('tools.historyNoErrorState')} ${String(history.errorState.reason || '')}`)
+              : null,
+          ),
+      history.available === false
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-row', style: { justifyContent: 'space-between' } },
+              h('h4', { className: 'acc-section-title' }, t('tools.errorDistribution')),
+              h('span', { className: 'acc-muted' }, t('tools.errorsTotal', { count: failures })),
+            ),
+            clusters.length === 0
+              ? h(C.Notice, { tone: 'success' }, t('tools.noErrors'))
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
+                    h('span', { className: 'acc-muted', style: { flex: '1 1 auto' } }, t('tools.cluster')),
+                    h('span', { className: 'acc-muted', style: { flex: '0 0 auto' } }, `${t('tools.clusterCount')} · ${t('tools.clusterShareLabel')}`),
+                  ),
+                  clusters.map((cluster) =>
+                    h(
+                      'div',
+                      {
+                        key: String(cluster.key),
+                        style: { display: 'flex', flexDirection: 'column', gap: '3px', padding: '6px 8px', border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))', borderRadius: 'var(--dsw-radius-sm, 8px)' },
+                      },
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'baseline', gap: '6px', minWidth: 0 } },
+                        h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, maxWidth: '150px' }, title: String(cluster.key) }, String(cluster.key)),
+                        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, String(cluster.kind)),
+                        h('span', { className: 'acc-grow' }),
+                        h('span', { style: { fontVariantNumeric: 'tabular-nums', fontSize: '12px' } }, ACC.fmt.num(Number(cluster.count) || 0)),
+                      ),
+                      h(RatioBar, { count: Number(cluster.count) || 0, total: Math.max(failures, clusterMax), t }),
+                      h(
+                        'div',
+                        { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+                        h('span', null, cluster.lastAt ? ACC.fmt.dateTime(cluster.lastAt) : '—'),
+                        cluster.example ? h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' }, title: String(cluster.example) }, String(cluster.example)) : null,
+                      ),
+                    ),
+                  ),
+                ),
+            h(
               'div',
-              { style: STACK_STYLE },
-              h(C.KeyValues, {
-                items: [
-                  { label: t('tools.calls'), value: String(history.calls) },
-                  { label: t('tools.successes'), value: String(history.successes) },
-                  { label: t('tools.failures'), value: String(history.failures) },
-                  { label: t('tools.unpaired'), value: String(history.unpaired), title: t('tools.unpairedHint') },
-                  { label: t('tools.successRate'), value: rateText(history.successRate, t) },
-                  { label: t('tools.lastCall'), value: history.lastCallAt ? ACC.fmt.dateTime(history.lastCallAt) : '—' },
-                  { label: t('tools.duration'), value: history.duration && history.duration.available === true ? `${t('tools.durationMedian')} ${msText(history.duration.medianMs)}` : String(t('common.unavailable')) },
-                ],
+              { className: 'acc-row', style: { justifyContent: 'space-between' } },
+              h('h4', { className: 'acc-section-title' }, t('tools.failureSamples')),
+              h(CopyButton, {
+                text: samples.map((sample) => `${sample.at ? new Date(Number(sample.at)).toISOString() : ''}\t${sample.tool}\t${sample.summary}`).join('\n'),
+                t,
+                label: t('tools.copySamples'),
               }),
-              history.duration && history.duration.available === true
-                ? h(C.Notice, { tone: 'info' }, `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)} · ${String(history.duration.basis || '')}`)
-                : h(C.Notice, { tone: 'warn' }, String((history.duration && history.duration.reason) || t('tools.durationUnavailable'))),
-              history.errorState && history.errorState.available === false
-                ? h(C.Notice, { tone: 'warn' }, String(history.errorState.reason || ''))
-                : null,
-              h('h4', { className: 'acc-card-title' }, t('tools.errorDistribution')),
-              clusters.length === 0
-                ? h(C.Notice, { tone: 'success' }, t('tools.noErrors'))
-                : h(C.Table, {
-                    columns: [
-                      { key: 'key', label: t('tools.cluster'), render: (row) => h('span', { className: 'acc-mono' }, String(row.key)) },
-                      { key: 'kind', label: t('tools.clusterKind'), render: (row) => String(row.kind) },
-                      { key: 'count', label: t('tools.clusterCount'), align: 'right', render: (row) => String(row.count) },
-                      { key: 'lastAt', label: t('tools.clusterLast'), render: (row) => (row.lastAt ? ACC.fmt.dateTime(row.lastAt) : '—') },
-                      { key: 'example', label: t('tools.clusterExample') },
-                    ],
-                    rows: clusters,
-                    rowKey: 'key',
-                  }),
-              h('h4', { className: 'acc-card-title' }, t('tools.failureSamples')),
-              samples.length === 0
-                ? h(C.Notice, { tone: 'info' }, t('tools.noSamples'))
-                : h(C.Table, {
-                    columns: [
-                      { key: 'at', label: t('tools.sampleTime'), render: (row) => (row.at ? ACC.fmt.dateTime(row.at) : '—') },
-                      { key: 'tool', label: t('tools.sampleTool'), render: (row) => h('span', { className: 'acc-mono' }, String(row.tool)) },
-                      { key: 'summary', label: t('tools.sampleError') },
-                    ],
-                    rows: samples,
-                    rowKey: 'at',
-                  }),
             ),
-      ),
+            h(C.Notice, { tone: 'info' }, t('tools.redactionNote')),
+            samples.length === 0
+              ? h(C.Notice, { tone: 'info' }, t('tools.noSamples'))
+              : h(C.Table, {
+                  columns: [
+                    {
+                      key: 'at',
+                      label: t('tools.sampleTime'),
+                      render: (row) =>
+                        h(
+                          'div',
+                          { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                          h('span', { style: { fontSize: '11px' } }, row.at ? ACC.fmt.dateTime(row.at) : '—'),
+                          h('span', { className: 'acc-mono', style: { fontSize: '11px' } }, String(row.tool)),
+                        ),
+                    },
+                    {
+                      key: 'summary',
+                      label: t('tools.sampleError'),
+                      render: (row) => h('span', { style: { maxWidth: '190px', display: 'inline-block' }, title: String(row.summary || '') }, String(row.summary || '')),
+                    },
+                  ],
+                  rows: samples,
+                  rowKey: 'at',
+                }),
+          ),
       h(
-        C.Card,
-        { title: t('tools.schema') },
-        parameters === null || parameters === undefined
-          ? h(C.Notice, { tone: 'warn' }, t('tools.schemaUnavailable'))
-          : h(
-              'div',
-              { style: STACK_STYLE },
-              h('div', { className: 'acc-muted' }, `${t('tools.parameters')} · ${parameters.bytes === undefined ? '' : ACC.fmt.bytes(parameters.bytes)}`),
-              h(C.Code, { text: String(parameters.text || '') }),
-              parameters.truncated ? h(C.Notice, { tone: 'warn' }, t('tools.schemaTruncated')) : null,
-              outputSchema === null || outputSchema === undefined
-                ? null
-                : h('div', { style: STACK_STYLE }, h('div', { className: 'acc-muted' }, t('tools.outputSchema')), h(C.Code, { text: String(outputSchema.text || '') })),
-            ),
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h('h4', { className: 'acc-section-title' }, t('tools.schema')),
+        parameters === null || parameters === undefined ? null : h(CopyButton, { text: schemaText, t, label: t('tools.copySchema') }),
       ),
+      parameters === null || parameters === undefined
+        ? h(C.Notice, { tone: 'warn' }, t('tools.schemaUnavailable'))
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-muted' }, `${t('tools.parameters')} · ${parameters.bytes === undefined ? '' : ACC.fmt.bytes(parameters.bytes)}`),
+            h(C.Code, { text: schemaText }),
+            parameters.truncated ? h(C.Notice, { tone: 'warn' }, t('tools.schemaTruncated')) : null,
+            outputSchema === null || outputSchema === undefined
+              ? null
+              : h('div', { style: STACK_STYLE }, h('div', { className: 'acc-muted' }, t('tools.outputSchema')), h(C.Code, { text: String(outputSchema.text || '') })),
+          ),
     )
   }
 
@@ -210,6 +374,7 @@
     const [sourceFilter, setSourceFilter] = ACC.useState('all')
     const [onlyIssues, setOnlyIssues] = ACC.useState(false)
     const [selected, setSelected] = ACC.useState('')
+    const searchRef = ACC.useRef(null)
 
     const list = ACC.useAsync((context) => ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true }, context), [days, agentId])
     const detail = ACC.useAsync(
@@ -217,26 +382,47 @@
       [selected, days, agentId],
     )
 
+    useEscape(selected.length > 0, ACC.useCallback(() => setSelected(''), []))
+    ACC.useEffect(() => {
+      const onKey = (event) => {
+        if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+        const tag = event.target && event.target.tagName ? String(event.target.tagName).toLowerCase() : ''
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+        event.preventDefault()
+        if (searchRef.current) searchRef.current.focus()
+      }
+      document.addEventListener('keydown', onKey)
+      return () => document.removeEventListener('keydown', onKey)
+    }, [])
+
     if (list.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('tools.loadFailed') })
     const data = list.data
     if (data.available === false) {
-      return h(C.Empty, { title: t('tools.registryUnavailable'), hint: String(data.reason || '') })
+      return h(C.Empty, {
+        title: t('tools.registryUnavailable'),
+        hint: String(data.reason || ''),
+        action: h(C.Btn, { onClick: list.reload }, t('common.retry')),
+      })
     }
     const registry = data.registry || {}
     const history = data.history || {}
     const items = Array.isArray(data.items) ? data.items : []
     const liveAgents = Array.isArray(registry.liveAgents) ? registry.liveAgents : []
+    const hasFilters = search.length > 0 || sourceFilter !== 'all' || onlyIssues
     const filtered = items.filter((item) => {
       if (search.length > 0 && !String(item.name).toLowerCase().includes(search.toLowerCase())) return false
       if (sourceFilter !== 'all' && item.source && item.source.kind !== sourceFilter) return false
-      if (onlyIssues && item.checks && Array.isArray(item.checks.issues)) {
-        if (!item.checks.issues.some((issue) => issue.code !== 'description_missing')) return false
-      } else if (onlyIssues) {
-        return false
+      if (onlyIssues) {
+        const issues = item.checks && Array.isArray(item.checks.issues) ? item.checks.issues : []
+        if (!issues.some((issue) => issue.code !== 'description_missing')) return false
       }
       return true
     })
+    const registeredCount = items.filter((item) => item.status && item.status.registered === 'yes').length
+    const visibleCount = items.filter((item) => item.status && item.status.visibleToCurrentAgent === 'yes').length
+    const calledCount = items.filter((item) => item.status && item.status.called === 'yes').length
+    const currentAgent = data.currentAgent && data.currentAgent.available === true ? String(data.currentAgent.id) : String((data.currentAgent && data.currentAgent.reason) || t('common.unavailable'))
 
     return h(
       'div',
@@ -244,39 +430,38 @@
       h(
         C.Card,
         {
-          title: t('tools.title'),
+          title: t('tools.listTitle'),
           subtitle: t('tools.subtitle'),
-          actions: h(C.Btn, { onClick: () => { list.reload(); detail.reload() } }, t('common.refresh')),
+          actions: [h(C.Btn, { key: 'r', onClick: () => { list.reload(); if (selected.length > 0) detail.reload() } }, t('common.refresh'))],
         },
-        h(C.KeyValues, {
-          items: [
-            { label: t('tools.globalCount'), value: String(registry.globalCount === undefined ? '—' : registry.globalCount) },
-            { label: t('tools.liveAgents'), value: String(liveAgents.length) },
-            { label: t('tools.currentAgent'), value: data.currentAgent && data.currentAgent.available === true ? h('span', { className: 'acc-mono' }, String(data.currentAgent.id)) : String((data.currentAgent && data.currentAgent.reason) || t('common.unavailable')) },
-            { label: t('tools.historyWindow'), value: `${data.window ? String(data.window.days) : '—'} ${t('tools.daysUnit')} · ${t('tools.historyScanned')} ${history.available === true ? String(history.scannedSessions) : '—'}` },
-            { label: t('tools.historyStatus'), value: history.available === true ? t('tools.available') : String(history.reason || t('common.unavailable')) },
-          ],
-        }),
-        h(C.Notice, { tone: 'info' }, t('tools.statusLegend')),
-        history.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}${history.hint ? ` · ${history.hint}` : ''}`)
-          : history.empty === true
-            ? h(C.Notice, { tone: 'info' }, `${t('tools.historyEmpty')} · ${t('tools.scanned')} ${history.scannedSessions}`)
-            : h(C.Notice, { tone: 'info' }, `${t('tools.historyAvailable')} · ${t('tools.scanned')} ${history.scannedSessions} · ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} · ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` · ${t('tools.historyTruncated')}` : ''}`),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.listTitle') },
+        h(
+          'div',
+          { className: 'acc-row', 'aria-label': t('tools.registrySummary') },
+          h(C.Badge, { tone: 'neutral' }, t('tools.registryBadge', { count: registry.globalCount === undefined ? '—' : registry.globalCount })),
+          h(C.Badge, { tone: 'neutral' }, t('tools.liveAgentBadge', { count: liveAgents.length })),
+          h(C.Badge, { tone: data.currentAgent && data.currentAgent.available === true ? 'info' : 'warn', title: String((data.currentAgent && data.currentAgent.reason) || '') }, `${t('tools.currentAgent')}: ${currentAgent}`),
+          h(C.Badge, { tone: 'neutral' }, `${data.window ? String(data.window.days) : '—'} ${t('tools.daysUnit')}`),
+          h(
+            C.Badge,
+            { tone: history.available === true ? (history.empty === true ? 'neutral' : 'success') : 'warn' },
+            history.available === true
+              ? `${t('tools.scanned')} ${history.scannedSessions}`
+              : String(history.reason || t('common.unavailable')),
+          ),
+        ),
         h(
           C.Toolbar,
-          null,
+          { className: 'acc-row' },
           h('input', {
+            ref: searchRef,
             className: 'acc-select',
             type: 'search',
             placeholder: t('tools.searchPlaceholder'),
             value: search,
             onChange: (event) => setSearch(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Escape') setSearch('') },
             'aria-label': t('tools.search'),
+            style: { minWidth: '180px' },
           }),
           h(
             'select',
@@ -296,50 +481,100 @@
           ),
           h(
             'select',
-            { className: 'acc-select', value: agentId, onChange: (event) => setAgentId(event.target.value), 'aria-label': t('tools.agent') },
+            { className: 'acc-select', value: agentId, onChange: (event) => setAgentId(event.target.value), 'aria-label': t('tools.agent'), title: t('tools.agent') },
             h('option', { value: '' }, t('tools.agentAuto')),
             liveAgents.map((agent) => h('option', { key: String(agent.id), value: String(agent.id) }, String(agent.id))),
           ),
           h(
             'label',
-            { className: 'acc-row' },
+            { className: 'acc-row', style: { cursor: 'pointer' } },
             h('input', { type: 'checkbox', checked: onlyIssues, onChange: (event) => setOnlyIssues(event.target.checked) }),
             h('span', { className: 'acc-muted' }, t('tools.onlyIssues')),
           ),
+          hasFilters
+            ? h(C.Btn, { tone: 'ghost', onClick: () => { setSearch(''); setSourceFilter('all'); setOnlyIssues(false) } }, t('tools.clearFilters'))
+            : null,
         ),
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'acc-muted' }, t('tools.resultsCount', { shown: filtered.length, total: items.length })),
+          h(
+            'span',
+            { className: 'acc-muted' },
+            t('tools.layersSummary', { registered: registeredCount, visible: visibleCount, called: calledCount }),
+          ),
+        ),
+        h(C.Notice, { tone: 'info' }, t('tools.statusLegend')),
+        history.available === false
+          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}${history.hint ? ` · ${history.hint}` : ''}`)
+          : history.empty === true
+            ? h(C.Notice, { tone: 'info' }, `${t('tools.historyEmpty')} · ${t('tools.scanned')} ${history.scannedSessions}`)
+            : h(C.Notice, { tone: 'info' }, `${t('tools.historyAvailable')} · ${t('tools.scanned')} ${history.scannedSessions} · ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} · ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` · ${t('tools.historyTruncated')}` : ''}`),
         filtered.length === 0
-          ? h(C.Empty, { title: items.length === 0 ? t('tools.empty') : t('tools.filterEmpty'), hint: items.length === 0 ? t('tools.emptyHint') : t('tools.filterEmptyHint') })
-          : h(C.Table, {
-              columns: [
-                {
-                  key: 'name',
-                  label: t('tools.name'),
-                  render: (row) =>
-                    h(
-                      'button',
-                      { type: 'button', className: 'acc-btn acc-btn-ghost', onClick: () => setSelected(row.name === selected ? '' : row.name) },
-                      h('span', { className: 'acc-mono' }, String(row.name)),
-                    ),
-                },
-                { key: 'source', label: t('tools.source'), render: (row) => h(SourceBadge, { value: row.source, t }) },
-                { key: 'registered', label: t('tools.registered'), render: (row) => statusBadge(row.status.registered, t) },
-                { key: 'visible', label: t('tools.visible'), render: (row) => statusBadge(row.status.visibleToCurrentAgent, t) },
-                { key: 'called', label: t('tools.called'), render: (row) => statusBadge(row.status.called, t) },
-                { key: 'calls', label: t('tools.calls'), align: 'right', render: (row) => (row.history && row.history.available === true ? String(row.history.calls) : String(t('common.unavailable'))) },
-                { key: 'rate', label: t('tools.successRate'), align: 'right', render: (row) => rateText(row.history ? row.history.successRate : null, t) },
-                {
-                  key: 'issues',
-                  label: t('tools.issueCount'),
-                  align: 'right',
-                  render: (row) => {
-                    const issues = row.checks && Array.isArray(row.checks.issues) ? row.checks.issues.filter((issue) => issue.code !== 'description_missing') : []
-                    return issues.length === 0 ? '—' : String(issues.length)
+          ? h(C.Empty, {
+              title: items.length === 0 ? t('tools.empty') : t('tools.filterEmpty'),
+              hint: items.length === 0 ? t('tools.emptyHint') : t('tools.filterEmptyHint'),
+              action: items.length === 0
+                ? h(C.Btn, { onClick: list.reload }, t('common.retry'))
+                : h(C.Btn, { onClick: () => { setSearch(''); setSourceFilter('all'); setOnlyIssues(false) } }, t('tools.clearFilters')),
+            })
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column' } },
+              filtered.map((row) => {
+                const isOpen = row.name === selected
+                const issues = row.checks && Array.isArray(row.checks.issues) ? row.checks.issues.filter((issue) => issue.code !== 'description_missing') : []
+                return h(
+                  'button',
+                  {
+                    key: row.name,
+                    type: 'button',
+                    'aria-expanded': isOpen,
+                    'aria-label': `${isOpen ? t('tools.collapseDetail') : t('tools.expandDetail')}: ${row.name}`,
+                    title: isOpen ? t('tools.collapseDetail') : t('tools.expandDetail'),
+                    onClick: () => setSelected(isOpen ? '' : row.name),
+                    style: {
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'stretch',
+                      gap: '4px',
+                      padding: '8px 10px',
+                      border: 0,
+                      borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+                      background: isOpen ? 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' : 'transparent',
+                      color: 'inherit',
+                      font: 'inherit',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    },
                   },
-                },
-              ],
-              rows: filtered,
-              rowKey: 'name',
-            }),
+                  h(
+                    'span',
+                    { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                    h('span', { 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'),
+                    h('span', { className: 'acc-mono', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(row.name)),
+                    h('span', { className: 'acc-grow' }),
+                    issues.length > 0 ? h(C.Badge, { tone: 'warn', title: t('tools.issueCount') }, `${t('tools.issueCount')} ${issues.length}`) : null,
+                    row.source ? h(SourceBadge, { value: row.source, t }) : null,
+                  ),
+                  h(
+                    'span',
+                    { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', paddingLeft: '18px' } },
+                    h(layerBadge, { label: t('tools.registeredShort'), value: row.status.registered, t }),
+                    h(layerBadge, { label: t('tools.visibleShort'), value: row.status.visibleToCurrentAgent, t }),
+                    h(layerBadge, { label: t('tools.calledShort'), value: row.status.called, t }),
+                    h(
+                      'span',
+                      { className: 'acc-muted', style: { fontSize: '11px' } },
+                      row.history && row.history.available === true
+                        ? `${t('tools.calls')} ${ACC.fmt.num(row.history.calls)} · ${t('tools.successRate')} ${rateText(row.history.successRate, t)}`
+                        : t('tools.historyUnavailableShort'),
+                    ),
+                  ),
+                )
+              }),
+            ),
         h(C.Truncated, { truncated: data.truncated === true, label: `${t('tools.truncatedList')} · ${t('tools.registryCount')} ${registry.globalCount === undefined ? '' : registry.globalCount}` }),
         h('div', { className: 'acc-muted' }, t('tools.selectHint')),
         Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted' }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
@@ -348,14 +583,14 @@
         ? null
         : h(
             C.Card,
-            { title: `${t('tools.detailTitle')} · ${selected}`, actions: h(C.Btn, { tone: 'ghost', onClick: () => setSelected('') }, t('common.close')) },
+            { title: `${t('tools.detailTitle')} · ${selected}`, actions: h(C.Btn, { tone: 'ghost', onClick: () => setSelected(''), title: t('tools.closeDetailHint') }, t('tools.closeDetail')) },
             detail.status === 'loading'
               ? h(C.Loading, { label: t('common.loading') })
               : detail.status === 'error'
                 ? h(C.ErrorBox, { error: detail.error, onRetry: detail.reload, label: t('tools.detailFailed') })
                 : detail.data === null
                   ? h(C.Empty, { title: t('tools.detailEmpty') })
-                  : h(DetailBody, { detail: detail.data, t }),
+                  : h(DetailBody, { detail: detail.data, t, onClose: () => setSelected('') }),
           ),
     )
   }

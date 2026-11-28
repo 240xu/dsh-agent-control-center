@@ -48,12 +48,42 @@ ACC.addI18n = function addI18n(dictionary) {
   }
 }
 
+/** @returns {'zh' | 'en'} the dictionary matching the document language */
+ACC.lang = function lang() {
+  let tag = ''
+  try {
+    tag = String(document.documentElement.lang || '').toLowerCase()
+  } catch {
+    // no document (build-time probe): assume English so the fallback keys stay ASCII
+  }
+  if (tag.startsWith('zh')) return 'zh'
+  return 'en'
+}
+
+/**
+ * Translate a shared key without the host `t` binder. Only for text an
+ * ingredient component must render on its own (button labels, default state
+ * titles); page copy still goes through the host-bound `t`.
+ * @param {string} key
+ * @param {string} [fallback] used when neither dictionary has the key
+ * @returns {string}
+ */
+ACC.t = function translate(key, fallback) {
+  const language = ACC.lang()
+  const value = ACC.i18n[language][key]
+  if (typeof value === 'string') return value
+  const other = language === 'en' ? ACC.i18n.zh[key] : ACC.i18n.en[key]
+  if (typeof other === 'string') return other
+  return fallback === undefined ? key : fallback
+}
+
 /**
  * @param {{
  *   id: string,
  *   titleKey: string,
  *   order?: number,
  *   descriptionKey?: string,
+ *   icon?: string,
  *   render: (props: { t: (key: string, values?: Record<string, string | number>) => string }) => unknown,
  * }} definition
  */
@@ -67,6 +97,7 @@ ACC.registerPage = function registerPage(definition) {
     id: definition.id,
     titleKey: definition.titleKey,
     descriptionKey: definition.descriptionKey,
+    icon: typeof definition.icon === 'string' ? definition.icon : undefined,
     order: typeof definition.order === 'number' ? definition.order : 100,
     render: definition.render,
   })
@@ -97,17 +128,17 @@ ACC.api = async function api(method, params, options) {
     })
   } catch (error) {
     if (error && error.name === 'AbortError') throw error
-    throw new ACC.ApiError('network', '无法连接宿主', { hint: String((error && error.message) || error) })
+    throw new ACC.ApiError('network', ACC.t('common.networkError'), { hint: String((error && error.message) || error) })
   }
   let payload = null
   try {
     payload = await response.json()
   } catch {
-    throw new ACC.ApiError('protocol', `宿主返回了无法解析的响应（HTTP ${response.status}）`, { status: response.status })
+    throw new ACC.ApiError('protocol', ACC.t('common.protocolError').replace('{status}', String(response.status)), { status: response.status })
   }
   if (payload !== null && typeof payload === 'object' && payload.ok === true) return payload.value
   const detail = (payload && payload.error) || {}
-  throw new ACC.ApiError(detail.code || 'internal', detail.message || `请求失败（HTTP ${response.status}）`, {
+  throw new ACC.ApiError(detail.code || 'internal', detail.message || ACC.t('common.httpFailed').replace('{status}', String(response.status)), {
     hint: detail.hint,
     status: response.status,
   })
@@ -118,7 +149,7 @@ ACC.health = async function health(options) {
   const url = new URL(ACC.healthPath, document.baseURI)
   const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: options && options.signal })
   const payload = await response.json()
-  if (!payload || payload.ok !== true) throw new ACC.ApiError('protocol', `健康检查失败（HTTP ${response.status}）`, { status: response.status })
+  if (!payload || payload.ok !== true) throw new ACC.ApiError('protocol', ACC.t('common.protocolError').replace('{status}', String(response.status)), { status: response.status })
   return payload.value
 }
 
@@ -167,6 +198,72 @@ ACC.useAsync = function useAsync(loader, deps) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Icons                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 16px stroke icons (`stroke=currentColor`), the same weight as the host
+ * settings sidebar. Each entry is a list of `[tag, attributes]` pairs.
+ * @type {Record<string, Array<[string, Record<string, unknown>]>>}
+ */
+const ACC_ICONS = {
+  overview: [
+    ['rect', { x: 2.25, y: 2.25, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 9.15, y: 2.25, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 2.25, y: 9.15, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 9.15, y: 9.15, width: 4.6, height: 4.6, rx: 1 }],
+  ],
+  agents: [
+    ['path', { d: 'M3.9 1.9h4.85L12.1 5.25v8.85H3.9z' }],
+    ['path', { d: 'M8.6 2.1v3.4h3.4' }],
+    ['path', { d: 'M5.9 8.4h4.2M5.9 10.9h4.2' }],
+  ],
+  tools: [
+    ['path', { d: 'M9.85 4.35a3.9 3.9 0 0 0-4.7 4.86L1.9 12.46a1.35 1.35 0 0 0 1.91 1.91l3.25-3.25a3.9 3.9 0 0 0 4.86-4.7l-2.2 2.2-1.7-.4-.4-1.7z' }],
+  ],
+  sessions: [
+    ['path', { d: 'M3.9 2.9h8.2a1.25 1.25 0 0 1 1.25 1.25v5.4a1.25 1.25 0 0 1-1.25 1.25H8.55l-2.8 2.45V10.8H3.9a1.25 1.25 0 0 1-1.25-1.25v-5.4A1.25 1.25 0 0 1 3.9 2.9Z' }],
+    ['path', { d: 'M5.9 6.15h4.2M5.9 8.35h2.8' }],
+  ],
+  meta: [
+    ['circle', { cx: 8, cy: 8, r: 6.15 }],
+    ['path', { d: 'M8 7.2v4.1' }],
+    ['circle', { cx: 8, cy: 4.85, r: 0.72, fill: 'currentColor', stroke: 'none' }],
+  ],
+  usage: [
+    ['path', { d: 'M2.6 13.1h10.8' }],
+    ['path', { d: 'M4.6 13.1V9.5' }],
+    ['path', { d: 'M8 13.1V5.2' }],
+    ['path', { d: 'M11.4 13.1V7.6' }],
+  ],
+  diagnostics: [['path', { d: 'M1.8 8h3.05l1.5-3.5L8.6 11.5l1.45-3.5h3.15' }]],
+  templates: [
+    ['rect', { x: 5.3, y: 5.3, width: 8, height: 8, rx: 1.5 }],
+    ['path', { d: 'M3.4 10.6V4.15A1.35 1.35 0 0 1 4.75 2.8h6.2' }],
+  ],
+  recovery: [
+    ['path', { d: 'M13.3 8a5.3 5.3 0 1 1-1.55-3.75' }],
+    ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
+  ],
+  inbox: [
+    ['path', { d: 'M2.05 9.4h3.1l.95 1.65h3.8l.95-1.65h3.1' }],
+    ['path', { d: 'M2.05 9.4 3.75 3.5a1.2 1.2 0 0 1 1.15-.85h6.2a1.2 1.2 0 0 1 1.15.85l1.7 5.9v3.15H2.05z' }],
+  ],
+  alert: [
+    ['path', { d: 'M8 2.55 14.3 13.45H1.7z' }],
+    ['path', { d: 'M8 6.35v3.15' }],
+    ['circle', { cx: 8, cy: 11.45, r: 0.68, fill: 'currentColor', stroke: 'none' }],
+  ],
+  retry: [
+    ['path', { d: 'M13.3 8a5.3 5.3 0 1 1-1.55-3.75' }],
+    ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
+  ],
+  close: [['path', { d: 'M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6' }]],
+  check: [['path', { d: 'M3.3 8.4 6.3 11.4 12.7 5.1' }]],
+  dot: [['circle', { cx: 8, cy: 8, r: 2.4 }]],
+}
+
+/* -------------------------------------------------------------------------- */
 /* Shared components                                                          */
 /* -------------------------------------------------------------------------- */
 
@@ -185,16 +282,48 @@ const PRIMITIVES = (() => {
   }
 })()
 
+/**
+ * Inline SVG icon. Names cover the built-in page navigation plus the state
+ * glyphs the shared components draw; unknown names fall back to a dot.
+ * @param {{ name?: string, size?: number, className?: string }} props
+ */
+C.Icon = function Icon(props) {
+  const glyph = ACC_ICONS[props.name] || ACC_ICONS.dot
+  const size = typeof props.size === 'number' ? props.size : 16
+  return h(
+    'svg',
+    {
+      className: `acc-icon${props.className ? ` ${props.className}` : ''}`,
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+    glyph.map(([tag, attributes], index) => h(tag, { key: String(index), ...attributes })),
+  )
+}
+
 /** @param {{ title?: unknown, subtitle?: unknown, actions?: unknown, children?: unknown, className?: string }} props */
 C.Card = function Card(props) {
   return h(
     'section',
     { className: `acc-card${props.className ? ` ${props.className}` : ''}` },
-    (props.title || props.actions)
+    (props.title || props.actions || props.subtitle)
       ? h(
           'header',
           { className: 'acc-card-head' },
-          h('div', { className: 'acc-card-heading' }, props.title ? h('h3', { className: 'acc-card-title' }, props.title) : null, props.subtitle ? h('p', { className: 'acc-card-subtitle' }, props.subtitle) : null),
+          h(
+            'div',
+            { className: 'acc-card-heading' },
+            props.title ? h('h3', { className: 'acc-card-title' }, props.title) : null,
+            props.subtitle ? h('p', { className: 'acc-card-subtitle' }, props.subtitle) : null,
+          ),
           props.actions ? h('div', { className: 'acc-card-actions' }, props.actions) : null,
         )
       : null,
@@ -204,10 +333,10 @@ C.Card = function Card(props) {
 
 /** @param {{ children?: unknown, className?: string, label?: unknown }} props */
 C.Toolbar = function Toolbar(props) {
-  return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}` }, props.children)
+  return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}`, role: 'group' }, props.children)
 }
 
-/** @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string }} props */
+/** @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string, icon?: string, ariaLabel?: string }} props */
 C.Btn = function Btn(props) {
   const tone = props.tone || 'default'
   return h(
@@ -218,7 +347,9 @@ C.Btn = function Btn(props) {
       onClick: props.onClick,
       disabled: props.disabled === true,
       title: props.title,
+      'aria-label': props.ariaLabel,
     },
+    props.icon ? h(C.Icon, { name: props.icon, className: 'acc-btn-icon' }) : null,
     props.children,
   )
 }
@@ -228,12 +359,13 @@ C.Badge = function Badge(props) {
   return h('span', { className: `acc-badge acc-badge-${props.tone || 'neutral'}`, title: props.title }, props.children)
 }
 
-/** @param {{ title?: unknown, hint?: unknown, action?: unknown }} props */
+/** @param {{ title?: unknown, hint?: unknown, action?: unknown, icon?: string }} props */
 C.Empty = function Empty(props) {
   return h(
     'div',
-    { className: 'acc-state' },
-    h('div', { className: 'acc-state-title' }, props.title),
+    { className: 'acc-state acc-state-empty' },
+    h('div', { className: 'acc-state-icon' }, h(C.Icon, { name: props.icon || 'inbox', size: 22 })),
+    props.title ? h('div', { className: 'acc-state-title' }, props.title) : null,
     props.hint ? h('div', { className: 'acc-state-hint' }, props.hint) : null,
     props.action ? h('div', { className: 'acc-state-action' }, props.action) : null,
   )
@@ -241,24 +373,49 @@ C.Empty = function Empty(props) {
 
 /** @param {{ label?: unknown }} props */
 C.Loading = function Loading(props) {
-  return h('div', { className: 'acc-state acc-state-loading' }, h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }), h('span', null, props.label))
+  return h(
+    'div',
+    { className: 'acc-state acc-state-loading', role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
+    h(
+      'div',
+      { className: 'acc-loading-head' },
+      h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }),
+      h('span', { className: 'acc-loading-label' }, props.label || ACC.t('common.loading')),
+    ),
+    h(
+      'div',
+      { className: 'acc-skeleton-stack', 'aria-hidden': 'true' },
+      h('span', { className: 'acc-skeleton' }),
+      h('span', { className: 'acc-skeleton', style: { width: '78%' } }),
+      h('span', { className: 'acc-skeleton', style: { width: '58%' } }),
+    ),
+  )
 }
 
 /**
  * Error state. Shows the machine code, the message and the optional hint so a
  * user can tell "host lacks this capability" (501/503) from a real failure.
- * @param {{ error: Error, onRetry?: Function, label?: unknown }} props
+ * @param {{ error: Error, onRetry?: Function, label?: unknown, retryLabel?: unknown }} props
  */
 C.ErrorBox = function ErrorBox(props) {
   const error = props.error || {}
+  const code = String(error.code || error.name || 'error')
+  const message = String(error.message || error)
   return h(
     'div',
     { className: 'acc-state acc-state-error', role: 'alert' },
-    h('div', { className: 'acc-state-title' }, props.label || '加载失败'),
-    h('div', { className: 'acc-state-code' }, String(error.code || error.name || 'error')),
-    h('div', { className: 'acc-state-message' }, String(error.message || error)),
+    h('div', { className: 'acc-state-icon' }, h(C.Icon, { name: 'alert', size: 20 })),
+    h('div', { className: 'acc-state-title' }, props.label || ACC.t('common.loadFailed')),
+    h('div', { className: 'acc-state-code', title: code }, code),
+    h('div', { className: 'acc-state-message' }, message),
     error.hint ? h('div', { className: 'acc-state-hint' }, String(error.hint)) : null,
-    props.onRetry ? h('div', { className: 'acc-state-action' }, h(C.Btn, { onClick: props.onRetry }, '重试')) : null,
+    props.onRetry
+      ? h(
+          'div',
+          { className: 'acc-state-action' },
+          h(C.Btn, { tone: 'default', icon: 'retry', onClick: props.onRetry }, props.retryLabel || ACC.t('common.retry')),
+        )
+      : null,
   )
 }
 
@@ -272,7 +429,7 @@ C.Notice = function Notice(props) {
  * document.body, Esc closes only the top layer, Tab is trapped, focus is
  * restored) and falls back to an inline fixed-position dialog on hosts that do
  * not ship the primitive.
- * @param {{ children?: unknown, onClose?: Function, title?: unknown, footer?: unknown, tone?: 'warning', closeLabel?: string, open?: boolean }} props
+ * @param {{ children?: unknown, onClose?: Function, title?: unknown, description?: unknown, footer?: unknown, tone?: 'warning', closeLabel?: string, open?: boolean }} props
  */
 C.Modal = function Modal(props) {
   const HostModal = PRIMITIVES === undefined ? undefined : PRIMITIVES.Modal
@@ -283,7 +440,8 @@ C.Modal = function Modal(props) {
         open: props.open !== false,
         onClose: props.onClose,
         title: props.title,
-        closeLabel: props.closeLabel,
+        description: props.description,
+        closeLabel: props.closeLabel || ACC.t('common.close'),
         tone: props.tone,
         footer: props.footer,
       },
@@ -296,6 +454,8 @@ C.Modal = function Modal(props) {
 /** Fallback dialog used only when the host primitive is unavailable. */
 function InlineModal(props) {
   const ref = useRef(null)
+  const titleIdRef = useRef(null)
+  if (titleIdRef.current === null) titleIdRef.current = `acc-modal-title-${String(Math.floor(Math.random() * 1e6))}`
   useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape') {
@@ -304,6 +464,8 @@ function InlineModal(props) {
       }
     }
     document.addEventListener('keydown', onKey)
+    const first = ref.current && ref.current.firstElementChild
+    if (first && typeof first.focus === 'function') first.focus()
     return () => document.removeEventListener('keydown', onKey)
   }, [props.onClose])
   if (props.open === false) return null
@@ -318,59 +480,88 @@ function InlineModal(props) {
     },
     h(
       'div',
-      { className: 'acc-modal', role: 'dialog', 'aria-modal': 'true', ref },
+      { className: 'acc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleIdRef.current, ref },
       h(
         'header',
         { className: 'acc-modal-head' },
-        h('h3', { className: 'acc-modal-title' }, props.title),
-        h(C.Btn, { tone: 'ghost', onClick: props.onClose, title: 'Esc' }, props.closeLabel || '关闭'),
+        h('h3', { className: 'acc-modal-title', id: titleIdRef.current }, props.title),
+        h(C.Btn, { tone: 'ghost', icon: 'close', onClick: props.onClose, ariaLabel: props.closeLabel || ACC.t('common.close'), title: 'Esc' }),
       ),
       h('div', { className: 'acc-modal-body' }, props.children),
-      props.footer === undefined ? null : h('div', { className: 'acc-modal-body' }, props.footer),
+      props.footer === undefined ? null : h('div', { className: 'acc-modal-footer' }, props.footer),
     ),
   )
 }
 
 /**
  * Minimal table. `columns` is `[{ key, label, align?, render? }]`; `rows` are
- * plain objects addressed by column key.
- * @param {{ columns: Array<{ key: string, label: unknown, align?: string, render?: Function }>, rows: readonly any[], empty?: unknown, rowKey?: string }} props
+ * plain objects addressed by column key. Optional `rowProps(row, index)` and
+ * `rowClassName(row, index)` let a page make rows focusable/selectable without
+ * forking the grid.
+ * @param {{
+ *   columns: Array<{ key: string, label: unknown, align?: string, render?: Function }>,
+ *   rows: readonly any[],
+ *   empty?: unknown,
+ *   rowKey?: string,
+ *   rowProps?: (row: any, index: number) => Record<string, unknown>,
+ *   rowClassName?: (row: any, index: number) => string,
+ * }} props
  */
 C.Table = function Table(props) {
   if (props.rows.length === 0 && props.empty !== undefined) {
     return props.empty
   }
   const rowKey = props.rowKey || 'id'
+  // A long table scrolls inside its own frame so the sticky header stays
+  // useful; short tables keep growing with the page.
+  const tall = props.rows.length >= 14
   return h(
     'div',
-    { className: 'acc-table-wrap' },
+    { className: tall ? 'acc-table-wrap is-tall' : 'acc-table-wrap' },
     h(
       'table',
       { className: 'acc-table' },
-      h('thead', null, h('tr', null, props.columns.map((column) => h('th', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, column.label)))),
+      h(
+        'thead',
+        null,
+        h(
+          'tr',
+          null,
+          props.columns.map((column) =>
+            h('th', { key: column.key, scope: 'col', className: column.align ? `acc-align-${column.align}` : undefined }, column.label),
+          ),
+        ),
+      ),
       h(
         'tbody',
         null,
-        props.rows.map((row, index) =>
-          h(
+        props.rows.map((row, index) => {
+          const extra = props.rowProps ? props.rowProps(row, index) : undefined
+          const rowClass = props.rowClassName ? props.rowClassName(row, index) : undefined
+          const attributes = { ...(extra || {}), key: row[rowKey] === undefined ? String(index) : String(row[rowKey]) }
+          if (rowClass) attributes.className = rowClass
+          return h(
             'tr',
-            { key: row[rowKey] === undefined ? String(index) : String(row[rowKey]) },
+            attributes,
             props.columns.map((column) =>
               h('td', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, column.render ? column.render(row, index) : renderCell(row[column.key])),
             ),
-          ),
-        ),
+          )
+        }),
       ),
     ),
   )
 }
 
+/** Long default cells keep one line and expose the full text through `title`. */
+const ACC_CELL_ELLIPSIS_AT = 44
+
 /** @param {unknown} value @returns {unknown} */
 function renderCell(value) {
-  if (value === null || value === undefined) return '—'
-  if (typeof value === 'string' || typeof value === 'number') return String(value)
-  if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ')
-  return JSON.stringify(value)
+  if (value === null || value === undefined) return h('span', { className: 'acc-cell-empty' }, '—')
+  const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ') : JSON.stringify(value)
+  const long = text.length > ACC_CELL_ELLIPSIS_AT
+  return h('span', { className: long ? 'acc-cell-text is-long' : 'acc-cell-text', title: long ? text : undefined }, text)
 }
 
 /** @param {{ items: Array<{ label: unknown, value: unknown }> }} props */
@@ -446,6 +637,7 @@ ACC.fmt = {
 }
 
 ACC.components = C
+ACC.icons = ACC_ICONS
 ACC.useState = useState
 ACC.useEffect = useEffect
 ACC.useMemo = useMemo

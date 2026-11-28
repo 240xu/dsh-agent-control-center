@@ -4,9 +4,12 @@
  * turn closed by crash repair (`interrupted`), an open raw tail that belongs to
  * no running Agent, or synthetic `TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED`
  * tool results. The page never offers a "continue" action: continuing happens in
- * the host's native session UI, and this page only says so. */
+ * the host's native session UI, and this page only says so — loudly, at the top.
+ *
+ * Layout: policy banner → scan controls + progress → candidate cards → running
+ * sessions and scan errors (collapsible) → capability facts. */
 (function recoveryPage() {
-  var SIGNAL_KEYS = {
+  const SIGNAL_KEYS = {
     'turn-interrupted': 'recovery.signalTurnInterrupted',
     'turn-open': 'recovery.signalTurnOpen',
     'step-open': 'recovery.signalStepOpen',
@@ -14,23 +17,26 @@
     'tool-not-started': 'recovery.signalNotStarted',
   }
 
-  var ADVICE_KEYS = {
+  const ADVICE_KEYS = {
     'continue-in-native-ui': 'recovery.adviceContinue',
     'check-stalled-turn': 'recovery.adviceStalled',
     'inspect-incomplete-log': 'recovery.adviceIncomplete',
     'verify-tool-outcome': 'recovery.adviceVerifyTools',
   }
 
-  var PAGE_ROOT_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
-  var MONO_STYLE = { fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)', fontSize: '11px' }
-  var MUTED_STYLE = { color: 'var(--dsw-alias-label-secondary, inherit)' }
-
-  var LIVENESS_KEYS = {
+  const LIVENESS_KEYS = {
     running: 'recovery.livenessRunning',
     idle: 'recovery.livenessIdle',
     'not-live': 'recovery.livenessNotLive',
     unknown: 'recovery.livenessUnknown',
   }
+
+  const PAGE_ROOT_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px' }
+  const MONO_STYLE = { fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)', fontSize: '11px' }
+  const MUTED_STYLE = { color: 'var(--dsw-alias-label-secondary, inherit)' }
+  const FACT_STYLE = { display: 'flex', flexDirection: 'column', gap: '2px' }
+  const FACT_LABEL_STYLE = { color: 'var(--dsw-alias-label-tertiary)', font: '12px/16px var(--dsw-font-family, sans-serif)' }
 
   /** @param {unknown} value @param {Function} t @returns {string} */
   function timeText(value, t) {
@@ -73,6 +79,79 @@
     }
   }
 
+  /** Inline copy feedback (the host has no toast service). */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      if (text.length === 0) {
+        setState('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => setState('done'), () => setState('failed'))
+        return
+      }
+      setState('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('recovery.copied') : state === 'failed' ? props.t('recovery.copyFailed') : props.label || props.t('recovery.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
+  }
+
+  /** Collapsible block with a real button header (keyboard + ARIA). */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '2px 0',
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('span', { style: MUTED_STYLE }, props.label),
+      ),
+      props.open ? props.children : null,
+    )
+  }
+
+  /** Prominent "detect only" banner: this page cannot and will not resume. */
+  function PolicyBanner(props) {
+    const { t } = props
+    return h(
+      C.Notice,
+      { tone: 'warn' },
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        h('strong', null, t('recovery.detectOnlyTitle')),
+        h('div', null, t('recovery.detectOnlyBody')),
+        h('ul', { style: { margin: '2px 0 0', paddingLeft: '18px' } },
+          h('li', null, t('recovery.detectOnlyBullet1')),
+          h('li', null, t('recovery.detectOnlyBullet2')),
+          h('li', null, t('recovery.detectOnlyBullet3')),
+        ),
+      ),
+    )
+  }
+
   /** @param {{ title?: unknown, candidate: Record<string, unknown>, t: Function }} props */
   function CandidateCard(props) {
     const candidate = props.candidate
@@ -83,6 +162,23 @@
     const adviceKey = ADVICE_KEYS[String(candidate.recommendation || '')] || 'recovery.adviceDefault'
     const confidenceKey = candidate.confidence === 'high' ? 'recovery.confidenceHigh' : candidate.confidence === 'medium' ? 'recovery.confidenceMedium' : 'recovery.confidenceLow'
     const toolsSourceKey = candidate.toolsSource === 'unknown-outcome' ? 'recovery.toolsSourceUnknown' : candidate.toolsSource === 'pending' ? 'recovery.toolsSourcePending' : null
+    const [openEvidence, setOpenEvidence] = ACC.useState(false)
+    const [openMessage, setOpenMessage] = ACC.useState(false)
+    const hasMessage = message && typeof message === 'object' && typeof message.text === 'string' && message.text.length > 0
+    const evidenceText_ = evidence.map((item) => `#${String(item.seq)} ${String(item.type)} — ${evidenceText(item, t)}`).join('\n')
+    const summaryText = [
+      `${t('recovery.sessionId')}: ${String(candidate.sessionId || '')}`,
+      `${t('recovery.interruptedAt')}: ${timeText(candidate.interruptedAt, t)}`,
+      `${t('recovery.confidence')}: ${t(confidenceKey)}`,
+      `${t('recovery.liveness')}: ${t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown')}`,
+      `${t('recovery.tools')}: ${toolsText(candidate.tools, t)}`,
+      `${t('recovery.advice')}: ${t(adviceKey)}`,
+      evidenceText_,
+    ].join('\n')
+
+    /** One small fact cell. */
+    const fact = (label, value) => h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, label), h('span', null, value))
+
     return h(
       C.Card,
       {
@@ -92,7 +188,9 @@
           candidate.title ? String(candidate.title) : String(t('recovery.untitled')),
           h(C.Badge, { tone: 'info' }, `${t('recovery.confidence')}: ${t(confidenceKey)}`),
           h(C.Badge, { tone: candidate.live === true ? 'neutral' : 'warn' }, candidate.live === true ? t('recovery.liveSession') : t('recovery.storedSession')),
+          h(C.Badge, { tone: 'neutral' }, t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown')),
         ),
+        actions: h(CopyButton, { text: summaryText, t, label: t('recovery.copyEvidence') }),
       },
       signals.length > 0
         ? h(
@@ -103,76 +201,80 @@
             ),
           )
         : null,
-      h(C.KeyValues, {
-        items: [
-          { label: t('recovery.sessionId'), value: h('span', { style: MONO_STYLE }, String(candidate.sessionId || '')) },
-          { label: t('recovery.interruptedAt'), value: timeText(candidate.interruptedAt, t) },
-          {
-            label: t('recovery.lastEvent'),
-            value: candidate.lastEvent
-              ? h('span', { style: MONO_STYLE }, `#${String(candidate.lastEvent.seq)} ${String(candidate.lastEvent.type)}`)
-              : String(t('common.unknown')),
-          },
-          { label: t('recovery.turn'), value: candidate.turn === null || candidate.turn === undefined ? String(t('common.unknown')) : String(candidate.turn) },
-          { label: t('recovery.liveness'), value: t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown') },
-          { label: t('recovery.cwd'), value: candidate.cwd ? h('span', { style: MONO_STYLE }, String(candidate.cwd)) : String(t('common.unknown')) },
-          {
-            label: t('recovery.tools'),
-            value: `${toolsText(candidate.tools, t)}${toolsSourceKey === null ? '' : ` ${t(toolsSourceKey)}`}`,
-          },
-          {
-            label: t('recovery.lastUserMessage'),
-            value:
-              message && typeof message === 'object' && typeof message.text === 'string' && message.text.length > 0
-                ? h(C.Code, { text: String(message.text) })
-                : h('span', { style: MUTED_STYLE }, t('recovery.noUserMessage')),
-          },
-        ],
-      }),
+      h(
+        'div',
+        { className: 'acc-grid-fit' },
+        fact(t('recovery.sessionId'), h('span', { style: MONO_STYLE }, String(candidate.sessionId || ''))),
+        fact(t('recovery.interruptedAt'), timeText(candidate.interruptedAt, t)),
+        fact(
+          t('recovery.lastEvent'),
+          candidate.lastEvent ? h('span', { style: MONO_STYLE }, `#${String(candidate.lastEvent.seq)} ${String(candidate.lastEvent.type)}`) : String(t('common.unknown')),
+        ),
+        fact(t('recovery.turn'), candidate.turn === null || candidate.turn === undefined ? String(t('common.unknown')) : String(candidate.turn)),
+        fact(t('recovery.tools'), `${toolsText(candidate.tools, t)}${toolsSourceKey === null ? '' : ` ${t(toolsSourceKey)}`}`),
+        fact(t('recovery.cwd'), candidate.cwd ? h('span', { style: MONO_STYLE }, String(candidate.cwd)) : String(t('common.unknown'))),
+      ),
+      h(
+        C.Notice,
+        { tone: 'info' },
+        h('div', null, h('strong', null, `${t('recovery.advice')}: `), t(adviceKey)),
+      ),
       evidence.length > 0
         ? h(
-            'div',
-            null,
-            h('div', { style: MUTED_STYLE }, t('recovery.evidence')),
-            h(
-              C.Code,
-              {
-                text: evidence
-                  .map((item) => `#${String(item.seq)} ${String(item.type)} — ${evidenceText(item, t)}`)
-                  .join('\n'),
-              },
-            ),
+            Disclosure,
+            { open: openEvidence, onToggle: () => setOpenEvidence((value) => !value), label: t('recovery.evidenceToggle', { count: evidence.length }) },
+            h(C.Code, { text: evidenceText_ }),
             typeof candidate.evidenceTruncated === 'number' && candidate.evidenceTruncated > 0
               ? h('div', { style: MUTED_STYLE }, t('recovery.evidenceTruncated', { count: ACC.fmt.num(candidate.evidenceTruncated) }))
               : null,
           )
         : null,
-      h(
-        C.Notice,
-        { tone: 'info' },
-        h('div', null, h('strong', null, `${t('recovery.advice')}：`), t(adviceKey)),
-        Array.isArray(candidate.tools) && candidate.tools.length > 0
-          ? h('div', { style: MUTED_STYLE }, `${t('recovery.tools')}：${toolsText(candidate.tools, t)}`)
-          : null,
-      ),
+      hasMessage
+        ? h(
+            Disclosure,
+            { open: openMessage, onToggle: () => setOpenMessage((value) => !value), label: t('recovery.messageToggle') },
+            h(C.Code, { text: String(message.text) }),
+          )
+        : h('div', { style: MUTED_STYLE }, t('recovery.noUserMessage')),
     )
   }
 
-  /** @param {{ data: Record<string, any>, t: Function, reload: Function }} props */
+  /** Loading state for the scan: elapsed time plus what the scan actually reads. */
+  function ScanProgress(props) {
+    const { t, limit } = props
+    const [elapsed, setElapsed] = ACC.useState(0)
+    ACC.useEffect(() => {
+      const started = Date.now()
+      const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500)
+      return () => clearInterval(timer)
+    }, [])
+    return h(
+      'div',
+      { className: 'acc-card', 'aria-live': 'polite', style: { padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('div', { className: 'acc-row' }, h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }), h('strong', null, t('recovery.scanningProgress', { seconds: elapsed }))),
+      h('div', { style: MUTED_STYLE }, t('recovery.scanningHint', { limit: ACC.fmt.num(limit) })),
+    )
+  }
+
+  /** @param {{ data: Record<string, any>, t: Function, reload: Function, navigate: Function, limit: number, onLimit: Function }} props */
   function RecoveryBody(props) {
     const data = props.data
     const t = props.t
+    // Hooks stay unconditional: every branch below renders from these.
+    const [openActive, setOpenActive] = ACC.useState(false)
+    const [openErrors, setOpenErrors] = ACC.useState(false)
+    const [openCapability, setOpenCapability] = ACC.useState(false)
     if (data.available === false) {
       return h(
         'div',
         { style: PAGE_ROOT_STYLE },
-        h(C.Notice, { tone: 'warn' }, t('recovery.detectOnly')),
         h(
           C.Card,
           { title: t('recovery.unavailableTitle'), actions: h(C.Btn, { onClick: props.reload }, t('recovery.scan')) },
           h(C.Notice, { tone: 'warn' }, String(data.reason || t('common.unavailable'))),
           data.hint ? h('div', { style: MUTED_STYLE }, String(data.hint)) : null,
           h('div', null, t('recovery.alternative')),
+          h(C.Btn, { onClick: () => props.navigate('diagnostics') }, t('recovery.openDiagnostics')),
         ),
       )
     }
@@ -183,105 +285,136 @@
     const scan = capabilities.scan || {}
     const resume = capabilities.resume || {}
     const audit = data.audit || {}
+
     return h(
       'div',
       { style: PAGE_ROOT_STYLE },
-      h(C.Notice, { tone: 'warn' }, t('recovery.detectOnly')),
       h(
         C.Card,
         {
           title: t('recovery.summaryTitle'),
-          actions: h(C.Btn, { onClick: props.reload }, t('recovery.scan')),
+          subtitle: data.generatedAt ? `${t('recovery.generatedAt')}: ${ACC.fmt.dateTime(data.generatedAt)}` : undefined,
+          actions: h(
+            'div',
+            { className: 'acc-row' },
+            h(
+              'select',
+              {
+                className: 'acc-select',
+                value: String(props.limit),
+                'aria-label': t('recovery.scanRange'),
+                title: t('recovery.scanRangeHint'),
+                onChange: (event) => props.onLimit(Number(event.target.value)),
+              },
+              [30, 60, 120].map((value) => h('option', { key: String(value), value: String(value) }, t('recovery.scanRangeN', { count: value }))),
+            ),
+            h(C.Btn, { onClick: props.reload }, t('recovery.scan')),
+          ),
         },
-        h(C.KeyValues, {
-          items: [
-            { label: t('recovery.scanned'), value: t('recovery.scannedValue', { scanned: ACC.fmt.num(data.scanned), total: ACC.fmt.num(data.total) }) },
-            { label: t('recovery.candidateCount'), value: ACC.fmt.num(candidates.length) },
-            { label: t('recovery.activeCount'), value: ACC.fmt.num(active.length) },
-            { label: t('recovery.errorCount'), value: ACC.fmt.num(errors.length) },
-            {
-              label: t('recovery.capabilityScan'),
-              value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
-            },
-            {
-              label: t('recovery.capabilityResume'),
-              value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
-            },
-            {
-              label: t('common.audit'),
-              value: audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailed', { reason: String(audit.reason || t('common.unknown')) }),
-            },
-          ],
-        }),
+        h(
+          'div',
+          { className: 'acc-grid-fit' },
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.scanned')), h('strong', null, t('recovery.scannedValue', { scanned: ACC.fmt.num(data.scanned), total: ACC.fmt.num(data.total) }))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.scannedEvents')), h('strong', null, ACC.fmt.num(data.eventsRead))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.candidateCount')), h('strong', null, ACC.fmt.num(candidates.length))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.activeCount')), h('strong', null, ACC.fmt.num(active.length))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.errorCount')), h('strong', null, ACC.fmt.num(errors.length))),
+        ),
         h(C.Truncated, { truncated: data.truncated === true, label: t('recovery.truncated', { limit: ACC.fmt.num(data.limit) }) }),
         data.budgetExceeded === true ? h(C.Notice, { tone: 'warn' }, t('recovery.budget')) : null,
+        active.length > 0
+          ? h(
+              Disclosure,
+              { open: openActive, onToggle: () => setOpenActive((value) => !value), label: `${t('recovery.activeTitle')}（${active.length}）` },
+              h(C.Notice, { tone: 'neutral' }, t('recovery.activeNotice', { count: ACC.fmt.num(active.length) })),
+              h(
+                'ul',
+                { style: { margin: 0, paddingLeft: '18px', ...MUTED_STYLE } },
+                active.map((entry) =>
+                  h('li', { key: String(entry.sessionId) }, `${entry.title ? String(entry.title) : String(entry.sessionId)}（turn ${String(entry.turn)}）`),
+                ),
+              ),
+            )
+          : null,
+        errors.length > 0
+          ? h(
+              Disclosure,
+              { open: openErrors, onToggle: () => setOpenErrors((value) => !value), label: `${t('recovery.errorsTitle')}（${errors.length}）` },
+              h(C.Notice, { tone: 'warn' }, t('recovery.errorsNotice', { count: ACC.fmt.num(errors.length) })),
+              h(
+                'ul',
+                { style: { margin: 0, paddingLeft: '18px', ...MUTED_STYLE } },
+                errors.map((entry) => h('li', { key: `${String(entry.sessionId)}:${String(entry.code)}` }, `${String(entry.sessionId)}: ${String(entry.code)}`)),
+              ),
+            )
+          : null,
       ),
       candidates.length === 0
-        ? h(C.Empty, { title: t('recovery.empty'), hint: t('recovery.emptyHint') })
+        ? h(C.Empty, {
+            title: t('recovery.empty'),
+            hint: t('recovery.emptyHint'),
+            action: h(
+              'div',
+              { className: 'acc-row' },
+              h(C.Btn, { tone: 'primary', onClick: props.reload }, t('recovery.emptyRescan')),
+              h(C.Btn, { onClick: () => props.navigate('sessions') }, t('recovery.emptySessions')),
+            ),
+          })
         : h(
             'div',
-            null,
+            { style: STACK_STYLE },
+            h('h3', { className: 'acc-section-title' }, t('recovery.candidatesHeading', { count: candidates.length })),
             candidates.map((candidate) => h(CandidateCard, { key: String(candidate.sessionId), candidate, t })),
           ),
-      active.length > 0
-        ? h(
-            C.Notice,
-            { tone: 'neutral' },
-            t('recovery.activeNotice', { count: ACC.fmt.num(active.length) }),
-            h(
-              'div',
-              { style: MUTED_STYLE },
-              active
-                .slice(0, 5)
-                .map((entry) => `${entry.title ? String(entry.title) : String(entry.sessionId)}（turn ${String(entry.turn)}）`)
-                .join('，'),
-            ),
-          )
-        : null,
-      errors.length > 0
-        ? h(
-            C.Notice,
-            { tone: 'warn' },
-            t('recovery.errorsNotice', { count: ACC.fmt.num(errors.length) }),
-            h(
-              'div',
-              { style: MUTED_STYLE },
-              errors
-                .slice(0, 5)
-                .map((entry) => `${String(entry.sessionId)}: ${String(entry.code)}`)
-                .join('，'),
-            ),
-          )
-        : null,
       h(
         C.Card,
         { title: t('recovery.capabilityTitle') },
-        h(C.KeyValues, {
-          items: [
-            {
-              label: t('recovery.capabilityScan'),
-              value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
-            },
-            {
-              label: t('recovery.capabilityResume'),
-              value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
-            },
-            {
-              label: t('recovery.policyTitle'),
-              value: t('recovery.policyBody'),
-            },
-          ],
-        }),
+        h(
+          Disclosure,
+          { open: openCapability, onToggle: () => setOpenCapability((value) => !value), label: t('recovery.capabilityToggle') },
+          h(C.KeyValues, {
+            items: [
+              {
+                label: t('recovery.capabilityScan'),
+                value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
+              },
+              {
+                label: t('recovery.capabilityResume'),
+                value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
+              },
+              { label: t('recovery.policyTitle'), value: t('recovery.policyBody') },
+              {
+                label: t('recovery.auditLabel'),
+                value: audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailed', { reason: String(audit.reason || t('common.unknown')) }),
+              },
+            ],
+          }),
+        ),
       ),
     )
   }
 
-  /** @param {{ t: Function }} props */
+  /** @param {{ t: Function, navigate: Function }} props */
   function RecoveryPage(props) {
-    const state = ACC.useAsync((context) => ACC.api('recovery.scan', { limit: 30 }, context), [])
-    if (state.status === 'loading') return h(C.Loading, { label: props.t('recovery.scanning') })
-    if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
-    return h(RecoveryBody, { data: state.data, t: props.t, reload: state.reload })
+    const [limit, setLimit] = ACC.useState(30)
+    const state = ACC.useAsync((context) => ACC.api('recovery.scan', { limit }, context), [limit])
+    return h(
+      'div',
+      { style: PAGE_ROOT_STYLE },
+      h(PolicyBanner, { t: props.t }),
+      state.status === 'loading'
+        ? h(ScanProgress, { t: props.t, limit })
+        : state.status === 'error'
+          ? h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
+          : h(RecoveryBody, {
+              data: state.data,
+              t: props.t,
+              reload: state.reload,
+              navigate: props.navigate,
+              limit,
+              onLimit: setLimit,
+            }),
+    )
   }
 
   ACC.registerPage({

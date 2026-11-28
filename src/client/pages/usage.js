@@ -1,8 +1,15 @@
 /* Usage page — real token accounting (module D).
- * Six headline cells for the selected local day, a pure-CSS provider/model bar
- * chart for the trend window, the accounting definition, and three explicit
- * states: loading, empty, error (a missing host method is labelled differently
- * from a real failure). Auto-refresh only runs while collection is enabled. */
+ *
+ * Page order: controls (date stepper + collection switch) → six headline cells
+ * for the selected local day → 30-day provider chart (name, tokens, calls and a
+ * share bar per row, plus a per-day strip with a text equivalent for empty
+ * days) → per-model breakdown → collapsible accounting definition.
+ *
+ * Rules that stay visible in the UI:
+ *   - A day without records says "该日没有用量记录" instead of rendering zeroes
+ *     as data; the statistics start point is shown when replay is unavailable.
+ *   - Auto-refresh runs only while collection is enabled and the tab is visible.
+ *   - Colours are host alias tokens only; there is no dark-mode branch here. */
 (function usagePage() {
   const POLL_INTERVAL_MS = 60_000
   const TREND_DAYS = 30
@@ -47,11 +54,17 @@
     return ACC.fmt.num(typeof value === 'number' ? value : 0)
   }
 
-  /** @param {{ label: unknown, value: unknown, hint?: unknown, tone?: string }} props */
+  /** @param {number} value @returns {string} `42.3%` for a 0..1 share */
+  function percent(value) {
+    const share = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+    return `${(share * 100).toFixed(share >= 0.995 || share <= 0.005 ? 0 : 1)}%`
+  }
+
+  /** @param {{ label: unknown, value: unknown, hint?: unknown, tone?: string, title?: string }} props */
   function StatCell(props) {
     return h(
       'div',
-      { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+      { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }, title: props.title },
       h('span', { className: 'acc-stat-label' }, props.label),
       h(
         'span',
@@ -84,6 +97,37 @@
     )
   }
 
+  /** Collapsible block with a real button header. */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('strong', null, props.label),
+      ),
+      props.open ? props.children : null,
+    )
+  }
+
   /**
    * One provider bar with model segments. The row is keyboard focusable and
    * carries a full text equivalent (aria-label + title); the model breakdown is
@@ -95,7 +139,7 @@
     const row = props.row
     const providerName = row.unknown ? props.t('usage.unknownProvider') : String(row.provider)
     const modelText = row.models
-      .map((model) => `${model.unknown ? props.t('usage.unknownProvider') : model.model} ${num(model.totals.totalTokens)} tokens · ${num(model.totals.calls)} ${props.t('usage.calls')}`)
+      .map((model) => `${model.unknown ? props.t('usage.unknownProvider') : model.model} ${num(model.totals.totalTokens)} tokens · ${num(model.totals.calls)} ${props.t('usage.calls')} · ${percent(model.share)}`)
       .join('；')
     const text = props.t('usage.chartAria', {
       provider: providerName,
@@ -111,7 +155,7 @@
         className: 'acc-usage-row',
         'aria-label': text,
         title: text,
-        style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '4px 0' },
+        style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '4px 0', borderRadius: TOKENS.radius },
       },
       h(
         'div',
@@ -151,25 +195,82 @@
           { style: { flex: '0 0 auto', display: 'flex', gap: '6px', alignItems: 'baseline', color: TOKENS.weak } },
           h('strong', { style: { color: TOKENS.text } }, num(row.totals.totalTokens)),
           h('span', null, `tokens · ${num(row.totals.calls)} ${props.t('usage.calls')}`),
+          h('span', { style: { color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, percent(row.share)),
         ),
       ),
       h('div', { className: 'acc-muted', style: { fontSize: '11px', paddingLeft: '140px', color: TOKENS.faint } }, modelText),
     )
   }
 
-  /** @param {{ trend: any, t: Function }} props */
+  /**
+   * One slim bar per day of the window. Empty days are still rendered (with a
+   * tooltip that says the day has no records) so gaps are visible instead of
+   * silently collapsed.
+   * @param {{ series: any[], t: Function }} props
+   */
+  function DailyStrip(props) {
+    const series = Array.isArray(props.series) ? props.series : []
+    if (series.length === 0) return null
+    const max = series.reduce((value, entry) => Math.max(value, Number(entry.totals && entry.totals.totalTokens) || 0), 0)
+    return h(
+      'div',
+      { role: 'img', 'aria-label': props.t('usage.dailyAria', { days: series.length }), style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: '2px', height: '36px' } },
+        series.map((entry) =>
+          h(
+            'div',
+            {
+              key: String(entry.day || entry.date),
+              title: entry.totals && entry.totals.totalTokens > 0
+                ? props.t('usage.dailyPoint', { date: String(entry.day || entry.date), tokens: num(entry.totals.totalTokens), calls: num(entry.totals.calls) })
+                : props.t('usage.dailyEmpty', { date: String(entry.day || entry.date) }),
+              style: {
+                flex: '1 1 0',
+                minWidth: '3px',
+                height: max > 0 && entry.totals && entry.totals.totalTokens > 0 ? `${Math.max(6, Math.round((entry.totals.totalTokens / max) * 100))}%` : '2px',
+                background: entry.totals && entry.totals.totalTokens > 0 ? TOKENS.bar : TOKENS.border,
+                borderRadius: '2px 2px 0 0',
+              },
+            },
+          ),
+        ),
+      ),
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: TOKENS.faint } },
+        h('span', null, monthDay(series[0].day || series[0].date)),
+        h('span', null, monthDay(series[series.length - 1].day || series[series.length - 1].date)),
+      ),
+    )
+  }
+
+  /** @param {{ trend: any, t: Function, tz: string }} props */
   function TrendChart(props) {
     const trend = props.trend || {}
     const rows = Array.isArray(trend.providers) ? trend.providers : []
+    const series = Array.isArray(trend.series) ? trend.series : []
+    const days = String(trend.days ?? TREND_DAYS)
     const summary = props.t('usage.chartSummary', {
-      days: String(trend.days ?? TREND_DAYS),
+      days,
       tokens: num(trend.totals && trend.totals.totalTokens),
       calls: num(trend.totals && trend.totals.calls),
       providers: String(trend.totalProviders ?? rows.length),
     })
     return h(
       C.Card,
-      { title: props.t('usage.trendTitle', { days: String(trend.days ?? TREND_DAYS) }), subtitle: props.t('usage.trendHint') },
+      {
+        title: props.t('usage.trendTitle', { days }),
+        subtitle: props.t('usage.trendHint'),
+      },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, props.t('usage.windowTotals', {
+          tokens: num(trend.totals && trend.totals.totalTokens),
+          calls: num(trend.totals && trend.totals.calls),
+          days: String(trend.daysWithData ?? 0),
+        })),
+        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, props.t('usage.tzNote', { tz: props.tz })),
+      ),
+      h(DailyStrip, { series, t: props.t }),
       h(
         'div',
         { role: 'img', 'aria-label': summary, style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
@@ -202,6 +303,7 @@
           model: model.unknown ? props.t('usage.unknownProvider') : model.model,
           tokens: model.totals.totalTokens,
           calls: model.totals.calls,
+          share: model.share,
         })
       }
     }
@@ -214,6 +316,22 @@
           { key: 'model', label: props.t('usage.model') },
           { key: 'tokens', label: props.t('usage.tokens'), align: 'right', render: (row) => num(row.tokens) },
           { key: 'calls', label: props.t('usage.calls'), align: 'right', render: (row) => num(row.calls) },
+          {
+            key: 'share',
+            label: props.t('usage.share'),
+            align: 'right',
+            render: (row) =>
+              h(
+                'span',
+                { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: '90px' } },
+                h(
+                  'span',
+                  { 'aria-hidden': 'true', style: { flex: '1 1 auto', height: '6px', background: TOKENS.hover, borderRadius: '999px', overflow: 'hidden', minWidth: '48px' } },
+                  h('span', { style: { display: 'block', width: width(row.share), height: '100%', background: TOKENS.bar } }),
+                ),
+                h('span', { style: { color: TOKENS.weak, fontVariantNumeric: 'tabular-nums' } }, percent(row.share)),
+              ),
+          },
         ],
         rows,
         rowKey: 'key',
@@ -222,26 +340,73 @@
     )
   }
 
-  /** @param {{ data: any, t: Function }} props */
+  /** @param {{ data: any, open: boolean, onToggle: Function, t: Function }} props */
   function Caliber(props) {
     const data = props.data
     const calibration = data.calibration || {}
     const days = String(data.retentionDays ?? calibration.retentionDays ?? '')
-    const timezone = String(calibration.timezone ?? 'local')
+    const timezone = String(calibration.timezone ?? props.tz)
     return h(
       C.Card,
-      { title: props.t('usage.caliberTitle') },
-      h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
-        h('li', { key: 'total' }, props.t('usage.caliberTotal')),
-        h('li', { key: 'input' }, props.t('usage.caliberBilledInput')),
-        h('li', { key: 'calls' }, props.t('usage.caliberCalls')),
-        h('li', { key: 'day' }, props.t('usage.caliberDay', { timezone })),
-        h('li', { key: 'unknown' }, props.t('usage.caliberUnknown')),
-        h('li', { key: 'reasoning' }, props.t('usage.caliberReasoning')),
-        h('li', { key: 'deleted' }, props.t('usage.caliberDeleted')),
-        h('li', { key: 'cost' }, props.t('usage.caliberCost')),
-        h('li', { key: 'retention' }, props.t('usage.caliberRetention', { days })),
-      ]),
+      { title: props.t('usage.caliberTitle'), subtitle: props.t('usage.caliberSummary') },
+      h(
+        Disclosure,
+        { open: props.open, onToggle: props.onToggle, label: props.t('usage.caliberToggle') },
+        h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
+          h('li', { key: 'total' }, props.t('usage.caliberTotal')),
+          h('li', { key: 'input' }, props.t('usage.caliberBilledInput')),
+          h('li', { key: 'calls' }, props.t('usage.caliberCalls')),
+          h('li', { key: 'day' }, props.t('usage.caliberDay', { timezone })),
+          h('li', { key: 'unknown' }, props.t('usage.caliberUnknown')),
+          h('li', { key: 'reasoning' }, props.t('usage.caliberReasoning')),
+          h('li', { key: 'deleted' }, props.t('usage.caliberDeleted')),
+          h('li', { key: 'cost' }, props.t('usage.caliberCost')),
+          h('li', { key: 'retention' }, props.t('usage.caliberRetention', { days })),
+        ]),
+      ),
+    )
+  }
+
+  /**
+   * Compact day picker: previous/next buttons around a select grouped by month,
+   * plus a "today" shortcut. The list can hold one entry per recorded day
+   * (months), so grouping keeps the dropdown usable instead of a 180-row list.
+   * @param {{ dates: string[], today: string, selected: string, onPick: Function, t: Function }} props
+   */
+  function DatePicker(props) {
+    const dates = props.dates
+    const selectedIndex = dates.indexOf(props.selected)
+    const previous = selectedIndex > 0 ? dates[selectedIndex - 1] : null
+    const next = selectedIndex >= 0 && selectedIndex < dates.length - 1 ? dates[selectedIndex + 1] : null
+    const byMonth = new Map()
+    for (const key of dates) {
+      const month = key.slice(0, 7)
+      if (!byMonth.has(month)) byMonth.set(month, [])
+      byMonth.get(month).push(key)
+    }
+    return h(
+      'div',
+      { className: 'acc-row', style: { gap: '6px' } },
+      h(C.Btn, { tone: 'ghost', disabled: previous === null, onClick: () => props.onPick(previous), title: previous ? monthDay(previous) : props.t('usage.dateEdge'), 'aria-label': props.t('usage.datePrev') }, '◀'),
+      h(
+        'select',
+        {
+          className: 'acc-select',
+          value: props.selected,
+          'aria-label': props.t('usage.dateLabel'),
+          title: props.t('usage.dateHint'),
+          onChange: (event) => props.onPick(event.target.value),
+        },
+        [...byMonth.entries()].map(([month, keys]) =>
+          h(
+            'optgroup',
+            { key: month, label: month },
+            keys.map((key) => h('option', { key, value: key }, key === props.today ? `${props.t('usage.today')} · ${key.slice(5)}` : key.slice(5))),
+          ),
+        ),
+      ),
+      h(C.Btn, { tone: 'ghost', disabled: next === null, onClick: () => props.onPick(next), title: next ? monthDay(next) : props.t('usage.dateEdge'), 'aria-label': props.t('usage.dateNext') }, '▶'),
+      props.selected === props.today ? null : h(C.Btn, { tone: 'ghost', onClick: () => props.onPick(props.today), title: props.today }, props.t('usage.dateToday')),
     )
   }
 
@@ -294,13 +459,17 @@
     const t = props.t
     const [date, setDate] = useState('')
     const [switching, setSwitching] = useState(false)
+    const [openCaliber, setOpenCaliber] = useState(false)
+    const [toggleError, setToggleError] = useState(null)
     const state = useOverview({ date, enabled: true })
     const data = state.status === 'ready' ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
     const reloadRef = useRef(state.reload)
     reloadRef.current = state.reload
+    const tz = String((data && data.calibration && data.calibration.timezone) || 'local')
 
-    // Auto-refresh only while collection is enabled (spec D2-4 / acceptance 5).
+    // Auto-refresh only while collection is enabled (spec D2-4 / acceptance 5):
+    // a disabled ledger has nothing new to show, so the interval is torn down.
     useEffect(() => {
       if (!enabled) return undefined
       const timer = setInterval(() => {
@@ -324,26 +493,30 @@
     const day = overview.day || {}
     const totals = day.totals || {}
     const source = overview.source || {}
+    const consistency = overview.consistency || {}
     const availableDays = Array.isArray(overview.availableDays) ? overview.availableDays : []
     const today = overview.today && overview.today.date ? overview.today.date : ''
-    const options = []
-    if (today.length > 0) options.push({ value: today, label: t('usage.today') })
-    for (const key of availableDays) if (key !== today) options.push({ value: key, label: monthDay(key) })
-    const selected = date.length > 0 ? date : today
+    const dates = [...new Set([...availableDays, today].filter((key) => typeof key === 'string' && key.length === 10))].sort()
+    const selected = date.length > 0 && dates.includes(date) ? date : today
     const updatedAt = overview.updatedAt ? ACC.fmt.dateTime(overview.updatedAt) : t('usage.never')
-    const empty = day.hasData !== true && Array.isArray(overview.trend && overview.trend.providers) && overview.trend.providers.length === 0
+    const hasDayData = day.hasData === true
+    const trendProviders = Array.isArray(overview.trend && overview.trend.providers) ? overview.trend.providers : []
+    const empty = hasDayData !== true && trendProviders.length === 0
 
     const toggle = async () => {
       setSwitching(true)
+      setToggleError(null)
       try {
         await ACC.api('usage.setEnabled', { enabled: !enabled })
         state.reload(true)
       } catch (error) {
+        setToggleError(error)
+      } finally {
         setSwitching(false)
-        return
       }
-      setSwitching(false)
     }
+
+    const cellValue = (value) => (hasDayData ? num(value) : '—')
 
     return pageRoot([
       h(
@@ -364,21 +537,12 @@
         },
         h(
           'div',
-          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'flex-end' } },
           h(
             'label',
             { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
             h('span', { style: { color: TOKENS.weak } }, t('usage.dateLabel')),
-            h(
-              'select',
-              {
-                className: 'acc-select',
-                value: selected,
-                'aria-label': t('usage.dateLabel'),
-                onChange: (event) => setDate(event.target.value === today ? '' : event.target.value),
-              },
-              options.map((option) => h('option', { key: option.value, value: option.value }, `${option.label} ${monthDay(option.value)}`)),
-            ),
+            h(DatePicker, { dates: dates.length > 0 ? dates : [today], today, selected, onPick: (key) => setDate(key === today ? '' : key), t }),
           ),
           h(
             'div',
@@ -389,6 +553,7 @@
         ),
         h('p', { style: { margin: 0, fontSize: '11px', color: TOKENS.faint } }, t('usage.switchHint')),
         enabled ? null : h(C.Notice, { tone: 'warn' }, `${t('usage.disabledTitle')} — ${t('usage.disabledHint')}`),
+        toggleError ? h(C.ErrorBox, { error: toggleError, label: t('usage.toggleFailed'), onRetry: toggle }) : null,
         source.historyReplay === false
           ? h(
               C.Notice,
@@ -397,6 +562,17 @@
               h('div', null, t('usage.sinceReason', { reason: String(source.sinceReason || t('usage.replayUnavailable')) })),
             )
           : null,
+        Number(consistency.invalidDayKeyCount) > 0
+          ? h(C.Notice, { tone: 'warn' }, t('usage.consistencyWarn', { count: num(consistency.invalidDayKeyCount) }))
+          : null,
+        hasDayData || empty
+          ? null
+          : h(
+              C.Notice,
+              { tone: 'info' },
+              h('div', null, t('usage.dayNoData', { date: selected })),
+              h('div', { style: { color: TOKENS.weak } }, t('usage.dayNoDataHint')),
+            ),
       ),
 
       empty
@@ -411,25 +587,25 @@
         : h(
             'div',
             { className: 'acc-stat-grid' },
-            h(StatCell, { label: t('usage.statTotal'), value: num(totals.totalTokens) }),
+            h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
             h(StatCell, {
               label: t('usage.statInput'),
-              value: num(totals.billedInputTokens),
+              value: cellValue(totals.billedInputTokens),
               hint: t('usage.inputHint', {
                 uncached: num(totals.uncachedInputTokens),
                 read: num(totals.cacheReadTokens),
                 write: num(totals.cacheWriteTokens),
               }),
             }),
-            h(StatCell, { label: t('usage.statOutput'), value: num(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
-            h(StatCell, { label: t('usage.statCacheRead'), value: num(totals.cacheReadTokens) }),
-            h(StatCell, { label: t('usage.statCacheWrite'), value: num(totals.cacheWriteTokens) }),
-            h(StatCell, { label: t('usage.statCalls'), value: num(totals.calls), hint: t('usage.callsHint') }),
+            h(StatCell, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
+            h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
+            h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
+            h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
-      empty ? null : h(TrendChart, { trend: overview.trend, t }),
+      empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(DayTable, { day, t }),
-      h(Caliber, { data: overview, t }),
+      h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
     ])
   }
 

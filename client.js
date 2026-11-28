@@ -58,12 +58,42 @@ ACC.addI18n = function addI18n(dictionary) {
   }
 }
 
+/** @returns {'zh' | 'en'} the dictionary matching the document language */
+ACC.lang = function lang() {
+  let tag = ''
+  try {
+    tag = String(document.documentElement.lang || '').toLowerCase()
+  } catch {
+    // no document (build-time probe): assume English so the fallback keys stay ASCII
+  }
+  if (tag.startsWith('zh')) return 'zh'
+  return 'en'
+}
+
+/**
+ * Translate a shared key without the host `t` binder. Only for text an
+ * ingredient component must render on its own (button labels, default state
+ * titles); page copy still goes through the host-bound `t`.
+ * @param {string} key
+ * @param {string} [fallback] used when neither dictionary has the key
+ * @returns {string}
+ */
+ACC.t = function translate(key, fallback) {
+  const language = ACC.lang()
+  const value = ACC.i18n[language][key]
+  if (typeof value === 'string') return value
+  const other = language === 'en' ? ACC.i18n.zh[key] : ACC.i18n.en[key]
+  if (typeof other === 'string') return other
+  return fallback === undefined ? key : fallback
+}
+
 /**
  * @param {{
  *   id: string,
  *   titleKey: string,
  *   order?: number,
  *   descriptionKey?: string,
+ *   icon?: string,
  *   render: (props: { t: (key: string, values?: Record<string, string | number>) => string }) => unknown,
  * }} definition
  */
@@ -77,6 +107,7 @@ ACC.registerPage = function registerPage(definition) {
     id: definition.id,
     titleKey: definition.titleKey,
     descriptionKey: definition.descriptionKey,
+    icon: typeof definition.icon === 'string' ? definition.icon : undefined,
     order: typeof definition.order === 'number' ? definition.order : 100,
     render: definition.render,
   })
@@ -107,17 +138,17 @@ ACC.api = async function api(method, params, options) {
     })
   } catch (error) {
     if (error && error.name === 'AbortError') throw error
-    throw new ACC.ApiError('network', '无法连接宿主', { hint: String((error && error.message) || error) })
+    throw new ACC.ApiError('network', ACC.t('common.networkError'), { hint: String((error && error.message) || error) })
   }
   let payload = null
   try {
     payload = await response.json()
   } catch {
-    throw new ACC.ApiError('protocol', `宿主返回了无法解析的响应（HTTP ${response.status}）`, { status: response.status })
+    throw new ACC.ApiError('protocol', ACC.t('common.protocolError').replace('{status}', String(response.status)), { status: response.status })
   }
   if (payload !== null && typeof payload === 'object' && payload.ok === true) return payload.value
   const detail = (payload && payload.error) || {}
-  throw new ACC.ApiError(detail.code || 'internal', detail.message || `请求失败（HTTP ${response.status}）`, {
+  throw new ACC.ApiError(detail.code || 'internal', detail.message || ACC.t('common.httpFailed').replace('{status}', String(response.status)), {
     hint: detail.hint,
     status: response.status,
   })
@@ -128,7 +159,7 @@ ACC.health = async function health(options) {
   const url = new URL(ACC.healthPath, document.baseURI)
   const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: options && options.signal })
   const payload = await response.json()
-  if (!payload || payload.ok !== true) throw new ACC.ApiError('protocol', `健康检查失败（HTTP ${response.status}）`, { status: response.status })
+  if (!payload || payload.ok !== true) throw new ACC.ApiError('protocol', ACC.t('common.protocolError').replace('{status}', String(response.status)), { status: response.status })
   return payload.value
 }
 
@@ -177,6 +208,72 @@ ACC.useAsync = function useAsync(loader, deps) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Icons                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 16px stroke icons (`stroke=currentColor`), the same weight as the host
+ * settings sidebar. Each entry is a list of `[tag, attributes]` pairs.
+ * @type {Record<string, Array<[string, Record<string, unknown>]>>}
+ */
+const ACC_ICONS = {
+  overview: [
+    ['rect', { x: 2.25, y: 2.25, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 9.15, y: 2.25, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 2.25, y: 9.15, width: 4.6, height: 4.6, rx: 1 }],
+    ['rect', { x: 9.15, y: 9.15, width: 4.6, height: 4.6, rx: 1 }],
+  ],
+  agents: [
+    ['path', { d: 'M3.9 1.9h4.85L12.1 5.25v8.85H3.9z' }],
+    ['path', { d: 'M8.6 2.1v3.4h3.4' }],
+    ['path', { d: 'M5.9 8.4h4.2M5.9 10.9h4.2' }],
+  ],
+  tools: [
+    ['path', { d: 'M9.85 4.35a3.9 3.9 0 0 0-4.7 4.86L1.9 12.46a1.35 1.35 0 0 0 1.91 1.91l3.25-3.25a3.9 3.9 0 0 0 4.86-4.7l-2.2 2.2-1.7-.4-.4-1.7z' }],
+  ],
+  sessions: [
+    ['path', { d: 'M3.9 2.9h8.2a1.25 1.25 0 0 1 1.25 1.25v5.4a1.25 1.25 0 0 1-1.25 1.25H8.55l-2.8 2.45V10.8H3.9a1.25 1.25 0 0 1-1.25-1.25v-5.4A1.25 1.25 0 0 1 3.9 2.9Z' }],
+    ['path', { d: 'M5.9 6.15h4.2M5.9 8.35h2.8' }],
+  ],
+  meta: [
+    ['circle', { cx: 8, cy: 8, r: 6.15 }],
+    ['path', { d: 'M8 7.2v4.1' }],
+    ['circle', { cx: 8, cy: 4.85, r: 0.72, fill: 'currentColor', stroke: 'none' }],
+  ],
+  usage: [
+    ['path', { d: 'M2.6 13.1h10.8' }],
+    ['path', { d: 'M4.6 13.1V9.5' }],
+    ['path', { d: 'M8 13.1V5.2' }],
+    ['path', { d: 'M11.4 13.1V7.6' }],
+  ],
+  diagnostics: [['path', { d: 'M1.8 8h3.05l1.5-3.5L8.6 11.5l1.45-3.5h3.15' }]],
+  templates: [
+    ['rect', { x: 5.3, y: 5.3, width: 8, height: 8, rx: 1.5 }],
+    ['path', { d: 'M3.4 10.6V4.15A1.35 1.35 0 0 1 4.75 2.8h6.2' }],
+  ],
+  recovery: [
+    ['path', { d: 'M13.3 8a5.3 5.3 0 1 1-1.55-3.75' }],
+    ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
+  ],
+  inbox: [
+    ['path', { d: 'M2.05 9.4h3.1l.95 1.65h3.8l.95-1.65h3.1' }],
+    ['path', { d: 'M2.05 9.4 3.75 3.5a1.2 1.2 0 0 1 1.15-.85h6.2a1.2 1.2 0 0 1 1.15.85l1.7 5.9v3.15H2.05z' }],
+  ],
+  alert: [
+    ['path', { d: 'M8 2.55 14.3 13.45H1.7z' }],
+    ['path', { d: 'M8 6.35v3.15' }],
+    ['circle', { cx: 8, cy: 11.45, r: 0.68, fill: 'currentColor', stroke: 'none' }],
+  ],
+  retry: [
+    ['path', { d: 'M13.3 8a5.3 5.3 0 1 1-1.55-3.75' }],
+    ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
+  ],
+  close: [['path', { d: 'M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6' }]],
+  check: [['path', { d: 'M3.3 8.4 6.3 11.4 12.7 5.1' }]],
+  dot: [['circle', { cx: 8, cy: 8, r: 2.4 }]],
+}
+
+/* -------------------------------------------------------------------------- */
 /* Shared components                                                          */
 /* -------------------------------------------------------------------------- */
 
@@ -195,16 +292,48 @@ const PRIMITIVES = (() => {
   }
 })()
 
+/**
+ * Inline SVG icon. Names cover the built-in page navigation plus the state
+ * glyphs the shared components draw; unknown names fall back to a dot.
+ * @param {{ name?: string, size?: number, className?: string }} props
+ */
+C.Icon = function Icon(props) {
+  const glyph = ACC_ICONS[props.name] || ACC_ICONS.dot
+  const size = typeof props.size === 'number' ? props.size : 16
+  return h(
+    'svg',
+    {
+      className: `acc-icon${props.className ? ` ${props.className}` : ''}`,
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+    glyph.map(([tag, attributes], index) => h(tag, { key: String(index), ...attributes })),
+  )
+}
+
 /** @param {{ title?: unknown, subtitle?: unknown, actions?: unknown, children?: unknown, className?: string }} props */
 C.Card = function Card(props) {
   return h(
     'section',
     { className: `acc-card${props.className ? ` ${props.className}` : ''}` },
-    (props.title || props.actions)
+    (props.title || props.actions || props.subtitle)
       ? h(
           'header',
           { className: 'acc-card-head' },
-          h('div', { className: 'acc-card-heading' }, props.title ? h('h3', { className: 'acc-card-title' }, props.title) : null, props.subtitle ? h('p', { className: 'acc-card-subtitle' }, props.subtitle) : null),
+          h(
+            'div',
+            { className: 'acc-card-heading' },
+            props.title ? h('h3', { className: 'acc-card-title' }, props.title) : null,
+            props.subtitle ? h('p', { className: 'acc-card-subtitle' }, props.subtitle) : null,
+          ),
           props.actions ? h('div', { className: 'acc-card-actions' }, props.actions) : null,
         )
       : null,
@@ -214,10 +343,10 @@ C.Card = function Card(props) {
 
 /** @param {{ children?: unknown, className?: string, label?: unknown }} props */
 C.Toolbar = function Toolbar(props) {
-  return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}` }, props.children)
+  return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}`, role: 'group' }, props.children)
 }
 
-/** @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string }} props */
+/** @param {{ children?: unknown, onClick?: Function, tone?: 'default' | 'primary' | 'danger' | 'ghost', disabled?: boolean, title?: string, type?: string, icon?: string, ariaLabel?: string }} props */
 C.Btn = function Btn(props) {
   const tone = props.tone || 'default'
   return h(
@@ -228,7 +357,9 @@ C.Btn = function Btn(props) {
       onClick: props.onClick,
       disabled: props.disabled === true,
       title: props.title,
+      'aria-label': props.ariaLabel,
     },
+    props.icon ? h(C.Icon, { name: props.icon, className: 'acc-btn-icon' }) : null,
     props.children,
   )
 }
@@ -238,12 +369,13 @@ C.Badge = function Badge(props) {
   return h('span', { className: `acc-badge acc-badge-${props.tone || 'neutral'}`, title: props.title }, props.children)
 }
 
-/** @param {{ title?: unknown, hint?: unknown, action?: unknown }} props */
+/** @param {{ title?: unknown, hint?: unknown, action?: unknown, icon?: string }} props */
 C.Empty = function Empty(props) {
   return h(
     'div',
-    { className: 'acc-state' },
-    h('div', { className: 'acc-state-title' }, props.title),
+    { className: 'acc-state acc-state-empty' },
+    h('div', { className: 'acc-state-icon' }, h(C.Icon, { name: props.icon || 'inbox', size: 22 })),
+    props.title ? h('div', { className: 'acc-state-title' }, props.title) : null,
     props.hint ? h('div', { className: 'acc-state-hint' }, props.hint) : null,
     props.action ? h('div', { className: 'acc-state-action' }, props.action) : null,
   )
@@ -251,24 +383,49 @@ C.Empty = function Empty(props) {
 
 /** @param {{ label?: unknown }} props */
 C.Loading = function Loading(props) {
-  return h('div', { className: 'acc-state acc-state-loading' }, h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }), h('span', null, props.label))
+  return h(
+    'div',
+    { className: 'acc-state acc-state-loading', role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
+    h(
+      'div',
+      { className: 'acc-loading-head' },
+      h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }),
+      h('span', { className: 'acc-loading-label' }, props.label || ACC.t('common.loading')),
+    ),
+    h(
+      'div',
+      { className: 'acc-skeleton-stack', 'aria-hidden': 'true' },
+      h('span', { className: 'acc-skeleton' }),
+      h('span', { className: 'acc-skeleton', style: { width: '78%' } }),
+      h('span', { className: 'acc-skeleton', style: { width: '58%' } }),
+    ),
+  )
 }
 
 /**
  * Error state. Shows the machine code, the message and the optional hint so a
  * user can tell "host lacks this capability" (501/503) from a real failure.
- * @param {{ error: Error, onRetry?: Function, label?: unknown }} props
+ * @param {{ error: Error, onRetry?: Function, label?: unknown, retryLabel?: unknown }} props
  */
 C.ErrorBox = function ErrorBox(props) {
   const error = props.error || {}
+  const code = String(error.code || error.name || 'error')
+  const message = String(error.message || error)
   return h(
     'div',
     { className: 'acc-state acc-state-error', role: 'alert' },
-    h('div', { className: 'acc-state-title' }, props.label || '加载失败'),
-    h('div', { className: 'acc-state-code' }, String(error.code || error.name || 'error')),
-    h('div', { className: 'acc-state-message' }, String(error.message || error)),
+    h('div', { className: 'acc-state-icon' }, h(C.Icon, { name: 'alert', size: 20 })),
+    h('div', { className: 'acc-state-title' }, props.label || ACC.t('common.loadFailed')),
+    h('div', { className: 'acc-state-code', title: code }, code),
+    h('div', { className: 'acc-state-message' }, message),
     error.hint ? h('div', { className: 'acc-state-hint' }, String(error.hint)) : null,
-    props.onRetry ? h('div', { className: 'acc-state-action' }, h(C.Btn, { onClick: props.onRetry }, '重试')) : null,
+    props.onRetry
+      ? h(
+          'div',
+          { className: 'acc-state-action' },
+          h(C.Btn, { tone: 'default', icon: 'retry', onClick: props.onRetry }, props.retryLabel || ACC.t('common.retry')),
+        )
+      : null,
   )
 }
 
@@ -282,7 +439,7 @@ C.Notice = function Notice(props) {
  * document.body, Esc closes only the top layer, Tab is trapped, focus is
  * restored) and falls back to an inline fixed-position dialog on hosts that do
  * not ship the primitive.
- * @param {{ children?: unknown, onClose?: Function, title?: unknown, footer?: unknown, tone?: 'warning', closeLabel?: string, open?: boolean }} props
+ * @param {{ children?: unknown, onClose?: Function, title?: unknown, description?: unknown, footer?: unknown, tone?: 'warning', closeLabel?: string, open?: boolean }} props
  */
 C.Modal = function Modal(props) {
   const HostModal = PRIMITIVES === undefined ? undefined : PRIMITIVES.Modal
@@ -293,7 +450,8 @@ C.Modal = function Modal(props) {
         open: props.open !== false,
         onClose: props.onClose,
         title: props.title,
-        closeLabel: props.closeLabel,
+        description: props.description,
+        closeLabel: props.closeLabel || ACC.t('common.close'),
         tone: props.tone,
         footer: props.footer,
       },
@@ -306,6 +464,8 @@ C.Modal = function Modal(props) {
 /** Fallback dialog used only when the host primitive is unavailable. */
 function InlineModal(props) {
   const ref = useRef(null)
+  const titleIdRef = useRef(null)
+  if (titleIdRef.current === null) titleIdRef.current = `acc-modal-title-${String(Math.floor(Math.random() * 1e6))}`
   useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape') {
@@ -314,6 +474,8 @@ function InlineModal(props) {
       }
     }
     document.addEventListener('keydown', onKey)
+    const first = ref.current && ref.current.firstElementChild
+    if (first && typeof first.focus === 'function') first.focus()
     return () => document.removeEventListener('keydown', onKey)
   }, [props.onClose])
   if (props.open === false) return null
@@ -328,59 +490,88 @@ function InlineModal(props) {
     },
     h(
       'div',
-      { className: 'acc-modal', role: 'dialog', 'aria-modal': 'true', ref },
+      { className: 'acc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleIdRef.current, ref },
       h(
         'header',
         { className: 'acc-modal-head' },
-        h('h3', { className: 'acc-modal-title' }, props.title),
-        h(C.Btn, { tone: 'ghost', onClick: props.onClose, title: 'Esc' }, props.closeLabel || '关闭'),
+        h('h3', { className: 'acc-modal-title', id: titleIdRef.current }, props.title),
+        h(C.Btn, { tone: 'ghost', icon: 'close', onClick: props.onClose, ariaLabel: props.closeLabel || ACC.t('common.close'), title: 'Esc' }),
       ),
       h('div', { className: 'acc-modal-body' }, props.children),
-      props.footer === undefined ? null : h('div', { className: 'acc-modal-body' }, props.footer),
+      props.footer === undefined ? null : h('div', { className: 'acc-modal-footer' }, props.footer),
     ),
   )
 }
 
 /**
  * Minimal table. `columns` is `[{ key, label, align?, render? }]`; `rows` are
- * plain objects addressed by column key.
- * @param {{ columns: Array<{ key: string, label: unknown, align?: string, render?: Function }>, rows: readonly any[], empty?: unknown, rowKey?: string }} props
+ * plain objects addressed by column key. Optional `rowProps(row, index)` and
+ * `rowClassName(row, index)` let a page make rows focusable/selectable without
+ * forking the grid.
+ * @param {{
+ *   columns: Array<{ key: string, label: unknown, align?: string, render?: Function }>,
+ *   rows: readonly any[],
+ *   empty?: unknown,
+ *   rowKey?: string,
+ *   rowProps?: (row: any, index: number) => Record<string, unknown>,
+ *   rowClassName?: (row: any, index: number) => string,
+ * }} props
  */
 C.Table = function Table(props) {
   if (props.rows.length === 0 && props.empty !== undefined) {
     return props.empty
   }
   const rowKey = props.rowKey || 'id'
+  // A long table scrolls inside its own frame so the sticky header stays
+  // useful; short tables keep growing with the page.
+  const tall = props.rows.length >= 14
   return h(
     'div',
-    { className: 'acc-table-wrap' },
+    { className: tall ? 'acc-table-wrap is-tall' : 'acc-table-wrap' },
     h(
       'table',
       { className: 'acc-table' },
-      h('thead', null, h('tr', null, props.columns.map((column) => h('th', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, column.label)))),
+      h(
+        'thead',
+        null,
+        h(
+          'tr',
+          null,
+          props.columns.map((column) =>
+            h('th', { key: column.key, scope: 'col', className: column.align ? `acc-align-${column.align}` : undefined }, column.label),
+          ),
+        ),
+      ),
       h(
         'tbody',
         null,
-        props.rows.map((row, index) =>
-          h(
+        props.rows.map((row, index) => {
+          const extra = props.rowProps ? props.rowProps(row, index) : undefined
+          const rowClass = props.rowClassName ? props.rowClassName(row, index) : undefined
+          const attributes = { ...(extra || {}), key: row[rowKey] === undefined ? String(index) : String(row[rowKey]) }
+          if (rowClass) attributes.className = rowClass
+          return h(
             'tr',
-            { key: row[rowKey] === undefined ? String(index) : String(row[rowKey]) },
+            attributes,
             props.columns.map((column) =>
               h('td', { key: column.key, className: column.align ? `acc-align-${column.align}` : undefined }, column.render ? column.render(row, index) : renderCell(row[column.key])),
             ),
-          ),
-        ),
+          )
+        }),
       ),
     ),
   )
 }
 
+/** Long default cells keep one line and expose the full text through `title`. */
+const ACC_CELL_ELLIPSIS_AT = 44
+
 /** @param {unknown} value @returns {unknown} */
 function renderCell(value) {
-  if (value === null || value === undefined) return '—'
-  if (typeof value === 'string' || typeof value === 'number') return String(value)
-  if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ')
-  return JSON.stringify(value)
+  if (value === null || value === undefined) return h('span', { className: 'acc-cell-empty' }, '—')
+  const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ') : JSON.stringify(value)
+  const long = text.length > ACC_CELL_ELLIPSIS_AT
+  return h('span', { className: long ? 'acc-cell-text is-long' : 'acc-cell-text', title: long ? text : undefined }, text)
 }
 
 /** @param {{ items: Array<{ label: unknown, value: unknown }> }} props */
@@ -456,6 +647,7 @@ ACC.fmt = {
 }
 
 ACC.components = C
+ACC.icons = ACC_ICONS
 ACC.useState = useState
 ACC.useEffect = useEffect
 ACC.useMemo = useMemo
@@ -593,6 +785,18 @@ ACC.addI18n({
     'agents.discardTitle': '放弃未保存修改？',
     'agents.discardBody': '重新加载会丢弃编辑器里尚未保存的内容。',
     'agents.discardConfirm': '丢弃并重新加载',
+    'agents.fileListHint': '点击文件切换编辑目标；选中态为高亮边框',
+    'agents.fileCount': '共 {count} 个候选',
+    'agents.metaToggle': '文件元信息（编码 / 换行 / 字节 / 哈希 / 预算）',
+    'agents.issueKind': '类型',
+    'agents.validationHint': '按严重度分组，每条都能跳到对应行',
+    'agents.backupsHint': '时间 / 大小 / 备注；恢复前会二次确认',
+    'agents.conflictReloadHint': '推荐顺序：先「重新加载磁盘内容」拿到最新文件，再把需要的改动重新输入（标题下的覆盖按钮是危险操作）。',
+    'agents.conflictReloadPrimary': '重新加载磁盘内容（放弃我的修改）',
+    'agents.conflictForcePrimary': '强制覆盖磁盘文件（先备份）',
+    'agents.savingHint': '正在保存：会先写入备份，再原子替换源文件。',
+    'agents.restoreCta': '恢复该备份并覆盖当前文件',
+    'agents.restoreScope': '恢复只覆盖该指令文件本身，不会改动其它文件或会话数据。',
   },
   en: {
     'nav.agents': 'AGENTS.md',
@@ -720,6 +924,18 @@ ACC.addI18n({
     'agents.discardTitle': 'Discard unsaved changes?',
     'agents.discardBody': 'Reloading discards the content that has not been saved yet.',
     'agents.discardConfirm': 'Discard and reload',
+    'agents.fileListHint': 'Click a file to edit it; the selected row keeps a highlighted border',
+    'agents.fileCount': '{count} candidates',
+    'agents.metaToggle': 'File metadata (encoding / EOL / bytes / hash / budget)',
+    'agents.issueKind': 'Kind',
+    'agents.validationHint': 'Grouped by severity; every finding jumps to its line',
+    'agents.backupsHint': 'Time / size / note; restoring asks for confirmation',
+    'agents.conflictReloadHint': 'Recommended order: reload the on-disk content first, then retype the changes you still want (the overwrite button is the dangerous path).',
+    'agents.conflictReloadPrimary': 'Reload on-disk content (discard my edits)',
+    'agents.conflictForcePrimary': 'Force-overwrite the disk file (backed up first)',
+    'agents.savingHint': 'Saving: a backup is written first, then the source file is replaced atomically.',
+    'agents.restoreCta': 'Restore this backup over the current file',
+    'agents.restoreScope': 'A restore only overwrites this instruction file; other files and session data are untouched.',
   },
 })
 ;
@@ -742,6 +958,10 @@ ACC.addI18n({
     'common.close': '关闭',
     'common.save': '保存',
     'common.loading': '正在读取…',
+    'common.loadFailed': '加载失败',
+    'common.networkError': '无法连接宿主',
+    'common.protocolError': '宿主返回了无法解析的响应（HTTP {status}）',
+    'common.httpFailed': '请求失败（HTTP {status}）',
     'common.hostUnavailable': '宿主不可用',
     'common.unavailable': '不可用',
     'common.unknown': '未知',
@@ -775,6 +995,10 @@ ACC.addI18n({
     'common.close': 'Close',
     'common.save': 'Save',
     'common.loading': 'Loading…',
+    'common.loadFailed': 'Could not load',
+    'common.networkError': 'Cannot reach the host',
+    'common.protocolError': 'The host returned an unreadable response (HTTP {status})',
+    'common.httpFailed': 'Request failed (HTTP {status})',
     'common.hostUnavailable': 'Host unavailable',
     'common.unavailable': 'Unavailable',
     'common.unknown': 'Unknown',
@@ -937,6 +1161,25 @@ ACC.addI18n({
     'diagnostics.action.storage.documents': '在「用量」页触发一次重算；审计按设计自动轮转。',
     'diagnostics.action.permission.tier': '检查 permissionPresets/shell/approval 是否加载；只读项。',
     'diagnostics.action.permission.egress': '如需确认，在宿主机侧测试网络；诊断不发起任何网络请求。',
+    'diagnostics.copyFailed': '复制失败（浏览器未授权剪贴板）',
+    'diagnostics.copyEvidence': '复制该条证据',
+    'diagnostics.copyReport': '复制整份报告',
+    'diagnostics.exportRedactionNote': '报告只含检查结论与证据摘要，不含凭据值或文件正文。下载或复制后可直接贴进 issue。',
+    'diagnostics.downloaded': '已开始下载',
+    'diagnostics.exporting': '导出中…',
+    'diagnostics.fresh': '本次结果',
+    'diagnostics.filterStatus': '按状态筛选检查项',
+    'diagnostics.filterOnly': '只看「{status}」',
+    'diagnostics.filterClear': '清除状态筛选',
+    'diagnostics.filterActive': '正在只看「{status}」，共 {count} 项',
+    'diagnostics.filterAllActive': '显示全部检查项',
+    'diagnostics.expandAll': '展开全部分组',
+    'diagnostics.collapseAll': '折叠全部分组',
+    'diagnostics.noMatch': '当前筛选下没有检查项',
+    'diagnostics.noMatchHint': '清除筛选即可看到全部检查项。',
+    'diagnostics.fixCta': '执行修复并复检',
+    'diagnostics.fixTarget': '修复对象',
+    'diagnostics.fixScope': '修复范围：仅插件自有存储（缓存、临时文件、state.json）；不改宿主配置、不删除会话。修复后立即复检并显示修复前 → 修复后。',
   },
   en: {
     'nav.diagnostics': 'Diagnostics',
@@ -1077,6 +1320,25 @@ ACC.addI18n({
     'diagnostics.action.storage.documents': 'Trigger a recompute on the Usage page; the audit rotates by design.',
     'diagnostics.action.permission.tier': 'Check whether permissionPresets/shell/approval are loaded; read-only.',
     'diagnostics.action.permission.egress': 'Confirm host-side network access if needed; diagnostics never makes network requests.',
+    'diagnostics.copyFailed': 'Copy failed (clipboard not permitted)',
+    'diagnostics.copyEvidence': 'Copy this evidence row',
+    'diagnostics.copyReport': 'Copy the whole report',
+    'diagnostics.exportRedactionNote': 'The report contains conclusions and evidence summaries only — no credential values or file bodies. Download or copy it straight into an issue.',
+    'diagnostics.downloaded': 'Download started',
+    'diagnostics.exporting': 'Exporting…',
+    'diagnostics.fresh': 'Fresh run',
+    'diagnostics.filterStatus': 'Filter checks by status',
+    'diagnostics.filterOnly': 'Show only "{status}"',
+    'diagnostics.filterClear': 'Clear the status filter',
+    'diagnostics.filterActive': 'Showing only "{status}" ({count} checks)',
+    'diagnostics.filterAllActive': 'Showing every check',
+    'diagnostics.expandAll': 'Expand all groups',
+    'diagnostics.collapseAll': 'Collapse all groups',
+    'diagnostics.noMatch': 'No check matches the current filter',
+    'diagnostics.noMatchHint': 'Clear the filter to see every check.',
+    'diagnostics.fixCta': 'Apply fix and re-check',
+    'diagnostics.fixTarget': 'Target check',
+    'diagnostics.fixScope': 'Scope: the plugin\'s own storage only (cache, temp files, state.json). Host configuration is untouched and no session is deleted. The item is re-checked immediately and the result is shown as before → after.',
   },
 })
 ;
@@ -1209,6 +1471,33 @@ ACC.addI18n({
     'meta.importRollback': '回滚',
     'meta.importConfirmTitle': '确认应用导入',
     'meta.importConfirmBody': '将把本次导入文档写入本插件自有 state（新增一条导入快照并记录审计）。宿主配置不会被修改。',
+    'meta.tabsLabel': '视图切换',
+    'meta.agentCount': '共 {count} 个 Agent',
+    'meta.agentsMdHint': '判断依据来自宿主指令链发现逻辑，只读',
+    'meta.diffCurrent': '当前',
+    'meta.diffTarget': '目标（导入后）',
+    'meta.importModifiedTitle': '字段级差异（{count} 个预设被修改）',
+    'meta.importSummary': '差异汇总',
+    'meta.importSummaryValue': '新增 {added} · 删除 {removed} · 修改 {changed} · 未变 {unchanged}',
+    'meta.importUnchangedValue': '未变化',
+    'meta.importChangedValue': '有变化',
+    'meta.importRawDiffToggle': '查看原始 unified diff（可复制）',
+    'meta.importApplyCta': '写入插件状态并覆盖当前快照',
+    'meta.importRollbackHint': '写入前会先生成插件自有快照；回滚路径写在应用结果里。宿主配置不会被修改。',
+    'meta.exportGenerating': '正在生成…',
+    'meta.exportGenerated': '已生成脱敏导出：{presets} 个预设 · {agents} 个 Agent · {bytes}',
+    'meta.exportShowJson': '查看导出 JSON',
+    'meta.exportCopy': '复制 JSON',
+    'meta.downloaded': '已开始下载',
+    'meta.copy': '复制',
+    'meta.copied': '已复制',
+    'meta.copyFailed': '复制失败（浏览器未授权剪贴板）',
+    'meta.blockedTitle': '宿主配置写入已 BLOCKED',
+    'meta.blockedBody': '无法安全写入宿主配置：只应用插件自有状态，宿主预设/模型/Agents 保持原样。原因见下方逐项说明。',
+    'meta.defaultBadge': '默认',
+    'meta.presetCount': '共 {count} 个预设',
+    'meta.openPreset': '查看预设详情',
+    'meta.importBytesHint': '当前 {bytes}；只接受本插件导出的 JSON 文档',
   },
   en: {
     'nav.meta': 'Agent info',
@@ -1336,6 +1625,33 @@ ACC.addI18n({
     'meta.importRollback': 'Rollback',
     'meta.importConfirmTitle': 'Confirm import apply',
     'meta.importConfirmBody': 'The imported document will be written to this plugin\'s own state (one import snapshot plus an audit record). Host configuration will not be modified.',
+    'meta.tabsLabel': 'View switch',
+    'meta.agentCount': '{count} Agents',
+    'meta.agentsMdHint': 'Resolved from the host instruction-chain discovery; read-only',
+    'meta.diffCurrent': 'Current',
+    'meta.diffTarget': 'Target (after import)',
+    'meta.importModifiedTitle': 'Field-level differences ({count} presets modified)',
+    'meta.importSummary': 'Diff summary',
+    'meta.importSummaryValue': 'added {added} · removed {removed} · modified {changed} · unchanged {unchanged}',
+    'meta.importUnchangedValue': 'Unchanged',
+    'meta.importChangedValue': 'Changed',
+    'meta.importRawDiffToggle': 'Show the raw unified diff (copyable)',
+    'meta.importApplyCta': 'Write plugin state and replace the current snapshot',
+    'meta.importRollbackHint': 'A plugin-owned snapshot is written first; the result lists the rollback path. Host configuration is never modified.',
+    'meta.exportGenerating': 'Generating…',
+    'meta.exportGenerated': 'Redacted export ready: {presets} presets · {agents} Agents · {bytes}',
+    'meta.exportShowJson': 'Show export JSON',
+    'meta.exportCopy': 'Copy JSON',
+    'meta.downloaded': 'Download started',
+    'meta.copy': 'Copy',
+    'meta.copied': 'Copied',
+    'meta.copyFailed': 'Copy failed (clipboard not permitted)',
+    'meta.blockedTitle': 'Host configuration write is BLOCKED',
+    'meta.blockedBody': 'Host configuration cannot be written safely: only plugin-owned state is applied, and host presets/models/Agents stay unchanged. Per-target reasons are listed below.',
+    'meta.defaultBadge': 'Default',
+    'meta.presetCount': '{count} presets',
+    'meta.openPreset': 'Open preset details',
+    'meta.importBytesHint': 'Currently {bytes}; only JSON documents exported by this plugin are accepted',
   },
 })
 ;
@@ -1366,6 +1682,21 @@ ACC.addI18n({
     'overview.methods': '接口数',
     'overview.failed': '总览加载失败',
     'overview.usageUnavailable': '今日用量不可用：',
+    'overview.countsGroup': '关键计数',
+    'overview.countsHint': '点击卡片进入对应页面；读不到的数字显示原因，不显示 0',
+    'overview.openPage': '打开「{page}」',
+    'overview.open': '打开',
+    'overview.methodsValue': '{count} 个接口',
+    'overview.generatedAt': '生成于 {time}',
+    'overview.instructions': '指令文件',
+    'overview.modulesSummary': '模块状态分布',
+    'overview.capabilitiesValue': '{present}/{total} 可用',
+    'overview.attentionDiagnostics': '诊断：{errors} 个错误、{warnings} 个警告',
+    'overview.attentionAgents': '指令文件：{errors} 个错误、{warnings} 个警告',
+    'overview.attentionUsageOff': '用量统计已关闭，不会记录新的调用',
+    'overview.viewDiagnostics': '查看诊断',
+    'overview.viewAgents': '查看指令文件',
+    'overview.viewUsage': '查看用量',
   },
   en: {
     'nav.overview': 'Overview',
@@ -1391,6 +1722,21 @@ ACC.addI18n({
     'overview.methods': 'Methods',
     'overview.failed': 'Failed to load the overview',
     'overview.usageUnavailable': "Today's usage is unavailable:",
+    'overview.countsGroup': 'Key numbers',
+    'overview.countsHint': 'Each card opens its page; unreadable numbers show the reason instead of 0',
+    'overview.openPage': 'Open "{page}"',
+    'overview.open': 'Open',
+    'overview.methodsValue': '{count} methods',
+    'overview.generatedAt': 'Generated {time}',
+    'overview.instructions': 'Instruction files',
+    'overview.modulesSummary': 'Module state distribution',
+    'overview.capabilitiesValue': '{present}/{total} available',
+    'overview.attentionDiagnostics': 'Diagnostics: {errors} errors, {warnings} warnings',
+    'overview.attentionAgents': 'Instruction files: {errors} errors, {warnings} warnings',
+    'overview.attentionUsageOff': 'Usage tracking is off, so new calls are not recorded',
+    'overview.viewDiagnostics': 'Open diagnostics',
+    'overview.viewAgents': 'Open instruction files',
+    'overview.viewUsage': 'Open usage',
   },
 })
 ;
@@ -1489,6 +1835,30 @@ ACC.addI18n({
     'recovery.auditRecorded': '本次扫描已写入审计（不含会话正文）',
     'recovery.auditFailed': '审计写入失败：{reason}',
     'recovery.noScanYet': '尚未扫描',
+    'recovery.detectOnlyTitle': '只检测，不自动继续',
+    'recovery.detectOnlyBody': '本页只读会话事件并列出可疑中断；不会续跑、不会注入消息、不会修改任何会话。要继续对话，请在原生会话界面打开该会话。',
+    'recovery.detectOnlyBullet1': '只读：扫描会话日志，不写入宿主数据。',
+    'recovery.detectOnlyBullet2': '不自动继续：没有「一键续跑」，也不会伪造用户消息。',
+    'recovery.detectOnlyBullet3': '依据可查：每条候选都列出触发信号与最后一条事件的序号。',
+    'recovery.generatedAt': '扫描时间',
+    'recovery.scannedEvents': '读取事件',
+    'recovery.scanRange': '扫描范围',
+    'recovery.scanRangeHint': '按最近更新取前 N 个会话逐个读取事件',
+    'recovery.scanRangeN': '最近 {count} 个会话',
+    'recovery.scanningProgress': '正在逐个读取会话事件… 已用 {seconds}s',
+    'recovery.scanningHint': '最多扫描最近 {limit} 个会话；完成后显示已扫描会话数与读取事件数。',
+    'recovery.evidenceToggle': '检测依据（{count} 条）',
+    'recovery.messageToggle': '最后一条用户消息',
+    'recovery.copy': '复制',
+    'recovery.copied': '已复制',
+    'recovery.copyFailed': '复制失败（浏览器未授权剪贴板）',
+    'recovery.copyEvidence': '复制检测摘要',
+    'recovery.openDiagnostics': '打开诊断',
+    'recovery.emptyRescan': '重新扫描',
+    'recovery.emptySessions': '查看会话列表',
+    'recovery.candidatesHeading': '中断候选（{count}）',
+    'recovery.capabilityToggle': '扫描与续跑能力、审计状态',
+    'recovery.auditLabel': '审计记录',
   },
   en: {
     'nav.recovery': 'Restart & Resume',
@@ -1581,6 +1951,30 @@ ACC.addI18n({
     'recovery.auditRecorded': 'This scan was recorded in the audit log (no session bodies)',
     'recovery.auditFailed': 'Audit write failed: {reason}',
     'recovery.noScanYet': 'Not scanned yet',
+    'recovery.detectOnlyTitle': 'Detect only — never resumes automatically',
+    'recovery.detectOnlyBody': 'This page reads session events and lists suspicious interruptions. It never resumes a turn, never injects a message and never modifies a session. To continue the conversation, open that session in the native session UI.',
+    'recovery.detectOnlyBullet1': 'Read-only: scans session logs and writes nothing into host data.',
+    'recovery.detectOnlyBullet2': 'No auto-continue: no "resume" button and no fabricated user message.',
+    'recovery.detectOnlyBullet3': 'Traceable: every candidate lists its trigger signals and the sequence number of its last event.',
+    'recovery.generatedAt': 'Scan time',
+    'recovery.scannedEvents': 'Events read',
+    'recovery.scanRange': 'Scan range',
+    'recovery.scanRangeHint': 'Reads events for the N most recently updated sessions',
+    'recovery.scanRangeN': 'Last {count} sessions',
+    'recovery.scanningProgress': 'Reading session events one by one… {seconds}s elapsed',
+    'recovery.scanningHint': 'At most the last {limit} sessions are scanned; the result reports how many sessions and events were read.',
+    'recovery.evidenceToggle': 'Evidence ({count})',
+    'recovery.messageToggle': 'Last user message',
+    'recovery.copy': 'Copy',
+    'recovery.copied': 'Copied',
+    'recovery.copyFailed': 'Copy failed (clipboard not permitted)',
+    'recovery.copyEvidence': 'Copy detection summary',
+    'recovery.openDiagnostics': 'Open diagnostics',
+    'recovery.emptyRescan': 'Scan again',
+    'recovery.emptySessions': 'Open the session list',
+    'recovery.candidatesHeading': 'Interruption candidates ({count})',
+    'recovery.capabilityToggle': 'Scan/resume capabilities and audit state',
+    'recovery.auditLabel': 'Audit record',
   },
 })
 ;
@@ -1740,6 +2134,21 @@ ACC.addI18n({
     'sessions.capTools': '仅显示前 {max} 个工具',
     'sessions.caveats': '口径说明',
     'sessions.noteReason': '原因：{reason}',
+    'sessions.detailViewAria': '详情视图切换',
+    'sessions.statsCardsHint': '两列统计卡',
+    'sessions.showMoreRows': '显示更多行（{shown} / {total}）',
+    'sessions.archiveCta': '归档选中的 {count} 个会话',
+    'sessions.unarchiveCta': '取消归档选中的 {count} 个会话',
+    'sessions.archiveScope': '归档只是把会话从默认视图移走：不改会话内容、不删除数据、随时可取消归档。',
+    'sessions.unarchiveScope': '取消归档会把会话放回默认视图；会话内容不变。',
+    'sessions.resultItemOk': '已处理',
+    'sessions.resultClipped': '结果过多，仅显示前 {shown} / {total} 条（失败项会全部列出）',
+    'sessions.retryFailedOnly': '只重试失败的 {count} 项',
+    'sessions.dismissResult': '关闭结果',
+    'sessions.clearSelection': '清空选择',
+    'sessions.batchActionHint': '对选中的 {count} 个会话执行批量操作',
+    'sessions.archiveUnavailableShort': '宿主未提供归档能力，暂不可批量操作',
+    'sessions.emptyBackToAll': '回到全部会话',
   },
   en: {
     'nav.sessions': 'Sessions',
@@ -1892,6 +2301,21 @@ ACC.addI18n({
     'sessions.capTools': 'Showing the first {max} tools only',
     'sessions.caveats': 'Counting notes',
     'sessions.noteReason': 'Reason: {reason}',
+    'sessions.detailViewAria': 'Detail view switch',
+    'sessions.statsCardsHint': 'two-column stat cards',
+    'sessions.showMoreRows': 'Show more rows ({shown} / {total})',
+    'sessions.archiveCta': 'Archive the {count} selected sessions',
+    'sessions.unarchiveCta': 'Unarchive the {count} selected sessions',
+    'sessions.archiveScope': 'Archiving only hides sessions from the default view: content is untouched, nothing is deleted, and it can be undone.',
+    'sessions.unarchiveScope': 'Unarchiving puts the sessions back in the default view; content is unchanged.',
+    'sessions.resultItemOk': 'done',
+    'sessions.resultClipped': 'Too many results: showing the first {shown} of {total} (every failure is always listed)',
+    'sessions.retryFailedOnly': 'Retry only the {count} failures',
+    'sessions.dismissResult': 'Dismiss result',
+    'sessions.clearSelection': 'Clear selection',
+    'sessions.batchActionHint': 'Run the batch action on the {count} selected sessions',
+    'sessions.archiveUnavailableShort': 'The host exposes no archiving capability, so batch actions are disabled',
+    'sessions.emptyBackToAll': 'Back to all sessions',
   },
 })
 ;
@@ -1996,6 +2420,43 @@ ACC.addI18n({
     'templates.form.variablesNote': '变量由内容中的 {{name}} 占位符自动推导',
     'templates.form.invalid': '请补全必填项',
     'templates.readonlyUser': '用户模板可在自有目录中修改',
+    'templates.copied': '已复制',
+    'templates.copyFailed': '复制失败（浏览器未授权剪贴板）',
+    'templates.copy': '复制',
+    'templates.copyContent': '复制内容',
+    'templates.diffClipped': '差异过长，仅显示前 {shown} / {total} 行',
+    'templates.varAutoHint': '由宿主自动填充，不需要手填',
+    'templates.varPlaceholder': '填入替换值',
+    'templates.varRequired': '必填：留空会导致渲染缺变量',
+    'templates.varRequiredCount': '还有 {count} 个变量没有填写，填写后才能渲染与应用。',
+    'templates.varMissingHint': '内容里用到但未在模板变量中声明',
+    'templates.varsTitle': '变量',
+    'templates.viewLabel': '源码 / 渲染视图',
+    'templates.renderedEmpty': '尚未渲染',
+    'templates.renderedEmptyHint': '填好变量后点「渲染」即可查看替换结果。',
+    'templates.previewTitle': '模板内容',
+    'templates.collapse': '收起',
+    'templates.collapseHint': '收起预览（Esc）',
+    'templates.conflictTitle': '写入冲突（409）',
+    'templates.conflictHint': '目标文件在你预览之后被其它进程修改了。重新预览会基于最新内容重算差异；应用时不会覆盖未经确认的改动。',
+    'templates.writable': '可写入',
+    'templates.backup': '备份',
+    'templates.applySafety': '应用会先备份当前文件；若文件在此期间被修改则返回冲突而不会覆盖。',
+    'templates.selectHint': '点击上方模板查看源码 / 渲染双视图与变量表单。',
+    'templates.clearFilters': '清空筛选',
+    'templates.openPreview': '查看模板',
+    'templates.exportHint': '导出只包含该模板自身内容，不含任何凭据或宿主机密信息。',
+    'templates.downloaded': '已开始下载',
+    'templates.deleting': '正在删除…',
+    'templates.deleteCta': '永久删除该模板',
+    'templates.deleteScope': '只从插件自有模板目录删除；已按此模板写入的 AGENTS.md 不会被回滚。',
+    'templates.importParseFailed': '导入内容不是合法 JSON',
+    'templates.importDocument': '模板 JSON 文档',
+    'templates.importOverwriteHint': '同 ID 的已有用户模板会被覆盖；内置模板不受影响。',
+    'templates.saveEdit': '保存修改',
+    'templates.saveCreate': '创建模板',
+    'templates.form.idInvalid': 'ID 只能包含字母、数字、点、下划线和连字符（2–64 位）',
+    'templates.form.required': '必填',
   },
   en: {
     'nav.templates': 'Templates',
@@ -2095,6 +2556,43 @@ ACC.addI18n({
     'templates.form.variablesNote': 'Variables are derived from the {{name}} placeholders in the content',
     'templates.form.invalid': 'Fill in the required fields',
     'templates.readonlyUser': 'User templates can be edited in the plugin\'s own directory',
+    'templates.copied': 'Copied',
+    'templates.copyFailed': 'Copy failed (clipboard not permitted)',
+    'templates.copy': 'Copy',
+    'templates.copyContent': 'Copy content',
+    'templates.diffClipped': 'Diff is long: showing the first {shown} of {total} lines',
+    'templates.varAutoHint': 'Filled in by the host; nothing to type',
+    'templates.varPlaceholder': 'Replacement value',
+    'templates.varRequired': 'Required: leaving it empty renders a missing variable',
+    'templates.varRequiredCount': '{count} variables are still empty; fill them in to render and apply.',
+    'templates.varMissingHint': 'Used by the content but not declared in the template variables',
+    'templates.varsTitle': 'Variables',
+    'templates.viewLabel': 'Source / rendered view',
+    'templates.renderedEmpty': 'Not rendered yet',
+    'templates.renderedEmptyHint': 'Fill in the variables, then press Render to see the substituted text.',
+    'templates.previewTitle': 'Template content',
+    'templates.collapse': 'Collapse',
+    'templates.collapseHint': 'Collapse the preview (Esc)',
+    'templates.conflictTitle': 'Write conflict (409)',
+    'templates.conflictHint': 'The target file changed after your preview. Previewing again recomputes the diff from the latest content; applying never overwrites an unconfirmed change.',
+    'templates.writable': 'Writable',
+    'templates.backup': 'Backup',
+    'templates.applySafety': 'Applying backs up the current file first; if the file changed in between, the write returns a conflict instead of overwriting.',
+    'templates.selectHint': 'Pick a template above to see the source/rendered views and its variable form.',
+    'templates.clearFilters': 'Clear filters',
+    'templates.openPreview': 'Open template',
+    'templates.exportHint': 'The export contains this template only — no credentials or host secrets.',
+    'templates.downloaded': 'Download started',
+    'templates.deleting': 'Deleting…',
+    'templates.deleteCta': 'Delete this template permanently',
+    'templates.deleteScope': 'Only removed from the plugin-owned template directory; an AGENTS.md already written from it is not rolled back.',
+    'templates.importParseFailed': 'The imported text is not valid JSON',
+    'templates.importDocument': 'Template JSON document',
+    'templates.importOverwriteHint': 'An existing user template with the same ID is overwritten; built-in templates are unaffected.',
+    'templates.saveEdit': 'Save changes',
+    'templates.saveCreate': 'Create template',
+    'templates.form.idInvalid': 'The ID may contain letters, digits, dots, underscores and hyphens (2–64)',
+    'templates.form.required': 'Required',
   },
 })
 ;
@@ -2214,6 +2712,34 @@ ACC.addI18n({
     'tools.outputSchema': '输出 JSON Schema',
     'tools.schemaUnavailable': '当前注册表没有该名称，schema 不可用',
     'tools.schemaTruncated': 'Schema 已截断（详见字节数）',
+    'tools.clusterShare': '占窗口内失败调用的 {percent}%（{count} 次）',
+    'tools.clusterShareLabel': '占比',
+    'tools.errorsTotal': '窗口内失败 {count} 次',
+    'tools.copy': '复制',
+    'tools.copied': '已复制',
+    'tools.copyFailed': '复制失败（浏览器未授权剪贴板）',
+    'tools.copySamples': '复制全部样本',
+    'tools.copySchema': '复制 Schema',
+    'tools.closeDetail': '收起详情',
+    'tools.closeDetailHint': '收起详情（Esc）',
+    'tools.expandDetail': '展开详情',
+    'tools.collapseDetail': '收起详情',
+    'tools.sectionStatus': '状态与来源',
+    'tools.sectionDefinition': '定义与静态检查',
+    'tools.sectionVisibility': '可见性明细',
+    'tools.sectionHistory': '历史调用',
+    'tools.historyNoErrorState': '历史事件不含错误状态字段，无法细分错误类型；本页只按「配对成功/失败」统计。',
+    'tools.redactionNote': '失败样本已由宿主脱敏：只保留时间、工具名与错误摘要，不含参数或输出正文。',
+    'tools.registrySummary': '注册表摘要',
+    'tools.registryBadge': '全局注册 {count}',
+    'tools.liveAgentBadge': '活跃 Agent {count}',
+    'tools.resultsCount': '显示 {shown} / 共 {total}',
+    'tools.layersSummary': '已注册 {registered} · 对 Agent 可见 {visible} · 历史调用 {called}',
+    'tools.clearFilters': '清空筛选',
+    'tools.historyUnavailableShort': '历史统计不可用',
+    'tools.registeredShort': '已注册',
+    'tools.visibleShort': '可见',
+    'tools.calledShort': '调用过',
   },
   en: {
     'nav.tools': 'Tools',
@@ -2328,6 +2854,34 @@ ACC.addI18n({
     'tools.outputSchema': 'Output JSON Schema',
     'tools.schemaUnavailable': 'The registry has no such name, so the schema is unavailable',
     'tools.schemaTruncated': 'Schema truncated (see byte count)',
+    'tools.clusterShare': '{percent}% of the failed calls in this window ({count})',
+    'tools.clusterShareLabel': 'Share',
+    'tools.errorsTotal': '{count} failed calls in this window',
+    'tools.copy': 'Copy',
+    'tools.copied': 'Copied',
+    'tools.copyFailed': 'Copy failed (clipboard not permitted)',
+    'tools.copySamples': 'Copy all samples',
+    'tools.copySchema': 'Copy schema',
+    'tools.closeDetail': 'Collapse details',
+    'tools.closeDetailHint': 'Collapse details (Esc)',
+    'tools.expandDetail': 'Expand details',
+    'tools.collapseDetail': 'Collapse details',
+    'tools.sectionStatus': 'Status and source',
+    'tools.sectionDefinition': 'Definition and static checks',
+    'tools.sectionVisibility': 'Visibility details',
+    'tools.sectionHistory': 'Call history',
+    'tools.historyNoErrorState': 'History events carry no error-state field, so error kinds cannot be split; this page only pairs success and failure.',
+    'tools.redactionNote': 'Failure samples are redacted by the host: only time, tool name and error summary are kept — no arguments or output.',
+    'tools.registrySummary': 'Registry summary',
+    'tools.registryBadge': 'Global registrations {count}',
+    'tools.liveAgentBadge': 'Live Agents {count}',
+    'tools.resultsCount': 'Showing {shown} of {total}',
+    'tools.layersSummary': 'Registered {registered} · visible to Agent {visible} · called in history {called}',
+    'tools.clearFilters': 'Clear filters',
+    'tools.historyUnavailableShort': 'Call history unavailable',
+    'tools.registeredShort': 'registered',
+    'tools.visibleShort': 'visible',
+    'tools.calledShort': 'called',
   },
 })
 ;
@@ -2408,6 +2962,23 @@ ACC.addI18n({
 
     'usage.unknownProvider': '未知路由',
     'usage.unknownTag': 'unknown（未识别）',
+    'usage.datePrev': '前一天',
+    'usage.dateNext': '后一天',
+    'usage.dateToday': '回到今天',
+    'usage.dateEdge': '已经到可选范围边界',
+    'usage.dateHint': '只列出有用量记录的日期，按月份分组',
+    'usage.share': '占比',
+    'usage.tzNote': '按本地日（{tz}）归集',
+    'usage.windowTotals': '窗口合计 {tokens} tokens · {calls} 次调用 · 有数据 {days} 天',
+    'usage.dailyAria': '近 {days} 天每日 tokens 分布',
+    'usage.dailyPoint': '{date}：{tokens} tokens · {calls} 次调用',
+    'usage.dailyEmpty': '{date}：该日没有用量记录',
+    'usage.dayNoData': '{date} 没有用量记录',
+    'usage.dayNoDataHint': '换一个日期，或先在宿主里跑一次会话产生用量；下方 30 天窗口不受影响。',
+    'usage.caliberSummary': '计费输入 = 未缓存输入 + 缓存读 + 缓存写；tokens 按本地日归集。',
+    'usage.caliberToggle': '展开完整口径说明',
+    'usage.consistencyWarn': '台账中有 {count} 个非法日期键已被忽略（可能是手工改坏或版本不匹配）。',
+    'usage.toggleFailed': '切换统计开关失败',
   },
   en: {
     'nav.usage': 'Usage',
@@ -2483,19 +3054,37 @@ ACC.addI18n({
 
     'usage.unknownProvider': 'Unknown route',
     'usage.unknownTag': 'unknown (unresolved)',
+    'usage.datePrev': 'Previous day',
+    'usage.dateNext': 'Next day',
+    'usage.dateToday': 'Back to today',
+    'usage.dateEdge': 'Already at the edge of the selectable range',
+    'usage.dateHint': 'Only days with records are listed, grouped by month',
+    'usage.share': 'Share',
+    'usage.tzNote': 'Grouped by local day ({tz})',
+    'usage.windowTotals': 'Window total {tokens} tokens · {calls} calls · {days} days with data',
+    'usage.dailyAria': 'Daily token distribution over the last {days} days',
+    'usage.dailyPoint': '{date}: {tokens} tokens · {calls} calls',
+    'usage.dailyEmpty': '{date}: no usage recorded that day',
+    'usage.dayNoData': 'No usage recorded on {date}',
+    'usage.dayNoDataHint': 'Pick another day, or run a session in the host to produce usage. The 30-day window below is unaffected.',
+    'usage.caliberSummary': 'Billed input = uncached input + cache read + cache write; tokens are grouped by local day.',
+    'usage.caliberToggle': 'Show the full accounting definition',
+    'usage.consistencyWarn': '{count} invalid day keys in the ledger were ignored (hand-edited or written by another version).',
+    'usage.toggleFailed': 'Failed to switch usage collection',
   },
 })
 ;
 
 /* ---- pages/agents.js ---- */
-/* AGENTS.md editor page — instruction-chain list on the left, editor on the
- * right, validation report and backup history below.
+/* AGENTS.md editor page — instruction-chain list, editor with its own metadata
+ * block, severity-grouped validation with per-line jumps, and backup history.
  *
  * The page owns no transport: every read/write goes through ACC.api, which is
- * the document-relative POST channel of this plugin. Colors use only the
- * host's semantic `--dsw-alias-*` aliases (dark mode is covered by the host
- * redefining the same names). The settings content column already scrolls, so
- * this page only lays out vertical rhythm — no height:100%/overflow:auto here. */
+ * the document-relative POST channel of this plugin. Colors use only the host's
+ * semantic `--dsw-alias-*` aliases (dark mode is covered by the host redefining
+ * the same names). The settings content column already scrolls and is narrow
+ * (~360px), so the file list stacks above the editor and only the list itself
+ * scrolls; the page never claims height/overflow. */
 (function agentsPage() {
   /** Host theme tokens actually present in the shell (COMPAT-CLIENT §4.2). */
   const V = {
@@ -2512,57 +3101,23 @@ ACC.addI18n({
     warn: 'var(--dsw-alias-state-warn-primary, #f59e0b)',
     success: 'var(--dsw-alias-state-success-primary, #22c55e)',
     radiusSm: 'var(--dsw-radius-sm, 8px)',
-    radiusMd: 'var(--dsw-radius-md, 12px)',
     mono: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
     font: 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif)',
   }
 
   const S = {
-    root: {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 16,
-      padding: '8px 0',
-      color: V.label,
-      fontFamily: V.font,
-      fontSize: 13,
-      lineHeight: '22px',
-    },
+    root: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0', color: V.label, fontFamily: V.font, fontSize: 13, lineHeight: '22px' },
     split: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' },
-    list: {
-      flex: '0 0 232px',
-      minWidth: 180,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 4,
-      maxHeight: 420,
-      overflow: 'auto',
-      paddingRight: 2,
-    },
-    editorColumn: { flex: '1 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
-    rowButton: (active) => ({
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'stretch',
-      gap: 2,
-      width: '100%',
-      padding: '6px 8px',
-      textAlign: 'left',
-      font: 'inherit',
-      color: 'inherit',
-      cursor: 'pointer',
-      borderRadius: V.radiusSm,
-      border: `0.5px solid ${active ? V.business : 'transparent'}`,
-      background: active ? V.hover : 'transparent',
-    }),
-    metaRow: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', fontSize: 12, color: V.secondary },
+    list: { flex: '1 1 260px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 260, overflow: 'auto', paddingRight: 2 },
+    editorColumn: { flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
+    metaRow: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 11, color: V.secondary },
     textarea: {
       width: '100%',
-      minHeight: 320,
+      minHeight: 300,
       padding: 10,
       boxSizing: 'border-box',
       borderRadius: V.radiusSm,
-      border: `0.5px solid ${V.border}`,
+      border: `1px solid ${V.border}`,
       background: V.layer1,
       color: V.label,
       fontFamily: V.mono,
@@ -2574,73 +3129,9 @@ ACC.addI18n({
       overflowWrap: 'normal',
       overflowX: 'auto',
     },
-    issueRow: {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 2,
-      width: '100%',
-      padding: '6px 8px',
-      textAlign: 'left',
-      font: 'inherit',
-      color: 'inherit',
-      cursor: 'pointer',
-      borderRadius: V.radiusSm,
-      border: `0.5px solid ${V.border}`,
-      background: 'transparent',
-    },
-    sectionTitle: { margin: 0, fontSize: 13, fontWeight: 600, color: V.label },
-    label: { fontSize: 12, color: V.secondary },
+    issueRow: { display: 'flex', flexDirection: 'column', gap: 2, width: '100%', padding: '6px 8px', borderRadius: V.radiusSm, border: `0.5px solid ${V.border}`, background: 'transparent' },
     monoText: { fontFamily: V.mono, fontSize: 11, color: V.secondary },
-  }
-
-  /** @param {{ tone?: 'neutral' | 'info' | 'warn' | 'error' | 'success', children?: unknown, title?: string }} props */
-  function Tag(props) {
-    const tone = props.tone || 'neutral'
-    const color = tone === 'error' ? V.error
-      : tone === 'warn' ? V.warn
-        : tone === 'success' ? V.success
-          : tone === 'info' ? V.business
-            : V.tertiary
-    return h(
-      'span',
-      {
-        title: props.title,
-        style: {
-          display: 'inline-flex',
-          alignItems: 'center',
-          padding: '0 6px',
-          borderRadius: 999,
-          border: `0.5px solid ${color}`,
-          color,
-          fontSize: 11,
-          lineHeight: '18px',
-          whiteSpace: 'nowrap',
-        },
-      },
-      props.children,
-    )
-  }
-
-  /** @param {{ tone?: 'error' | 'warn' | 'info' | 'success', children?: unknown }} props */
-  function Notice(props) {
-    const color = props.tone === 'error' ? V.error : props.tone === 'warn' ? V.warn : props.tone === 'success' ? V.success : V.business
-    return h(
-      'div',
-      {
-        role: props.tone === 'error' ? 'alert' : 'status',
-        style: {
-          border: `0.5px solid ${color}`,
-          borderRadius: V.radiusSm,
-          padding: '8px 10px',
-          color,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6,
-          fontSize: 12,
-        },
-      },
-      props.children,
-    )
+    clamp: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
   }
 
   /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {string} source */
@@ -2651,8 +3142,8 @@ ACC.addI18n({
     return t('agents.sourceProject')
   }
 
-  /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {number | null} maxBytes @param {string} source */
-  function budgetText(t, maxBytes, source) {
+  /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {number | null} maxBytes */
+  function budgetText(t, maxBytes) {
     if (maxBytes === null || maxBytes === undefined) return t('agents.budgetUnknown')
     return `${ACC.fmt.num(maxBytes)} ${t('common.bytes')}`
   }
@@ -2664,46 +3155,82 @@ ACC.addI18n({
     return t('agents.budgetSourceUnknown')
   }
 
-  /** @param {string} code @returns {{ tone: 'error' | 'warn' | 'info' | 'success' | 'neutral', key: string }} */
-  function severityStyle(code) {
-    if (code === 'error') return { tone: 'error', key: 'agents.severityError' }
-    if (code === 'warn') return { tone: 'warn', key: 'agents.severityWarn' }
-    return { tone: 'info', key: 'agents.severityInfo' }
+  /** @param {string} code */
+  function severityTone(code) {
+    if (code === 'error') return 'danger'
+    if (code === 'warn') return 'warn'
+    return 'info'
+  }
+
+  /** @param {string} code @param {Function} t */
+  function severityLabel(code, t) {
+    if (code === 'error') return t('agents.severityError')
+    if (code === 'warn') return t('agents.severityWarn')
+    return t('agents.severityInfo')
+  }
+
+  /** Collapsible block with a real button header. */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: { display: 'flex', alignItems: 'center', gap: 6, padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, props.label),
+      ),
+      props.open ? props.children : null,
+    )
   }
 
   /**
-   * One row in the instruction-file list.
+   * One row in the instruction-file list: selected state is explicit, and the
+   * budget / byte / line facts ride on the row so the list answers "which file
+   * and how big" without opening it.
    * @param {{ item: any, active: boolean, onSelect: Function, t: Function }} props
    */
   function FileRow(props) {
     const item = props.item
     const badges = []
-    if (item.available !== true) {
-      badges.push(h(Tag, { key: 'unavailable', title: item.reason }, props.t('agents.unavailableFile')))
-    } else {
-      if (item.deduped === true) badges.push(h(Tag, { key: 'deduped', title: props.t('agents.dedupedBy', { path: item.dedupedBy || '' }) }, props.t('agents.deduped')))
-      if (item.budgetOmitted === true) badges.push(h(Tag, { key: 'omitted', tone: 'warn' }, props.t('agents.omitted')))
-      if (item.truncated === true) badges.push(h(Tag, { key: 'truncated', tone: 'warn' }, props.t('agents.truncatedBadge')))
+    if (item.available !== true) badges.push(h(C.Badge, { key: 'unavailable', tone: 'warn', title: String(item.reason || '') }, props.t('agents.unavailableFile')))
+    if (item.available === true) {
+      if (item.deduped === true) badges.push(h(C.Badge, { key: 'deduped', tone: 'neutral', title: props.t('agents.dedupedBy', { path: item.dedupedBy || '' }) }, props.t('agents.deduped')))
+      if (item.budgetOmitted === true) badges.push(h(C.Badge, { key: 'omitted', tone: 'warn' }, props.t('agents.omitted')))
+      if (item.truncated === true) badges.push(h(C.Badge, { key: 'truncated', tone: 'warn' }, props.t('agents.truncatedBadge')))
+      if (item.inEffectiveChain === true) badges.push(h(C.Badge, { key: 'effective', tone: 'success' }, props.t('agents.effective')))
     }
+    const disabled = item.available !== true
     return h(
       'button',
       {
         type: 'button',
+        className: `acc-list-item${props.active ? ' is-selected' : ''}`,
         onClick: () => props.onSelect(item),
-        style: S.rowButton(props.active),
-        'aria-current': props.active ? 'true' : undefined,
+        disabled,
+        'aria-selected': props.active,
+        title: item.displayPath,
+        style: { flexDirection: 'column', alignItems: 'stretch', gap: 2, minHeight: 0, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 },
       },
       h(
         'span',
-        { style: { display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between' } },
-        h('span', { style: { fontFamily: V.mono, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.displayPath),
-        h(Tag, { tone: item.source === 'user-global' || item.source === 'agents-home' ? 'info' : 'neutral' }, sourceLabel(props.t, item.source)),
+        { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        h('span', { className: 'acc-mono', style: { ...S.clamp, fontSize: 11 } }, item.displayPath),
+        h('span', { className: 'acc-grow' }),
+        h(C.Badge, { tone: item.source === 'user-global' || item.source === 'agents-home' ? 'info' : 'neutral' }, sourceLabel(props.t, item.source)),
       ),
       h(
         'span',
-        { style: { ...S.monoText, display: 'flex', gap: 8, flexWrap: 'wrap' } },
-        item.bytes === null || item.bytes === undefined ? props.t('agents.unknown') : ACC.fmt.bytes(item.bytes),
-        item.mtimeMs ? ACC.fmt.relTime(item.mtimeMs) : props.t('agents.unknown'),
+        { style: { ...S.metaRow, gap: 8 } },
+        h('span', null, item.bytes === null || item.bytes === undefined ? props.t('agents.unknown') : ACC.fmt.bytes(item.bytes)),
+        item.eol ? h('span', null, props.t(item.eol === 'crlf' ? 'agents.eolCrlf' : item.eol === 'mixed' ? 'agents.eolMixed' : item.eol === 'none' ? 'agents.eolNone' : 'agents.eolLf')) : null,
+        item.lineCount !== undefined ? h('span', null, `${props.t('agents.lineCount')} ${ACC.fmt.num(item.lineCount)}`) : null,
+        item.mtimeMs ? h('span', null, ACC.fmt.relTime(item.mtimeMs)) : null,
       ),
       badges.length > 0 ? h('span', { style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, badges) : null,
     )
@@ -2716,33 +3243,21 @@ ACC.addI18n({
       : chain.cwdSource === 'working-directory-default' ? 'agents.cwdSourceDefault' : 'agents.cwdSourceProcess'
     return h(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-      h(
-        'div',
-        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
-        h('h3', { style: S.sectionTitle }, props.t('agents.chain')),
-        h(C.Btn, { tone: 'ghost', onClick: props.onReload }, props.t('agents.refreshChain')),
-      ),
-      h(
-        'div',
-        { style: S.metaRow },
-        h('span', null, `${props.t('agents.cwd')}:`),
-        h('span', { style: S.monoText }, chain.cwd),
-        h(Tag, { tone: 'neutral' }, props.t(sourceKey)),
-        h('span', null, `${props.t('agents.projectRoot')}:`),
-        h('span', { style: S.monoText }, chain.projectRoot),
-      ),
-      h(
-        'div',
-        { style: S.metaRow },
-        h('span', null, `${props.t('agents.budget')}:`),
-        h('span', { style: S.monoText }, budgetText(props.t, chain.budget.maxBytes, chain.budget.source)),
-        h(Tag, { tone: chain.budget.maxBytes === null ? 'warn' : 'success' }, budgetSourceText(props.t, chain.budget.source)),
-        h('span', null, `${props.t('agents.bytes')}:`),
-        h('span', { style: S.monoText }, `${ACC.fmt.bytes(chain.chains.userGlobal.bytes)} + ${ACC.fmt.bytes(chain.chains.project.bytes)}`),
-      ),
+      { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      h(C.KeyValues, {
+        items: [
+          { label: props.t('agents.cwd'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.cwd || '')) },
+          { label: props.t('agents.cwdSource'), value: props.t(sourceKey) },
+          { label: props.t('agents.projectRoot'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.projectRoot || '')) },
+          { label: props.t('agents.budget'), value: `${budgetText(props.t, chain.budget.maxBytes)} · ${budgetSourceText(props.t, chain.budget.source)}` },
+          {
+            label: props.t('agents.bytes'),
+            value: `${ACC.fmt.bytes(chain.chains.userGlobal.bytes)} + ${ACC.fmt.bytes(chain.chains.project.bytes)}`,
+          },
+        ],
+      }),
       Array.isArray(chain.warnings) && chain.warnings.length > 0
-        ? h(Notice, { tone: 'warn' }, chain.warnings.map((warning, index) => h('div', { key: String(index) }, warning)))
+        ? h(C.Notice, { tone: 'warn' }, chain.warnings.map((warning, index) => h('div', { key: String(index) }, String(warning))))
         : null,
     )
   }
@@ -2750,11 +3265,12 @@ ACC.addI18n({
   /**
    * @param {{ doc: any, t: Function, dirty: boolean, busy: string, conflict: any,
    *   notice: any, error: any, onSave: Function, onForce: Function, onRevert: Function,
-   *   onReload: Function, onViewDiff: Function, onClearConflict: Function,
-   *   editorRef: any, onEditorChange: Function, onTabKey: Function }} props
+   *   onReload: Function, onReloadDisk: Function, onViewDiff: Function, onClearConflict: Function,
+   *   editorRef: any, editorEpoch: number, onEditorChange: Function, onTabKey: Function }} props
    */
   function EditorPane(props) {
     const doc = props.doc
+    const [openMeta, setOpenMeta] = ACC.useState(false)
     const eolKey = doc.eol === 'crlf' ? 'agents.eolCrlf' : doc.eol === 'mixed' ? 'agents.eolMixed' : doc.eol === 'none' ? 'agents.eolNone' : 'agents.eolLf'
     const busy = props.busy
     return h(
@@ -2763,11 +3279,11 @@ ACC.addI18n({
       h(
         'div',
         { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-        h('h3', { style: S.sectionTitle }, props.t('agents.editor')),
+        h('h4', { className: 'acc-section-title' }, props.t('agents.editor')),
         h(
           'div',
-          { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          h(C.Btn, { tone: 'primary', onClick: props.onSave, disabled: busy === 'save' || !props.dirty }, busy === 'save' ? props.t('agents.saving') : props.t('agents.save')),
+          { className: 'acc-row', style: { gap: 6 } },
+          h(C.Btn, { tone: 'primary', onClick: props.onSave, disabled: busy === 'save' || !props.dirty, icon: 'check' }, busy === 'save' ? props.t('agents.saving') : props.t('agents.save')),
           h(C.Btn, { onClick: props.onRevert, disabled: !props.dirty || busy === 'save' }, props.t('agents.revert')),
           h(C.Btn, { onClick: props.onReload, disabled: busy === 'save' }, props.t('agents.reload')),
         ),
@@ -2775,35 +3291,50 @@ ACC.addI18n({
       h(
         'div',
         { style: S.metaRow },
-        h('span', { style: S.monoText }, doc.displayPath),
-        h(Tag, { tone: doc.bom ? 'warn' : 'neutral' }, doc.bom ? props.t('agents.encodingBom') : props.t('agents.encodingUtf8')),
-        h(Tag, { tone: doc.eol === 'mixed' ? 'warn' : 'neutral' }, props.t(eolKey)),
-        h('span', null, `${props.t('agents.lineCount')}: ${ACC.fmt.num(doc.lineCount)}`),
-        h('span', null, `${props.t('agents.charCount')}: ${ACC.fmt.num(doc.charCount)}`),
-        h('span', null, `${props.t('agents.bytes')}: ${ACC.fmt.bytes(doc.bytes)}`),
-        h('span', null, `${props.t('agents.trailingNewline')}: ${doc.endsWithNewline ? props.t('agents.hasTrailing') : props.t('agents.noTrailing')}`),
-        h(Tag, { tone: doc.guard === 'hash-only' ? 'warn' : 'success' }, doc.guard === 'hash-only' ? props.t('agents.guardHashOnly') : props.t('agents.guardHostVersion')),
-        props.dirty ? h(Tag, { tone: 'warn' }, props.t('agents.dirty')) : h(Tag, { tone: 'neutral' }, props.t('agents.clean')),
+        h('span', { className: 'acc-mono', style: { ...S.clamp, maxWidth: '190px' }, title: doc.displayPath }, doc.displayPath),
+        h(C.Badge, { tone: doc.bom ? 'warn' : 'neutral' }, doc.bom ? props.t('agents.encodingBom') : props.t('agents.encodingUtf8')),
+        h(C.Badge, { tone: doc.eol === 'mixed' ? 'warn' : 'neutral' }, props.t(eolKey)),
+        h(C.Badge, { tone: doc.guard === 'hash-only' ? 'warn' : 'success', title: doc.guard === 'hash-only' ? props.t('agents.guardHashOnly') : props.t('agents.guardHostVersion') }, props.t('agents.guard')),
+        props.dirty ? h(C.Badge, { tone: 'warn' }, props.t('agents.dirty')) : h(C.Badge, { tone: 'neutral' }, props.t('agents.clean')),
+      ),
+      h(
+        Disclosure,
+        { open: openMeta, onToggle: () => setOpenMeta((value) => !value), label: props.t('agents.metaToggle') },
+        h(C.KeyValues, {
+          items: [
+            { label: props.t('agents.bytes'), value: ACC.fmt.bytes(doc.bytes) },
+            { label: props.t('agents.lineCount'), value: ACC.fmt.num(doc.lineCount) },
+            { label: props.t('agents.charCount'), value: ACC.fmt.num(doc.charCount) },
+            { label: props.t('agents.trailingNewline'), value: doc.endsWithNewline ? props.t('agents.hasTrailing') : props.t('agents.noTrailing') },
+            { label: props.t('agents.hash'), value: h('span', { className: 'acc-mono' }, String(doc.hash || '').slice(0, 16)) },
+            {
+              label: props.t('agents.budget'),
+              value: `${ACC.fmt.bytes(doc.bytes)} / ${doc.budget && doc.budget.maxBytes !== null && doc.budget.maxBytes !== undefined ? ACC.fmt.bytes(doc.budget.maxBytes) : props.t('agents.budgetUnknown')}`,
+            },
+          ],
+        }),
       ),
       props.conflict !== null
         ? h(
-          Notice,
-          { tone: 'error' },
-          h('div', { style: { fontWeight: 600 } }, props.t('agents.conflictTitle')),
-          h('div', null, props.t('agents.conflictHint')),
-          props.conflict.detail ? h('div', { style: S.monoText }, props.t('agents.conflictDetail', { detail: String(props.conflict.detail) })) : null,
-          h(
-            'div',
-            { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-            h(C.Btn, { onClick: props.onReloadDisk }, props.t('agents.reloadDisk')),
-            h(C.Btn, { tone: 'danger', onClick: props.onForce }, props.t('agents.overwrite')),
-            h(C.Btn, { tone: 'ghost', onClick: props.onViewDiff }, props.t('agents.viewDiff')),
-            h(C.Btn, { tone: 'ghost', onClick: props.onClearConflict }, props.t('common.cancel')),
-          ),
-        )
+            C.Notice,
+            { tone: 'danger' },
+            h('div', { style: { fontWeight: 600 } }, props.t('agents.conflictTitle')),
+            h('div', null, props.t('agents.conflictHint')),
+            props.conflict.detail ? h('div', { style: S.monoText }, props.t('agents.conflictDetail', { detail: String(props.conflict.detail) })) : null,
+            h(C.Notice, { tone: 'info' }, props.t('agents.conflictReloadHint')),
+            h(
+              'div',
+              { className: 'acc-row', style: { gap: 6, marginTop: 2 } },
+              h(C.Btn, { tone: 'primary', onClick: props.onReloadDisk }, props.t('agents.conflictReloadPrimary')),
+              h(C.Btn, { onClick: props.onViewDiff }, props.t('agents.viewDiff')),
+              h(C.Btn, { tone: 'danger', onClick: props.onForce }, props.t('agents.conflictForcePrimary')),
+              h(C.Btn, { tone: 'ghost', onClick: props.onClearConflict }, props.t('common.cancel')),
+            ),
+          )
         : null,
-      props.error !== null ? h(Notice, { tone: 'error' }, `${props.t('agents.saveFailed')}: ${props.error.code || 'error'} · ${props.error.message || props.error}`) : null,
-      props.notice !== null ? h(Notice, { tone: 'success' }, props.notice) : null,
+      props.error !== null ? h(C.Notice, { tone: 'danger' }, `${props.t('agents.saveFailed')}: ${props.error.code || 'error'} · ${props.error.message || props.error}`) : null,
+      busy === 'save' ? h(C.Notice, { tone: 'info' }, props.t('agents.savingHint')) : null,
+      props.notice !== null ? h(C.Notice, { tone: 'success' }, props.notice) : null,
       h('textarea', {
         key: `${doc.path}:${doc.hash}:${props.editorEpoch}`,
         ref: props.editorRef,
@@ -2813,128 +3344,166 @@ ACC.addI18n({
         spellCheck: false,
         wrap: 'off',
         'aria-label': props.t('agents.editor'),
+        'aria-describedby': 'acc-agents-tab-hint',
         style: S.textarea,
       }),
-      h('div', { style: S.monoText }, props.t('agents.tabHint')),
+      h('div', { id: 'acc-agents-tab-hint', style: S.monoText }, props.t('agents.tabHint')),
     )
   }
 
-  /** @param {{ report: any, t: Function, onGoto: Function, onToggleIgnore: Function, busy: boolean }} props */
+  /**
+   * Validation report grouped by severity (error → warn → info). Every row
+   * carries its line number and a jump button, so a finding is locatable.
+   * @param {{ report: any, t: Function, onGoto: Function, onToggleIgnore: Function, busy: boolean }} props
+   */
   function ValidationPanel(props) {
     const report = props.report
-    const groups = [
-      { key: 'deterministic', tone: 'error', title: props.t('agents.deterministic'), items: report.deterministic || [] },
-      { key: 'analysis', tone: 'warn', title: props.t('agents.analysis'), items: report.analysis || [] },
-    ]
+    const items = Array.isArray(report.items) ? report.items : []
+    const [openGroups, setOpenGroups] = ACC.useState({ error: true, warn: true, info: false })
+    const groups = ['error', 'warn', 'info'].map((severity) => ({
+      severity,
+      items: items.filter((item) => item.severity === severity),
+    }))
+    const noteFor = (issue) => (issue.category === 'analysis' ? props.t('agents.manualCheck') : props.t('agents.deterministic'))
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
       h(
         'div',
-        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-        h('h3', { style: S.sectionTitle }, props.t('agents.validation')),
-        h(
-          'div',
-          { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
-          h(Tag, { tone: report.counts.error > 0 ? 'error' : 'neutral' }, `${props.t('agents.severityError')} ${report.counts.error}`),
-          h(Tag, { tone: report.counts.warn > 0 ? 'warn' : 'neutral' }, `${props.t('agents.severityWarn')} ${report.counts.warn}`),
-          h(Tag, { tone: 'neutral' }, `${props.t('agents.severityInfo')} ${report.counts.info}`),
-          report.counts.ignored > 0 ? h(Tag, { tone: 'neutral' }, `${props.t('agents.ignoredBadge')} ${report.counts.ignored}`) : null,
-        ),
+        { className: 'acc-row', style: { gap: 6 } },
+        h(C.Badge, { tone: report.counts.error > 0 ? 'danger' : 'neutral' }, `${props.t('agents.severityError')} ${report.counts.error}`),
+        h(C.Badge, { tone: report.counts.warn > 0 ? 'warn' : 'neutral' }, `${props.t('agents.severityWarn')} ${report.counts.warn}`),
+        h(C.Badge, { tone: 'info' }, `${props.t('agents.severityInfo')} ${report.counts.info}`),
+        report.counts.ignored > 0 ? h(C.Badge, { tone: 'neutral' }, `${props.t('agents.ignoredBadge')} ${report.counts.ignored}`) : null,
       ),
       h(
         'div',
         { style: S.metaRow },
-        h('span', null, props.t('agents.checkedFiles', { count: report.items.length > 0 ? new Set(report.items.map((item) => item.file)).size : 0 })),
+        h('span', null, props.t('agents.checkedFiles', { count: items.length > 0 ? new Set(items.map((item) => item.file)).size : 0 })),
         h('span', null, `${props.t('agents.budget')}: ${report.budget.maxBytes === null ? props.t('agents.unknown') : ACC.fmt.bytes(report.budget.maxBytes)}`),
-        report.budget.overBudget ? h(Tag, { tone: 'error' }, props.t('agents.omitted')) : null,
+        report.budget.overBudget ? h(C.Badge, { tone: 'danger' }, props.t('agents.omitted')) : null,
       ),
-      report.note ? h(Notice, { tone: 'info' }, report.note) : null,
-      report.items.length === 0 ? h(C.Notice, { tone: 'success' }, props.t('agents.noIssues')) : null,
-      groups.map((group) => h(
-        'div',
-        { key: group.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-        h(
-          'div',
-          { style: { ...S.label, fontWeight: 600 } },
-          group.title,
-          group.key === 'analysis' ? ` · ${props.t('agents.manualCheck')}` : '',
-        ),
+      report.note ? h(C.Notice, { tone: 'info' }, report.note) : null,
+      items.length === 0 ? h(C.Notice, { tone: 'success' }, props.t('agents.noIssues')) : null,
+      groups.map((group) =>
         group.items.length === 0
-          ? h('div', { style: S.monoText }, props.t('agents.noIssues'))
-          : group.items.map((issue) => h(
-            'div',
-            {
-              key: issue.fingerprint,
-              style: { ...S.issueRow, opacity: issue.ignored ? 0.55 : 1, cursor: 'default' },
-            },
-            h(
+          ? null
+          : h(
               'div',
-              { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
-              h(Tag, { tone: severityStyle(issue.severity).tone }, props.t(severityStyle(issue.severity).key)),
-              h('span', { style: S.monoText }, `${props.t('agents.line')} ${issue.line}${issue.lineEnd && issue.lineEnd !== issue.line ? `–${issue.lineEnd}` : ''}`),
-              h('span', { style: S.monoText }, String(issue.rule || issue.type || '')),
-              issue.ignored ? h(Tag, { tone: 'neutral' }, props.t('agents.ignoredBadge')) : null,
+              { key: group.severity, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
               h(
-                'span',
-                { style: { display: 'flex', gap: 6, marginLeft: 'auto' } },
-                h(C.Btn, { tone: 'ghost', onClick: () => props.onGoto(issue.line), title: props.t('agents.gotoLine', { line: issue.line }) }, `↦ ${issue.line}`),
-                h(
-                  C.Btn,
-                  {
-                    tone: 'ghost',
-                    disabled: props.busy,
-                    onClick: () => props.onToggleIgnore(issue),
-                  },
-                  issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore'),
-                ),
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => setOpenGroups((previous) => ({ ...previous, [group.severity]: !previous[group.severity] })),
+                  'aria-expanded': openGroups[group.severity] !== false,
+                  style: { display: 'flex', alignItems: 'center', gap: 6, padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' },
+                },
+                h('span', { 'aria-hidden': 'true' }, openGroups[group.severity] !== false ? '▾' : '▸'),
+                h(C.Badge, { tone: severityTone(group.severity) }, `${severityLabel(group.severity, props.t)} ${group.items.length}`),
               ),
+              openGroups[group.severity] === false
+                ? null
+                : group.items.map((issue) =>
+                    h(
+                      'div',
+                      { key: issue.fingerprint, style: { ...S.issueRow, opacity: issue.ignored ? 0.55 : 1 } },
+                      h(
+                        'div',
+                        { className: 'acc-row', style: { gap: 6 } },
+                        h(C.Badge, { tone: severityTone(group.severity) }, severityLabel(group.severity, props.t)),
+                        h('button', {
+                          type: 'button',
+                          className: 'acc-btn acc-btn-ghost',
+                          onClick: () => props.onGoto(issue.line),
+                          title: props.t('agents.gotoLine', { line: issue.line }),
+                          style: { padding: '0 6px', fontFamily: V.mono, fontSize: 11 },
+                        }, `↦ ${props.t('agents.line')} ${issue.line}${issue.lineEnd && issue.lineEnd !== issue.line ? `–${issue.lineEnd}` : ''}`),
+                        h('span', { className: 'acc-mono', style: { fontSize: 11, ...S.clamp, maxWidth: '110px' }, title: String(issue.rule || issue.type || '') }, String(issue.rule || issue.type || '')),
+                        h('span', { className: 'acc-grow' }),
+                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), style: { padding: '0 6px' } }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
+                      ),
+                      h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, String(issue.reason || '')),
+                      h(
+                        'div',
+                        { style: S.monoText },
+                        `${props.t('agents.issueKind')}: ${noteFor(issue)}${issue.fix ? ` · ${props.t('agents.fix')}: ${String(issue.fix)}` : ''}${issue.ignored ? ` · ${props.t('agents.ignoredBadge')}` : ''}`,
+                      ),
+                    ),
+                  ),
             ),
-            h('div', null, String(issue.reason || '')),
-            issue.fix ? h('div', { style: S.monoText }, `${props.t('agents.fix')}: ${String(issue.fix)}`) : null,
-          )),
-      )),
+      ),
     )
   }
 
-  /** @param {{ backups: any, t: Function, onRestore: Function, onDiff: Function, busy: boolean }} props */
+  /**
+   * Backup history as a compact table: time, size, note and the two actions.
+   * @param {{ backups: any, t: Function, onRestore: Function, onDiff: Function, busy: boolean }} props
+   */
   function BackupsPanel(props) {
     const backups = props.backups
+    const items = Array.isArray(backups.items) ? backups.items : []
     return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-      h('h3', { style: S.sectionTitle }, props.t('agents.backupsTitle')),
-      backups.items.length === 0
-        ? h(C.Empty, { title: props.t('agents.noBackups'), hint: props.t('agents.noBackupsHint') })
-        : h(C.Table, {
-          columns: [
-            { key: 'createdAt', label: props.t('agents.backupTime'), render: (row) => ACC.fmt.dateTime(row.createdAt) },
-            { key: 'bytes', label: props.t('agents.backupBytes'), align: 'right', render: (row) => ACC.fmt.bytes(row.bytes) },
-            { key: 'hash', label: props.t('agents.hash'), render: (row) => h('span', { style: S.monoText, title: row.hash }, String(row.hash || '').slice(0, 12)) },
-            { key: 'note', label: props.t('agents.backupNote'), render: (row) => (row.note ? String(row.note) : '—') },
-            {
-              key: 'actions',
-              label: '',
-              render: (row) => h(
-                'span',
-                { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-                h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row) }, props.t('agents.backupDiff')),
-                h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row) }, props.t('agents.restore')),
+      C.Table,
+      {
+        columns: [
+          {
+            key: 'createdAt',
+            label: props.t('agents.backupTime'),
+            render: (row) =>
+              h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                h('span', { style: { fontSize: 11 } }, ACC.fmt.dateTime(row.createdAt)),
+                h('span', { className: 'acc-muted', style: { fontSize: 11 } }, ACC.fmt.relTime(row.createdAt)),
+                h('span', { className: 'acc-muted', style: { fontSize: 11, ...S.clamp, maxWidth: '150px' }, title: String(row.note || '') }, row.note ? String(row.note) : '—'),
               ),
-            },
-          ],
-          rows: backups.items,
-          rowKey: 'name',
-        }),
+          },
+          { key: 'bytes', label: props.t('agents.backupBytes'), align: 'right', render: (row) => ACC.fmt.bytes(row.bytes) },
+          {
+            key: 'actions',
+            label: '',
+            align: 'right',
+            render: (row) =>
+              h(
+                'div',
+                { className: 'acc-row', style: { gap: 4, justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row), style: { padding: '0 6px' } }, props.t('agents.backupDiff')),
+                h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row), style: { padding: '0 6px' } }, props.t('agents.restore')),
+              ),
+          },
+        ],
+        rows: items,
+        rowKey: 'name',
+        empty: h(C.Empty, { title: props.t('agents.noBackups'), hint: props.t('agents.noBackupsHint'), icon: 'inbox' }),
+      },
     )
   }
 
   /** @param {{ title: string, text: string, onClose: Function, t: Function }} props */
   function DiffModal(props) {
+    const lines = String(props.text || '').split('\n')
     return h(
       C.Modal,
       { title: props.title, onClose: props.onClose },
-      h(C.Code, { text: props.text }),
+      lines.length === 0
+        ? h(C.Notice, { tone: 'info' }, props.t('agents.diffEmpty'))
+        : h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', border: `0.5px solid ${V.border}`, borderRadius: V.radiusSm, overflow: 'hidden' } },
+            lines.slice(0, 600).map((line, index) => {
+              const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'context'
+              const background = kind === 'add' ? 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)'
+                : kind === 'del' ? 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 14%, transparent)'
+                  : kind === 'hunk' ? V.hover : 'transparent'
+              const color = kind === 'add' ? V.success : kind === 'del' ? V.error : 'inherit'
+              return h(
+                'div',
+                { key: String(index), style: { padding: '0 8px', background, color: kind === 'context' ? 'inherit' : color, fontFamily: V.mono, fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
+                line.length === 0 ? ' ' : line,
+              )
+            }),
+          ),
     )
   }
 
@@ -2942,40 +3511,45 @@ ACC.addI18n({
   function RestoreModal(props) {
     return h(
       C.Modal,
-      { title: props.t('agents.restoreConfirmTitle'), onClose: props.onClose },
+      {
+        title: props.t('agents.restoreConfirmTitle'),
+        tone: 'warning',
+        onClose: props.onClose,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { onClick: props.onClose }, props.t('common.cancel')),
+          h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: props.onConfirm }, props.busy ? props.t('agents.restoring') : props.t('agents.restoreCta')),
+        ),
+      },
       h('div', null, props.t('agents.restoreConfirmBody', { name: String(props.backup.name) })),
-      h(Notice, { tone: 'warn' }, props.t('agents.restoreConfirmDanger')),
-      h(
-        'div',
-        { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
-        h(C.Btn, { onClick: props.onClose }, props.t('common.cancel')),
-        h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: props.onConfirm }, props.busy ? props.t('agents.restoring') : props.t('agents.restore')),
-      ),
+      h(C.Notice, { tone: 'warn' }, props.t('agents.restoreConfirmDanger')),
+      h(C.Notice, { tone: 'info' }, props.t('agents.restoreScope')),
     )
   }
 
   /** @param {{ t: Function }} props */
   function AgentsPage(props) {
     const t = props.t
-    const [reloadKey, setReloadKey] = useState(0)
-    const [selectedPath, setSelectedPath] = useState('')
-    const [dirty, setDirty] = useState(false)
-    const [busy, setBusy] = useState('')
-    const [notice, setNotice] = useState(null)
-    const [error, setError] = useState(null)
-    const [conflict, setConflict] = useState(null)
-    const [diffModal, setDiffModal] = useState(null)
-    const [restoreTarget, setRestoreTarget] = useState(null)
-    const [editorEpoch, setEditorEpoch] = useState(0)
-    const [validationKey, setValidationKey] = useState(0)
-    const editorRef = useRef(null)
+    const [reloadKey, setReloadKey] = ACC.useState(0)
+    const [selectedPath, setSelectedPath] = ACC.useState('')
+    const [dirty, setDirty] = ACC.useState(false)
+    const [busy, setBusy] = ACC.useState('')
+    const [notice, setNotice] = ACC.useState(null)
+    const [error, setError] = ACC.useState(null)
+    const [conflict, setConflict] = ACC.useState(null)
+    const [diffModal, setDiffModal] = ACC.useState(null)
+    const [restoreTarget, setRestoreTarget] = ACC.useState(null)
+    const [editorEpoch, setEditorEpoch] = ACC.useState(0)
+    const [validationKey, setValidationKey] = ACC.useState(0)
+    const editorRef = ACC.useRef(null)
 
     const chain = ACC.useAsync((context) => ACC.api('agents.files', { limit: 200 }, context), [reloadKey])
     const chainData = chain.status === 'ready' ? chain.data : null
     const items = chainData && Array.isArray(chainData.items) ? chainData.items : []
     const readable = items.filter((item) => item.available === true)
 
-    useEffect(() => {
+    ACC.useEffect(() => {
       if (readable.length === 0) {
         if (selectedPath !== '') setSelectedPath('')
         return
@@ -3012,14 +3586,15 @@ ACC.addI18n({
     )
     const backupsData = backups.status === 'ready' ? backups.data : null
 
-    const reloadAll = useCallback(() => {
+    const reloadAll = ACC.useCallback(() => {
       setReloadKey((value) => value + 1)
       setValidationKey((value) => value + 1)
     }, [])
 
-    const reloadDocument = useCallback(() => {
+    const reloadDocument = ACC.useCallback(() => {
       setConflict(null)
       setError(null)
+      setNotice(null)
       setDirty(false)
       setEditorEpoch((value) => value + 1)
       setReloadKey((value) => value + 1)
@@ -3166,17 +3741,17 @@ ACC.addI18n({
       return h(
         'div',
         { style: S.root },
-        h(C.Empty, { title: t('agents.noFile'), hint: t('agents.noFileHint'), action: h(C.Btn, { onClick: chain.reload }, t('common.refresh')) }),
+        h(C.Empty, { title: t('agents.noFile'), hint: t('agents.noFileHint'), icon: 'inbox', action: h(C.Btn, { onClick: chain.reload, icon: 'retry' }, t('common.refresh')) }),
         items.length > 0
           ? h(C.Table, {
-            columns: [
-              { key: 'displayPath', label: t('agents.file') },
-              { key: 'source', label: t('agents.source'), render: (row) => sourceLabel(t, row.source) },
-              { key: 'reason', label: t('agents.reason') },
-            ],
-            rows: items,
-            rowKey: 'path',
-          })
+              columns: [
+                { key: 'displayPath', label: t('agents.file'), render: (row) => h('span', { className: 'acc-mono', style: { fontSize: 11 } }, String(row.displayPath || '')) },
+                { key: 'source', label: t('agents.source'), render: (row) => sourceLabel(t, row.source) },
+                { key: 'reason', label: t('agents.reason'), render: (row) => h('span', { className: 'acc-muted', style: { fontSize: 11 } }, String(row.reason || '—')) },
+              ],
+              rows: items,
+              rowKey: 'path',
+            })
           : null,
       )
     }
@@ -3184,30 +3759,44 @@ ACC.addI18n({
     return h(
       'div',
       { style: S.root },
-      h(C.Card, { title: t('agents.title'), subtitle: t('agents.subtitle') }, h(ChainHeader, { chain: chainData, t, onReload: chain.reload })),
       h(
         C.Card,
-        { title: t('agents.files') },
+        {
+          title: t('agents.title'),
+          subtitle: t('agents.subtitle'),
+          actions: h(C.Btn, { tone: 'ghost', onClick: chain.reload, icon: 'retry', ariaLabel: t('agents.refreshChain') }, t('agents.refreshChain')),
+        },
+        h(ChainHeader, { chain: chainData, t, onReload: chain.reload }),
+      ),
+      h(
+        C.Card,
+        {
+          title: t('agents.files'),
+          subtitle: t('agents.fileListHint'),
+          actions: h(C.Badge, { tone: 'neutral' }, t('agents.fileCount', { count: items.length })),
+        },
         h(
           'div',
           { style: S.split },
           h(
             'div',
             { style: S.list, role: 'listbox', 'aria-label': t('agents.files') },
-            items.map((item) => h(FileRow, {
-              key: item.path,
-              item,
-              active: item.path === selectedPath,
-              t,
-              onSelect: (candidate) => {
-                if (candidate.available !== true) return
-                setSelectedPath(candidate.path)
-                setDirty(false)
-                setConflict(null)
-                setNotice(null)
-                setError(null)
-              },
-            })),
+            items.map((item) =>
+              h(FileRow, {
+                key: item.path,
+                item,
+                active: item.path === selectedPath,
+                t,
+                onSelect: (candidate) => {
+                  if (candidate.available !== true) return
+                  setSelectedPath(candidate.path)
+                  setDirty(false)
+                  setConflict(null)
+                  setNotice(null)
+                  setError(null)
+                },
+              }),
+            ),
           ),
           doc.status === 'loading'
             ? h(C.Loading, { label: t('common.loading') })
@@ -3215,52 +3804,53 @@ ACC.addI18n({
               ? h(C.ErrorBox, { error: doc.error, onRetry: doc.reload, label: t('agents.readFailed') })
               : docData !== null
                 ? h(EditorPane, {
-                  doc: docData,
-                  t,
-                  dirty,
-                  busy,
-                  conflict,
-                  notice,
-                  error,
-                  onSave: () => doSave(false),
-                  onForce: () => doSave(true),
-                  onRevert: () => {
-                    setDirty(false)
-                    setConflict(null)
-                    setEditorEpoch((value) => value + 1)
-                  },
-                  onReload: reloadDocument,
-                  onReloadDisk: reloadDocument,
-                  onViewDiff: showConflictDiff,
-                  onClearConflict: () => setConflict(null),
-                  editorRef,
-                  editorEpoch,
-                  onEditorChange,
-                  onTabKey,
-                })
+                    doc: docData,
+                    t,
+                    dirty,
+                    busy,
+                    conflict,
+                    notice,
+                    error,
+                    onSave: () => doSave(false),
+                    onForce: () => doSave(true),
+                    onRevert: () => {
+                      setDirty(false)
+                      setConflict(null)
+                      setNotice(null)
+                      setEditorEpoch((value) => value + 1)
+                    },
+                    onReload: reloadDocument,
+                    onReloadDisk: reloadDocument,
+                    onViewDiff: showConflictDiff,
+                    onClearConflict: () => setConflict(null),
+                    editorRef,
+                    editorEpoch,
+                    onEditorChange,
+                    onTabKey,
+                  })
                 : null,
         ),
       ),
       h(
         C.Card,
-        { title: t('agents.validation') },
+        { title: t('agents.validation'), subtitle: t('agents.validationHint') },
         report.status === 'loading'
           ? h(C.Loading, { label: t('agents.validating') })
           : report.status === 'error'
             ? h(C.ErrorBox, { error: report.error, onRetry: report.reload, label: t('agents.validateUnavailable') })
             : reportData !== null
               ? h(ValidationPanel, {
-                report: { ...reportData, filePath: docData === null ? '' : docData.path },
-                t,
-                busy: busy === 'ignore',
-                onGoto: gotoLine,
-                onToggleIgnore: toggleIgnore,
-              })
+                  report: { ...reportData, filePath: docData === null ? '' : docData.path },
+                  t,
+                  busy: busy === 'ignore',
+                  onGoto: gotoLine,
+                  onToggleIgnore: toggleIgnore,
+                })
               : null,
       ),
       h(
         C.Card,
-        { title: t('agents.backups') },
+        { title: t('agents.backups'), subtitle: t('agents.backupsHint') },
         backups.status === 'loading'
           ? h(C.Loading, { label: t('common.loading') })
           : backups.status === 'error'
@@ -3286,11 +3876,21 @@ ACC.addI18n({
 ;
 
 /* ---- pages/diagnostics.js ---- */
-/* Diagnostics page — grouped check table with status badges, evidence, impact,
- * suggested action, one safe fix per fixable row (before/after comparison), and
- * Markdown/JSON report export. */
+/* Diagnostics page — grouped, collapsible check report.
+ *
+ * Shape of the page:
+ *   1. Toolbar: run again, export Markdown/JSON, last-run time.
+ *   2. Four summary tiles; each tile is also the status filter (aria-pressed).
+ *   3. One collapsible section per check group; only groups with visible items
+ *      are rendered, and the section header keeps the group's own counts.
+ *   4. Safe fixes are confirmed in a modal, show before → after, and never
+ *      touch host data (only the plugin's own storage).
+ *   5. Every evidence row can be copied, so a report can quote it verbatim. */
 (function diagnosticsPage() {
   const TONES = { ok: 'success', warn: 'warn', error: 'danger', unknown: 'neutral' }
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
+  const STATUS_ORDER = ['error', 'warn', 'unknown', 'ok']
 
   /** @param {{ status: string, t: Function }} props */
   function StatusBadge(props) {
@@ -3303,154 +3903,366 @@ ACC.addI18n({
     return value.length > max ? `${value.slice(0, max)}…` : value
   }
 
-  /** @param {{ label: string, value: number, tone: string, note?: string }} props */
-  function SummaryCard(props) {
-    const color = props.tone === 'danger' ? 'var(--dsw-alias-state-error-primary, var(--acc-danger))' : props.tone === 'warn' ? 'var(--dsw-alias-state-warn-primary, var(--acc-warn))' : props.tone === 'success' ? 'var(--dsw-alias-state-success-primary, var(--acc-success))' : 'var(--dsw-alias-label-secondary, var(--acc-fg-weak))'
+  /** Inline copy feedback; no toast service is available, so the label changes. */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      const finish = (next) => setState(next)
+      if (text.length === 0) {
+        finish('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => finish('done'), () => finish('failed'))
+        return
+      }
+      finish('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('diagnostics.copied') : state === 'failed' ? props.t('diagnostics.copyFailed') : props.label || props.t('diagnostics.copy')
     return h(
-      'div',
-      { className: 'acc-card acc-stat' },
-      h('span', { className: 'acc-stat-label' }, props.label),
-      h('span', { className: 'acc-stat-value', style: { color } }, String(props.value)),
-      props.note ? h('span', { className: 'acc-stat-reason', style: { color: 'var(--dsw-alias-label-secondary, var(--acc-fg-weak))' } }, props.note) : null,
+      C.Btn,
+      { tone: 'ghost', onClick: copy, title: props.title || label, style: { padding: '0 6px' } },
+      label,
     )
   }
 
-  /** @param {{ filename: string, mime: string, text: string }} input */
-  function download(input) {
-    const blob = new Blob([input.text], { type: input.mime })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = input.filename
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  /** Download helper with URL cleanup on unmount (no leaked revoke timers). */
+  function useDownload() {
+    const timers = ACC.useRef([])
+    ACC.useEffect(() => () => {
+      for (const timer of timers.current) clearTimeout(timer)
+      timers.current = []
+    }, [])
+    return ACC.useCallback((input) => {
+      const blob = new Blob([input.text], { type: input.mime })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = input.filename
+      anchor.click()
+      const timer = setTimeout(() => URL.revokeObjectURL(url), 1000)
+      timers.current.push(timer)
+    }, [])
   }
 
-  /** @param {{ report: any, t: Function, filter: string, onFilter: Function, onFix: Function, fixing: string | null }} props */
+  /**
+   * One collapsible group. The header is a real button with `aria-expanded`, so
+   * keyboard and screen-reader users can fold the report without a pointer.
+   * @param {{ title: unknown, counts: any, open: boolean, onToggle: Function, children?: unknown }} props
+   */
+  function GroupSection(props) {
+    return h(
+      'section',
+      {
+        style: {
+          border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          overflow: 'hidden',
+        },
+      },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: {
+            display: 'flex',
+            width: '100%',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            padding: '8px 12px',
+            border: 0,
+            background: props.open ? 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' : 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            textAlign: 'left',
+            cursor: 'pointer',
+          },
+        },
+        h(
+          'span',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 } },
+          h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+          h('strong', null, props.title),
+          h('span', { className: 'acc-muted' }, `(${props.counts.total})`),
+        ),
+        h(
+          'span',
+          { className: 'acc-row' },
+          STATUS_ORDER.filter((status) => (props.counts[status] || 0) > 0).map((status) =>
+            h(C.Badge, { key: status, tone: TONES[status] }, `${String(status)} ${props.counts[status]}`),
+          ),
+        ),
+      ),
+      props.open ? h('div', { style: { padding: '0 12px 12px' } }, props.children) : null,
+    )
+  }
+
+  /** @param {{ label: string, value: number, tone: string, note?: string, onFilter: Function, active: boolean }} props */
+  function SummaryTile(props) {
+    const color =
+      props.tone === 'danger' ? 'var(--dsw-alias-state-error-primary, #ec1313)'
+        : props.tone === 'warn' ? 'var(--dsw-alias-state-warn-primary, #f59e0b)'
+          : props.tone === 'success' ? 'var(--dsw-alias-state-success-primary, #22c55e)'
+            : 'var(--dsw-alias-label-secondary, #61666b)'
+    return h(
+      'button',
+      {
+        type: 'button',
+        className: 'acc-card acc-stat',
+        onClick: props.onFilter,
+        'aria-pressed': props.active,
+        title: props.active ? props.titleOn : props.titleOff,
+        style: props.active ? { borderColor: 'var(--dsw-alias-border-selected, var(--dsw-alias-state-business-primary, #4176e6))' } : undefined,
+      },
+      h('span', { className: 'acc-stat-label' }, props.label),
+      h('span', { className: 'acc-stat-value', style: { color } }, String(props.value)),
+      props.note ? h('span', { className: 'acc-stat-reason', style: { color: 'var(--dsw-alias-label-secondary, #61666b)' } }, props.note) : null,
+    )
+  }
+
+  /** Export result dialog: keeps the payload, offers download + copy with feedback. */
+  function ExportDialog(props) {
+    const { t, exported, onClose } = props
+    const [copied, setCopied] = ACC.useState('idle')
+    const [downloaded, setDownloaded] = ACC.useState('idle')
+    const download = useDownload()
+    ACC.useEffect(() => {
+      if (copied === 'idle' && downloaded === 'idle') return undefined
+      const timer = setTimeout(() => {
+        setCopied('idle')
+        setDownloaded('idle')
+      }, 2200)
+      return () => clearTimeout(timer)
+    }, [copied, downloaded])
+    return h(
+      C.Modal,
+      { title: `${t('diagnostics.exportTitle')} · ${exported.filename}`, onClose, footer: null },
+      h('div', { style: STACK_STYLE },
+        h(C.Notice, { tone: 'info' }, t('diagnostics.exportRedactionNote')),
+        h(C.Code, { text: clip(exported.text, 60000) }),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h(
+            C.Btn,
+            {
+              tone: 'primary',
+              onClick: () => {
+                download({
+                  filename: exported.filename,
+                  mime: exported.format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8',
+                  text: exported.text,
+                })
+                setDownloaded('done')
+              },
+            },
+            downloaded === 'done' ? t('diagnostics.downloaded') : t('diagnostics.download'),
+          ),
+          h(CopyButton, { text: exported.text, t, label: t('diagnostics.copy'), title: t('diagnostics.copyReport') }),
+          h('span', { className: 'acc-muted', 'aria-live': 'polite' }, copied === 'failed' ? t('diagnostics.copyFailed') : ''),
+          h('span', { className: 'acc-grow' }),
+          h(C.Btn, { tone: 'ghost', onClick: onClose }, t('common.close')),
+        ),
+      ),
+    )
+  }
+
+  /** @param {{ report: any, t: Function, statusFilter: string, onStatus: Function, openGroups: any, toggleGroup: Function, onFix: Function, fixing: string | null, expanded: Function }} props */
   function DiagnosticsBody(props) {
     const { report, t } = props
     const summary = report.summary || { ok: 0, warn: 0, error: 0, unknown: 0, total: 0, groups: [] }
     const items = Array.isArray(report.items) ? report.items : []
-    const groups = Array.isArray(summary.groups) ? summary.groups : []
-    const visible = props.filter === '' ? items : items.filter((item) => item.group === props.filter)
     const capabilityItem = items.find((item) => item.id === 'capabilities.summary')
     const capabilities = capabilityItem && capabilityItem.details && Array.isArray(capabilityItem.details.capabilities)
       ? capabilityItem.details.capabilities
       : null
+    const visibleItems = props.statusFilter === '' ? items : items.filter((item) => item.status === props.statusFilter)
+    const groupOrder = []
+    const grouped = new Map()
+    for (const item of items) {
+      if (!grouped.has(item.group)) {
+        grouped.set(item.group, { group: item.group, total: 0, ok: 0, warn: 0, error: 0, unknown: 0, items: [] })
+        groupOrder.push(item.group)
+      }
+      const bucket = grouped.get(item.group)
+      bucket.total += 1
+      bucket[item.status] = (bucket[item.status] || 0) + 1
+      if (props.statusFilter === '' || item.status === props.statusFilter) bucket.items.push(item)
+    }
+    const sections = groupOrder
+      .map((group) => grouped.get(group))
+      .filter((bucket) => bucket.items.length > 0)
 
     return h(
       'div',
-      { className: 'acc-content-inner' },
+      { style: PAGE_STYLE },
       h(
         'div',
-        { className: 'acc-stat-grid' },
-        h(SummaryCard, { label: t('diagnostics.summary.error'), value: summary.error, tone: 'danger' }),
-        h(SummaryCard, { label: t('diagnostics.summary.warn'), value: summary.warn, tone: 'warn' }),
-        h(SummaryCard, { label: t('diagnostics.summary.unknown'), value: summary.unknown, tone: 'neutral' }),
-        h(SummaryCard, { label: t('diagnostics.summary.ok'), value: summary.ok, tone: 'success', note: t('diagnostics.summary.total', { total: summary.total }) }),
+        { className: 'acc-stat-grid', role: 'group', 'aria-label': t('diagnostics.filterStatus') },
+        h(SummaryTile, {
+          label: t('diagnostics.summary.error'), value: summary.error, tone: 'danger',
+          onFilter: () => props.onStatus(props.statusFilter === 'error' ? '' : 'error'),
+          active: props.statusFilter === 'error',
+          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.error') }),
+        }),
+        h(SummaryTile, {
+          label: t('diagnostics.summary.warn'), value: summary.warn, tone: 'warn',
+          onFilter: () => props.onStatus(props.statusFilter === 'warn' ? '' : 'warn'),
+          active: props.statusFilter === 'warn',
+          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.warn') }),
+        }),
+        h(SummaryTile, {
+          label: t('diagnostics.summary.unknown'), value: summary.unknown, tone: 'neutral',
+          onFilter: () => props.onStatus(props.statusFilter === 'unknown' ? '' : 'unknown'),
+          active: props.statusFilter === 'unknown',
+          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.unknown') }),
+        }),
+        h(SummaryTile, {
+          label: t('diagnostics.summary.ok'), value: summary.ok, tone: 'success',
+          note: t('diagnostics.summary.total', { total: summary.total }),
+          onFilter: () => props.onStatus(props.statusFilter === 'ok' ? '' : 'ok'),
+          active: props.statusFilter === 'ok',
+          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.ok') }),
+        }),
+      ),
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'div',
+          { className: 'acc-row' },
+          h('span', { className: 'acc-muted' }, props.statusFilter === '' ? t('diagnostics.filterAllActive') : t('diagnostics.filterActive', { status: t(`diagnostics.status.${props.statusFilter}`), count: visibleItems.length })),
+          props.statusFilter === '' ? null : h(C.Btn, { tone: 'ghost', onClick: () => props.onStatus('') }, t('diagnostics.filterClear')),
+        ),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h(C.Btn, { tone: 'ghost', onClick: () => props.expanded(true) }, t('diagnostics.expandAll')),
+          h(C.Btn, { tone: 'ghost', onClick: () => props.expanded(false) }, t('diagnostics.collapseAll')),
+        ),
       ),
       h(
         C.Notice,
         { tone: summary.error > 0 ? 'danger' : summary.warn > 0 ? 'warn' : 'success' },
         summary.worst === null
           ? t('diagnostics.noneWorst')
-          : `${t('diagnostics.worst')}：${summary.worst.id}（${t(`diagnostics.status.${summary.worst.status}`)}）— ${clip(summary.worst.evidence, 240)}`,
+          : `${t('diagnostics.worst')}: ${summary.worst.id}（${t(`diagnostics.status.${summary.worst.status}`)}）— ${clip(summary.worst.evidence, 240)}`,
       ),
-      h(
-        C.Card,
-        {
-          title: t('diagnostics.title'),
-          subtitle: t('diagnostics.subtitle'),
-          actions: h(
-            'div',
-            { className: 'acc-row' },
+      sections.length === 0
+        ? h(C.Empty, {
+            title: t('diagnostics.noMatch'),
+            hint: t('diagnostics.noMatchHint'),
+            action: h(C.Btn, { onClick: () => props.onStatus('') }, t('diagnostics.filterClear')),
+          })
+        : sections.map((bucket) =>
             h(
-              'select',
+              GroupSection,
               {
-                className: 'acc-select',
-                value: props.filter,
-                'aria-label': t('diagnostics.filterLabel'),
-                onChange: (event) => props.onFilter(event.target.value),
+                key: bucket.group,
+                title: t(`diagnostics.group.${bucket.group}`),
+                counts: bucket,
+                open: props.openGroups[bucket.group] !== false,
+                onToggle: () => props.toggleGroup(bucket.group),
               },
-              h('option', { value: '' }, t('diagnostics.filterAll')),
-              groups.map((group) => h('option', { key: group.group, value: group.group }, `${t(`diagnostics.group.${group.group}`)} （${group.total}）`)),
+              h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column' } },
+                bucket.items.map((row) =>
+                  h(
+                    'div',
+                    {
+                      key: row.id,
+                      style: {
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '3px',
+                        padding: '8px 2px',
+                        borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+                      },
+                    },
+                    h(
+                      'div',
+                      { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                      h('strong', { style: { fontSize: '12px' } }, t(`diagnostics.check.${row.id}`)),
+                      h(StatusBadge, { status: row.status, t }),
+                      h('span', { className: 'acc-grow' }),
+                      row.fixable === true
+                        ? h(
+                            C.Btn,
+                            {
+                              tone: row.status === 'error' ? 'danger' : 'default',
+                              disabled: props.fixing !== null && props.fixing !== undefined,
+                              onClick: () => props.onFix(row.id),
+                              title: t('diagnostics.fixConfirm'),
+                              'aria-label': `${t('diagnostics.fix')}: ${t(`diagnostics.check.${row.id}`)}`,
+                            },
+                            props.fixing === row.id ? t('diagnostics.fixing') : t('diagnostics.fix'),
+                          )
+                        : h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.notFixable')),
+                    ),
+                    h(
+                      'div',
+                      { style: { display: 'flex', alignItems: 'flex-start', gap: '4px', minWidth: 0 } },
+                      h(
+                        'span',
+                        { className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #61666b)', wordBreak: 'break-word', minWidth: 0 } },
+                        `#${row.id} · ${clip(row.evidence || '—', 220)}`,
+                      ),
+                      h(CopyButton, { text: `${row.id}\t${row.status}\t${String(row.evidence || '')}`, t, title: t('diagnostics.copyEvidence') }),
+                    ),
+                    h(
+                      'div',
+                      { className: 'acc-muted', style: { fontSize: '11px', lineHeight: '1.5' } },
+                      h('div', null, `${t('diagnostics.impact')}: ${t(`diagnostics.impact.${row.id}`)}`),
+                      h('div', null, `${t('diagnostics.action')}: ${t(`diagnostics.action.${row.id}`)}`),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-        },
-        h(C.Table, {
-          columns: [
-            {
-              key: 'title',
-              label: t('diagnostics.check'),
-              render: (row) => h(
-                'div',
-                null,
-                h('strong', null, t(`diagnostics.check.${row.id}`)),
-                h('div', { className: 'acc-muted acc-mono' }, row.id),
-              ),
-            },
-            {
-              key: 'status',
-              label: t('diagnostics.status'),
-              render: (row) => h(StatusBadge, { status: row.status, t }),
-            },
-            {
-              key: 'evidence',
-              label: t('diagnostics.evidence'),
-              render: (row) => h('span', { className: 'acc-mono', title: String(row.evidence || '') }, clip(row.evidence || '—', 120)),
-            },
-            {
-              key: 'impact',
-              label: t('diagnostics.impact'),
-              render: (row) => h('span', { style: { maxWidth: '260px', display: 'inline-block' } }, t(`diagnostics.impact.${row.id}`)),
-            },
-            {
-              key: 'action',
-              label: t('diagnostics.action'),
-              render: (row) => h('span', { style: { maxWidth: '240px', display: 'inline-block' } }, t(`diagnostics.action.${row.id}`)),
-            },
-            {
-              key: 'fix',
-              label: t('diagnostics.fixable'),
-              render: (row) => (row.fixable === true
-                ? h(
-                  C.Btn,
-                  {
-                    tone: row.status === 'error' ? 'danger' : 'default',
-                    disabled: props.fixing !== null && props.fixing !== undefined,
-                    onClick: () => props.onFix(row.id),
-                    title: t('diagnostics.fixConfirm'),
-                  },
-                  props.fixing === row.id ? t('diagnostics.fixing') : t('diagnostics.fix'),
-                )
-                : h('span', { className: 'acc-muted' }, t('diagnostics.notFixable'))),
-            },
-          ],
-          rows: visible,
-          rowKey: 'id',
-          empty: h(C.Empty, { title: t('diagnostics.empty'), hint: t('diagnostics.emptyHint') }),
-        }),
-      ),
       capabilities === null
         ? null
         : h(
-          C.Card,
-          { title: t('diagnostics.capabilities'), subtitle: capabilityItem.evidence },
-          h(C.Table, {
-            columns: [
-              { key: 'name', label: t('diagnostics.capabilityName'), render: (row) => h('span', { className: 'acc-mono' }, row.name) },
-              {
-                key: 'present',
-                label: t('diagnostics.status'),
-                render: (row) => h(C.Badge, { tone: row.present ? 'success' : 'warn' }, row.present ? t('diagnostics.capabilityPresent') : t('diagnostics.capabilityMissing')),
-              },
-              { key: 'methods', label: t('diagnostics.capabilityMethods'), render: (row) => h('span', { className: 'acc-mono' }, Array.isArray(row.methods) ? row.methods.join(', ') || '—' : '—') },
-              { key: 'detail', label: t('diagnostics.capabilityDetail'), render: (row) => row.detail || '—' },
-            ],
-            rows: capabilities,
-            rowKey: 'name',
-          }),
-        ),
+            C.Card,
+            { title: t('diagnostics.capabilities'), subtitle: String(capabilityItem.evidence || '') },
+            h(C.Table, {
+              columns: [
+                {
+                  key: 'name',
+                  label: t('diagnostics.capabilityName'),
+                  render: (row) =>
+                    h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                      h('span', { className: 'acc-mono' }, row.name),
+                      h(
+                        'span',
+                        { className: 'acc-muted acc-mono', style: { fontSize: '11px', wordBreak: 'break-word' } },
+                        Array.isArray(row.methods) ? row.methods.join(', ') || '—' : '—',
+                      ),
+                      row.detail ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, String(row.detail)) : null,
+                    ),
+                },
+                {
+                  key: 'present',
+                  label: t('diagnostics.status'),
+                  render: (row) => h(C.Badge, { tone: row.present ? 'success' : 'warn' }, row.present ? t('diagnostics.capabilityPresent') : t('diagnostics.capabilityMissing')),
+                },
+              ],
+              rows: capabilities,
+              rowKey: 'name',
+            }),
+          ),
     )
   }
 
@@ -3458,16 +4270,20 @@ ACC.addI18n({
   function DiagnosticsPage(props) {
     const { t } = props
     const state = ACC.useAsync((context) => ACC.api('diagnostics.run', {}, context), [])
-    const [filter, setFilter] = useState('')
-    const [fixing, setFixing] = useState(null)
-    const [fixReport, setFixReport] = useState(null)
-    const [fixError, setFixError] = useState(null)
-    const [exported, setExported] = useState(null)
-    const [exportError, setExportError] = useState(null)
+    const [statusFilter, setStatusFilter] = ACC.useState('')
+    const [closedGroups, setClosedGroups] = ACC.useState({})
+    const [fixTarget, setFixTarget] = ACC.useState(null)
+    const [fixing, setFixing] = ACC.useState(null)
+    const [fixReport, setFixReport] = ACC.useState(null)
+    const [fixError, setFixError] = ACC.useState(null)
+    const [exporting, setExporting] = ACC.useState(null)
+    const [exported, setExported] = ACC.useState(null)
+    const [exportError, setExportError] = ACC.useState(null)
 
-    const runFix = useCallback(async (id) => {
+    const runFix = ACC.useCallback(async (id) => {
       setFixing(id)
       setFixError(null)
+      setFixReport(null)
       try {
         const result = await ACC.api('diagnostics.fix', { id })
         setFixReport(result)
@@ -3476,17 +4292,21 @@ ACC.addI18n({
         setFixError(error)
       } finally {
         setFixing(null)
+        setFixTarget(null)
       }
     }, [state.reload])
 
-    const runExport = useCallback(async (format) => {
+    const runExport = ACC.useCallback(async (format) => {
       setExportError(null)
+      setExporting(format)
       try {
         const result = await ACC.api('diagnostics.export', { format })
         const text = format === 'md' ? result.text : JSON.stringify(result.document, null, 2)
         setExported({ format, filename: result.filename, text })
       } catch (error) {
         setExportError(error)
+      } finally {
+        setExporting(null)
       }
     }, [])
 
@@ -3494,71 +4314,92 @@ ACC.addI18n({
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
 
     const report = state.data || {}
+    const filter = statusFilter
+    const openGroups = {}
+    for (const key of Object.keys(closedGroups)) openGroups[key] = !closedGroups[key]
+    const fixTitle = fixTarget === null ? '' : t(`diagnostics.check.${fixTarget}`)
+
     return h(
       'div',
-      { className: 'acc-content-inner' },
+      { style: PAGE_STYLE },
       h(
-        C.Toolbar,
-        null,
-        h(C.Btn, { tone: 'primary', onClick: state.reload }, t('diagnostics.run')),
-        h(C.Btn, { onClick: () => runExport('md') }, t('diagnostics.exportMd')),
-        h(C.Btn, { onClick: () => runExport('json') }, t('diagnostics.exportJson')),
-        h('span', { className: 'acc-muted' }, `${t('diagnostics.generatedAt')}：${report.generatedAt || '—'}`),
+        C.Card,
+        {
+          title: t('diagnostics.title'),
+          subtitle: t('diagnostics.subtitle'),
+          actions: [
+            h(C.Btn, { key: 'run', tone: 'primary', onClick: state.reload }, t('diagnostics.run')),
+            h(C.Btn, { key: 'md', disabled: exporting !== null, onClick: () => runExport('md') }, exporting === 'md' ? t('diagnostics.exporting') : t('diagnostics.exportMd')),
+            h(C.Btn, { key: 'json', disabled: exporting !== null, onClick: () => runExport('json') }, exporting === 'json' ? t('diagnostics.exporting') : t('diagnostics.exportJson')),
+          ],
+        },
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'acc-muted' }, `${t('diagnostics.generatedAt')}: ${report.generatedAt ? ACC.fmt.dateTime(report.generatedAt) : '—'}`),
+          h('span', { className: 'acc-muted' }, report.cached === true ? t('diagnostics.cached') : t('diagnostics.fresh')),
+        ),
       ),
       exportError ? h(C.ErrorBox, { error: exportError, label: t('diagnostics.exportFailed') }) : null,
       fixError ? h(C.ErrorBox, { error: fixError, label: t('diagnostics.fixFailed') }) : null,
       fixReport
         ? h(
-          C.Notice,
-          { tone: fixReport.fixed ? 'success' : 'warn' },
-          h('div', null, `${t('diagnostics.fixDone')}：${fixReport.id} · ${fixReport.action}${fixReport.detail ? `（${fixReport.detail}）` : ''}`),
-          h('div', { className: 'acc-mono' }, `${t('diagnostics.before')}: ${fixReport.before.status} → ${t('diagnostics.after')}: ${fixReport.after.status}`),
-          h('div', { className: 'acc-mono' }, clip(fixReport.before.evidence, 200)),
-          h('div', { className: 'acc-mono' }, clip(fixReport.after.evidence, 200)),
-        )
+            C.Notice,
+            { tone: fixReport.fixed ? 'success' : 'warn' },
+            h('div', null, `${t('diagnostics.fixDone')}: ${fixReport.id} · ${fixReport.action}${fixReport.detail ? `（${fixReport.detail}）` : ''}`),
+            h(
+              'div',
+              { className: 'acc-grid-2', style: { marginTop: '6px' } },
+              h('div', null, h('div', { className: 'acc-muted' }, `${t('diagnostics.before')} · ${fixReport.before.status}`), h('div', { className: 'acc-mono' }, clip(fixReport.before.evidence, 200))),
+              h('div', null, h('div', { className: 'acc-muted' }, `${t('diagnostics.after')} · ${fixReport.after.status}`), h('div', { className: 'acc-mono' }, clip(fixReport.after.evidence, 200))),
+            ),
+            fixReport.recheckedAt ? h('div', { className: 'acc-muted' }, `${t('diagnostics.rechecked')}: ${ACC.fmt.dateTime(fixReport.recheckedAt)}`) : null,
+          )
         : null,
-      h(DiagnosticsBody, {
-        report,
-        t,
-        filter,
-        onFilter: setFilter,
-        onFix: runFix,
-        fixing,
-      }),
-      exported
-        ? h(
-          C.Modal,
-          { title: `${t('diagnostics.exportTitle')} · ${exported.filename}`, onClose: () => setExported(null) },
-          h(C.Code, { text: clip(exported.text, 60000) }),
-          h(
-            'div',
-            { className: 'acc-row' },
-            h(
-              C.Btn,
-              {
-                tone: 'primary',
-                onClick: () => download({
-                  filename: exported.filename,
-                  mime: exported.format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8',
-                  text: exported.text,
-                }),
-              },
-              t('diagnostics.download'),
-            ),
-            h(
-              C.Btn,
-              {
-                onClick: () => {
-                  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                    navigator.clipboard.writeText(exported.text)
-                  }
-                },
-              },
-              t('diagnostics.copy'),
-            ),
+      state.data && state.data.items && state.data.items.length === 0
+        ? h(C.Empty, {
+            title: t('diagnostics.empty'),
+            hint: t('diagnostics.emptyHint'),
+            action: h(C.Btn, { tone: 'primary', onClick: state.reload }, t('diagnostics.run')),
+          })
+        : h(DiagnosticsBody, {
+            report,
+            t,
+            statusFilter: filter,
+            onStatus: setStatusFilter,
+            openGroups,
+            toggleGroup: (group) => setClosedGroups((previous) => ({ ...previous, [group]: !previous[group] })),
+            expanded: (open) => {
+              if (open) {
+                setClosedGroups({})
+                return
+              }
+              const next = {}
+              for (const bucket of report.summary && Array.isArray(report.summary.groups) ? report.summary.groups : []) next[bucket.group] = true
+              setClosedGroups(next)
+            },
+            onFix: (id) => setFixTarget(id),
+            fixing,
+          }),
+      exported ? h(ExportDialog, { t, exported, onClose: () => setExported(null) }) : null,
+      fixTarget === null
+        ? null
+        : h(
+            C.Modal,
+            {
+              title: t('diagnostics.fixTitle'),
+              onClose: () => setFixTarget(null),
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: () => setFixTarget(null) }, t('common.cancel')),
+                h(C.Btn, { tone: 'primary', onClick: () => runFix(fixTarget) }, t('diagnostics.fixCta')),
+              ),
+            },
+            h('p', { style: { margin: 0 } }, `${t('diagnostics.fixTarget')}: ${fixTitle}`),
+            h(C.Notice, { tone: 'warn' }, t('diagnostics.fixConfirm')),
+            h(C.Notice, { tone: 'info' }, t('diagnostics.fixScope')),
           ),
-        )
-        : null,
     )
   }
 
@@ -3572,22 +4413,40 @@ ACC.addI18n({
 ;
 
 /* ---- pages/meta.js ---- */
-/* Agent information page — two read-only views (Agents / Presets) plus the
- * redacted configuration export and the import pipeline. Host configuration
- * writes are not possible here: every host-config section is labelled BLOCKED
- * from the host response, never faked locally. */
+/* Agent information page — Agent/preset views, redacted configuration export
+ * and the import pipeline.
+ *
+ * UX rules kept here:
+ *   - Four tabs (Agent / Presets / Export / Import) with real tab semantics and
+ *     Left/Right arrow navigation.
+ *   - Presets open a detail dialog; host configuration writes are never faked —
+ *     every unavailable target is labelled BLOCKED *with the host's reason*.
+ *   - Export states the redaction promise before generating and reports the
+ *     result inline (counts, bytes, time) with download/copy feedback.
+ *   - Import preview is a field-level two-column diff (current vs target), plus
+ *     a collapsed raw unified diff for copy/paste. */
 (function metaPage() {
   /* Layout only: the host scrolls the content column, so pages never take over
    * height/overflow. Colors/typography come from the shared acc-* classes. */
   const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
-  const TEXTAREA_STYLE = { width: '100%', minHeight: '160px', resize: 'vertical' }
   const TABS = [
     { id: 'agents', key: 'meta.tabAgents' },
     { id: 'presets', key: 'meta.tabPresets' },
     { id: 'export', key: 'meta.tabExport' },
     { id: 'import', key: 'meta.tabImport' },
   ]
+  const DIFF_PANEL_STYLE = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    minWidth: 0,
+    padding: '8px',
+    border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    background: 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))',
+  }
+  const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }
 
   /** @param {any} block @param {{ value?: string, fallback?: string }} [options] */
   function blockValue(block, options) {
@@ -3619,21 +4478,6 @@ ACC.addI18n({
     return `${String(value.provider || '?')}/${String(value.model || '?')}${value.reasoningEffort ? ` · ${String(value.reasoningEffort)}` : ''}`
   }
 
-  /** @param {string} text @param {string} name */
-  function downloadText(text, name) {
-    try {
-      const blob = new Blob([text], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = name
-      anchor.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch {
-      // Download is a convenience only; the JSON stays visible in the modal.
-    }
-  }
-
   /** @param {string} text @returns {number} UTF-8 byte length without Node buffers */
   function utf8Bytes(value) {
     try {
@@ -3643,8 +4487,71 @@ ACC.addI18n({
     }
   }
 
-  /** @param {any} preview @param {Function} t */
-  function unifiedDiffText(preview, t) {
+  /** Download helper with URL cleanup on unmount (no leaked revoke timers). */
+  function useDownload() {
+    const timers = ACC.useRef([])
+    ACC.useEffect(() => () => {
+      for (const timer of timers.current) clearTimeout(timer)
+      timers.current = []
+    }, [])
+    return ACC.useCallback((input) => {
+      const blob = new Blob([input.text], { type: input.mime || 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = input.filename
+      anchor.click()
+      const timer = setTimeout(() => URL.revokeObjectURL(url), 1000)
+      timers.current.push(timer)
+    }, [])
+  }
+
+  /** Inline copy feedback (the host has no toast service). */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      if (text.length === 0) {
+        setState('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => setState('done'), () => setState('failed'))
+        return
+      }
+      setState('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('meta.copied') : state === 'failed' ? props.t('meta.copyFailed') : props.label || props.t('meta.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
+  }
+
+  /** Collapsible block with a real button header. */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: { display: 'flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('span', { className: 'acc-muted' }, props.label),
+      ),
+      props.open ? props.children : null,
+    )
+  }
+
+  /** @param {string} text @param {string} name */
+  function rawDiffLines(preview, t) {
     const lines = []
     const show = (value) => (value === null || value === undefined || value === '' ? '∅' : String(value))
     const diff = preview.diff || {}
@@ -3658,28 +4565,20 @@ ACC.addI18n({
         lines.push(`- ${field.field}: ${show(field.current)}`)
         lines.push(`+ ${field.field}: ${show(field.target)}`)
       }
-      const composition = entry.composition
-      if (composition && composition.changed === true) {
-        for (const line of composition.removed || []) lines.push(`- ${line.line}: ${line.text}`)
-        for (const line of composition.added || []) lines.push(`+ ${line.line}: ${line.text}`)
-        if (composition.truncated) lines.push(`… ${t('meta.importDiffTruncated')}`)
-      }
     }
     const models = diff.models || { changed: false, fields: [] }
     if (models.changed) {
-      lines.push(`--- ${t('meta.importModels')} ${t('meta.importCurrent')}`)
-      lines.push(`+++ ${t('meta.importModels')} ${t('meta.importTarget')}`)
       for (const field of models.fields || []) {
         if (!field.changed) continue
-        lines.push(`- ${field.field}: ${show(field.current)}`)
-        lines.push(`+ ${field.field}: ${show(field.target)}`)
+        lines.push(`- ${t('meta.importModels')} ${field.field}: ${show(field.current)}`)
+        lines.push(`+ ${t('meta.importModels')} ${field.field}: ${show(field.target)}`)
       }
     }
     if (lines.length === 0) lines.push(t('meta.importDiffEmpty'))
     return lines.join('\n')
   }
 
-  /** @param {any} writeability @param {Function} t */
+  /** One write target as a plain row (BLOCKED keeps the host's reason). */
   function writeabilityRows(writeability, t) {
     if (writeability === null || writeability === undefined || typeof writeability !== 'object') return []
     const labels = {
@@ -3695,16 +4594,72 @@ ACC.addI18n({
       rows.push({
         key,
         target: labels[key],
-        status: entry.available === true
-          ? h(C.Badge, { tone: 'success' }, t('meta.importWritable'))
-          : entry.code === 'not_applied'
-            ? h(C.Badge, { tone: 'warn' }, t('meta.importNotApplied'))
-            : h(C.Badge, { tone: 'danger' }, t('meta.importBlocked')),
+        available: entry.available === true,
+        code: String(entry.code || ''),
         reason: String(entry.reason || ''),
         hint: String(entry.hint || ''),
       })
     }
     return rows
+  }
+
+  /** A field row inside one diff column. */
+  function diffField(label, value, t) {
+    const text = value === null || value === undefined || value === '' ? '∅' : String(value)
+    return h(
+      'div',
+      { key: label, style: { display: 'flex', gap: '6px', minWidth: 0, fontSize: '11px', lineHeight: '16px' } },
+      h('span', { className: 'acc-muted', style: { flex: '0 0 auto' } }, `${label}:`),
+      h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, wordBreak: 'break-word' }, title: text }, text),
+    )
+  }
+
+  /** Field-level two-column diff for one changed preset. */
+  function PresetDiff(props) {
+    const { entry, t } = props
+    const fields = Array.isArray(entry.fields) ? entry.fields : []
+    const composition = entry.composition && entry.composition.changed === true ? entry.composition : null
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '6px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: '6px' } },
+        h('strong', { className: 'acc-mono', style: { fontSize: '12px' } }, String(entry.id)),
+        entry.name ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, String(entry.name)) : null,
+      ),
+      h(
+        'div',
+        { className: 'acc-grid-2' },
+        h(
+          'div',
+          { style: DIFF_PANEL_STYLE },
+          h('div', { className: 'acc-section-title' }, t('meta.diffCurrent')),
+          fields.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('common.none')) : fields.map((field) => diffField(field.field, field.current, t)),
+          composition && Array.isArray(composition.removed) && composition.removed.length > 0
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '4px' } },
+                composition.removed.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, `- ${line.text}`)),
+              )
+            : null,
+        ),
+        h(
+          'div',
+          { style: DIFF_PANEL_STYLE },
+          h('div', { className: 'acc-section-title' }, t('meta.diffTarget')),
+          fields.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('common.none')) : fields.map((field) => diffField(field.field, field.target, t)),
+          composition && Array.isArray(composition.added) && composition.added.length > 0
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '4px' } },
+                composition.added.map((line) => h('span', { key: String(line.line), className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-state-success-primary, #22c55e)' } }, `+ ${line.text}`)),
+              )
+            : null,
+        ),
+      ),
+      composition && composition.truncated ? h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t('meta.importDiffTruncated')) : null,
+    )
   }
 
   /** @param {{ t: Function }} props */
@@ -3714,7 +4669,9 @@ ACC.addI18n({
     if (state.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('meta.loadFailed') })
     const data = state.data
-    if (data.available === false) return h(C.Empty, { title: t('meta.agentsUnavailable'), hint: String(data.reason || '') })
+    if (data.available === false) {
+      return h(C.Empty, { title: t('meta.agentsUnavailable'), hint: String(data.reason || ''), action: h(C.Btn, { onClick: state.reload }, t('common.retry')) })
+    }
     const agents = data.agents && data.agents.available === true ? data.agents.items : []
     const md = data.agentsMd || {}
     const models = data.models || {}
@@ -3724,36 +4681,70 @@ ACC.addI18n({
       { style: STACK_STYLE },
       h(
         C.Card,
-        { title: t('meta.agentsTitle'), subtitle: t('meta.agentsHint'), actions: h(C.Btn, { onClick: state.reload }, t('common.refresh')) },
+        {
+          title: t('meta.agentsTitle'),
+          subtitle: t('meta.agentsHint'),
+          actions: h(
+            'div',
+            { className: 'acc-row' },
+            h(C.Badge, { tone: 'neutral' }, t('meta.agentCount', { count: agents.length })),
+            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+          ),
+        },
         agents.length === 0
-          ? h(C.Empty, { title: t('meta.noAgents'), hint: t('meta.noAgentsHint') })
-          : h(C.Table, {
-              columns: [
-                { key: 'name', label: t('meta.agentName'), render: (row) => (row.name && row.name.available === true && row.name.value ? String(row.name.value) : h('span', { className: 'acc-mono' }, String(row.id))) },
-                { key: 'id', label: t('meta.agentId'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
-                { key: 'preset', label: t('meta.agentPreset'), render: (row) => (row.preset && row.preset.available === true ? String(row.preset.value) : h(C.Badge, { tone: 'warn', title: unavailableReason(row.preset, t) }, t('common.unavailable'))) },
-                { key: 'model', label: t('meta.agentModel'), render: (row) => modelText(row.model, t) },
-                { key: 'status', label: t('meta.agentStatus'), render: (row) => h(C.Badge, { tone: row.status === 'running' ? 'info' : 'neutral' }, row.status === 'running' ? t('meta.running') : row.status === 'idle' ? t('meta.idle') : String(row.status || t('common.unknown'))) },
-                { key: 'sessions', label: t('meta.agentSessions'), align: 'right', render: (row) => String(blockValue(row.sessions)) },
-                { key: 'tools', label: t('meta.agentTools'), align: 'right', render: (row) => String(blockValue(row.toolCount)) },
-                {
-                  key: 'agentsMd',
-                  label: t('meta.agentAgentsMd'),
-                  render: (row) => {
-                    const state_ = row.agentsMd || {}
-                    if (state_.available === false) return h(C.Badge, { tone: 'warn', title: String(state_.reason || '') }, t('common.unavailable'))
-                    return h('span', { className: 'acc-row' }, h(C.Badge, { tone: state_.present === true ? 'success' : 'neutral' }, `${t('meta.agentsMdPresent')}: ${state_.present === true ? t('meta.yes') : t('meta.no')}`), h(C.Badge, { tone: state_.inChain === true ? 'success' : state_.inChain === false ? 'neutral' : 'warn' }, `${t('meta.agentsMdInChain')}: ${state_.inChain === true ? t('meta.yes') : state_.inChain === false ? t('meta.no') : t('common.unknown')}`))
-                  },
-                },
-              ],
-              rows: agents,
-              rowKey: 'id',
-            }),
-        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted' }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
+          ? h(C.Empty, { title: t('meta.noAgents'), hint: t('meta.noAgentsHint'), icon: 'inbox' })
+          : h(
+              'div',
+              { className: 'acc-list' },
+              agents.map((row) =>
+                h(
+                  'div',
+                  { key: String(row.id), className: 'acc-list-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px', cursor: 'default' } },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px' } },
+                    h(
+                      'strong',
+                      { style: { minWidth: 0, ...CLAMP_STYLE } },
+                      row.name && row.name.available === true && row.name.value ? String(row.name.value) : String(row.id),
+                    ),
+                    h(C.Badge, { tone: row.status === 'running' ? 'info' : 'neutral' }, row.status === 'running' ? t('meta.running') : row.status === 'idle' ? t('meta.idle') : String(row.status || t('common.unknown'))),
+                    h('span', { className: 'acc-grow' }),
+                    h('span', { className: 'acc-mono', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '120px' }, title: String(row.id) }, String(row.id)),
+                  ),
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
+                    h(
+                      'span',
+                      { className: 'acc-muted' },
+                      `${t('meta.agentPreset')} ${row.preset && row.preset.available === true ? String(row.preset.value) : t('common.unavailable')}`,
+                    ),
+                    h('span', { className: 'acc-muted', style: { ...CLAMP_STYLE } }, `${t('meta.agentModel')} ${modelText(row.model, t)}`),
+                    h('span', { className: 'acc-muted' }, `${t('meta.agentSessions')} ${String(blockValue(row.sessions))} · ${t('meta.agentTools')} ${String(blockValue(row.toolCount))}`),
+                  ),
+                  (() => {
+                    const agentsMd = row.agentsMd || {}
+                    if (agentsMd.available === false) return h(C.Badge, { tone: 'warn', title: String(agentsMd.reason || '') }, t('common.unavailable'))
+                    return h(
+                      'div',
+                      { className: 'acc-row', style: { gap: '6px' } },
+                      h(C.Badge, { tone: agentsMd.present === true ? 'success' : 'neutral' }, `${t('meta.agentsMdPresent')}: ${agentsMd.present === true ? t('meta.yes') : t('meta.no')}`),
+                      h(
+                        C.Badge,
+                        { tone: agentsMd.inChain === true ? 'success' : agentsMd.inChain === false ? 'neutral' : 'warn' },
+                        `${t('meta.agentsMdInChain')}: ${agentsMd.inChain === true ? t('meta.yes') : agentsMd.inChain === false ? t('meta.no') : t('common.unknown')}`,
+                      ),
+                    )
+                  })(),
+                ),
+              ),
+            ),
+        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted', style: { margin: 0, paddingLeft: '18px', fontSize: '11px' } }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
       ),
       h(
         C.Card,
-        { title: t('meta.agentsMdTitle') },
+        { title: t('meta.agentsMdTitle'), subtitle: t('meta.agentsMdHint') },
         md.available === false
           ? h(C.Notice, { tone: 'warn' }, `${t('meta.agentsMdUnavailable')} ${String(md.reason || '')}`)
           : h(
@@ -3771,10 +4762,17 @@ ACC.addI18n({
               Array.isArray(md.files) && md.files.length > 0
                 ? h(C.Table, {
                     columns: [
-                      { key: 'path', label: t('common.path'), render: (row) => h('span', { className: 'acc-mono' }, String(row.path)) },
-                      { key: 'scope', label: t('meta.scope'), render: (row) => String(row.scope || '—') },
-                      { key: 'exists', label: t('meta.exists'), render: (row) => yesNoBadge(row.exists === true, t) },
-                      { key: 'inChain', label: t('meta.agentsMdInChain'), render: (row) => yesNoBadge(row.inChain, t) },
+                      {
+                        key: 'path',
+                        label: t('common.path'),
+                        render: (row) =>
+                          h(
+                            'div',
+                            { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                            h('span', { className: 'acc-mono', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '190px' }, title: String(row.path) }, String(row.path)),
+                            h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${String(row.scope || '—')} · ${t('meta.exists')} ${row.exists === true ? t('meta.yes') : t('meta.no')} · ${t('meta.agentsMdInChain')} ${row.inChain === true ? t('meta.yes') : row.inChain === false ? t('meta.no') : t('common.unknown')}`),
+                          ),
+                      },
                     ],
                     rows: md.files,
                     rowKey: 'path',
@@ -3806,7 +4804,7 @@ ACC.addI18n({
       state.status === 'loading'
         ? h(C.Loading, { label: t('common.loading') })
         : state.status === 'error'
-          ? h(C.ErrorBox, { error: state.error, label: t('meta.loadFailed') })
+          ? h(C.ErrorBox, { error: state.error, label: t('meta.loadFailed'), onRetry: state.reload })
           : state.data.available === false
             ? h(C.Notice, { tone: 'warn' }, String(state.data.reason || t('common.unavailable')))
             : h(
@@ -3823,7 +4821,7 @@ ACC.addI18n({
                 ],
               }),
               h(C.Notice, { tone: 'info' }, t('meta.presetReadonly')),
-              h('h4', { className: 'acc-card-title' }, t('meta.presetComposition')),
+              h('h4', { className: 'acc-section-title' }, t('meta.presetComposition')),
               state.data.preset.composition && state.data.preset.composition.available === true
                 ? h(C.Table, {
                     columns: [
@@ -3837,7 +4835,7 @@ ACC.addI18n({
                   })
                 : h(C.Notice, { tone: 'warn' }, String((state.data.preset.composition && state.data.preset.composition.reason) || t('common.unavailable'))),
               h(C.Truncated, { truncated: state.data.preset.composition && state.data.preset.composition.truncated === true, label: t('meta.compositionTruncated') }),
-              h('h4', { className: 'acc-card-title' }, t('meta.presetDocument')),
+              h('h4', { className: 'acc-section-title' }, t('meta.presetDocument')),
               state.data.document && state.data.document.available === true
                 ? h(C.Code, { text: String(state.data.document.content || '') })
                 : h(C.Notice, { tone: 'warn' }, String((state.data.document && state.data.document.reason) || t('meta.presetNoDocument'))),
@@ -3854,32 +4852,75 @@ ACC.addI18n({
     if (state.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('meta.loadFailed') })
     const data = state.data
-    if (data.available === false) return h(C.Empty, { title: t('meta.presetsUnavailable'), hint: String(data.reason || '') })
+    if (data.available === false) {
+      return h(C.Empty, { title: t('meta.presetsUnavailable'), hint: String(data.reason || ''), action: h(C.Btn, { onClick: state.reload }, t('common.retry')) })
+    }
     const items = Array.isArray(data.items) ? data.items : []
     return h(
       'div',
       { style: STACK_STYLE },
       h(
         C.Card,
-        { title: t('meta.presetsTitle'), subtitle: t('meta.presetsHint'), actions: h(C.Btn, { onClick: state.reload }, t('common.refresh')) },
+        {
+          title: t('meta.presetsTitle'),
+          subtitle: t('meta.presetsHint'),
+          actions: h(
+            'div',
+            { className: 'acc-row' },
+            h(C.Badge, { tone: 'neutral' }, t('meta.presetCount', { count: items.length })),
+            h(C.Btn, { tone: 'ghost', onClick: state.reload, icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+          ),
+        },
         items.length === 0
-          ? h(C.Empty, { title: t('meta.noPresets'), hint: t('meta.noPresetsHint') })
-          : h(C.Table, {
-              columns: [
-                { key: 'name', label: t('meta.presetName'), render: (row) => h('button', { type: 'button', className: 'acc-btn acc-btn-ghost', onClick: () => setSelected(String(row.id)) }, String(row.name || row.id)) },
-                { key: 'id', label: t('meta.presetId'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
-                { key: 'default', label: t('meta.presetDefault'), render: (row) => (row.isDefault === true ? h(C.Badge, { tone: 'info' }, t('meta.yes')) : '—') },
-                { key: 'source', label: t('meta.presetSource'), render: (row) => (row.composition && row.composition.available === true ? `${row.composition.rowCount} ${t('meta.rowsUnit')}` : String((row.composition && row.composition.reason) || t('common.unavailable'))) },
-                { key: 'model', label: t('meta.presetModel'), render: (row) => modelText(row.model, t) },
-                { key: 'tools', label: t('meta.presetTools'), render: (row) => (row.tools && row.tools.available === true ? `${t('meta.presetToolsVisible')} ${row.tools.visible}${row.tools.conditional === null ? '' : ` · ${t('meta.presetToolsConditional')} ${row.tools.conditional}`}` : String(t('common.unavailable'))) },
-                { key: 'sessions', label: t('meta.presetSessions'), align: 'right', render: (row) => String(blockValue(row.sessions)) },
-                { key: 'broken', label: t('meta.presetBroken'), render: (row) => (row.broken ? h(C.Badge, { tone: 'danger', title: String(row.broken) }, t('meta.broken')) : '—') },
-              ],
-              rows: items,
-              rowKey: 'id',
-            }),
+          ? h(C.Empty, { title: t('meta.noPresets'), hint: t('meta.noPresetsHint'), icon: 'inbox', action: h(C.Btn, { onClick: state.reload }, t('common.retry')) })
+          : h(
+              'div',
+              { className: 'acc-list' },
+              items.map((row) =>
+                h(
+                  'button',
+                  {
+                    key: String(row.id),
+                    type: 'button',
+                    className: 'acc-list-item',
+                    'aria-haspopup': 'dialog',
+                    'aria-label': `${t('meta.openPreset')}: ${String(row.name || row.id)}`,
+                    title: t('meta.openPreset'),
+                    onClick: () => setSelected(String(row.id)),
+                    style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' },
+                  },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px' } },
+                    h('span', { 'aria-hidden': 'true' }, '▸'),
+                    h('strong', { style: { minWidth: 0, ...CLAMP_STYLE } }, String(row.name || row.id)),
+                    row.isDefault === true ? h(C.Badge, { tone: 'info' }, t('meta.defaultBadge')) : null,
+                    row.broken ? h(C.Badge, { tone: 'danger', title: String(row.broken) }, t('meta.broken')) : null,
+                    h('span', { className: 'acc-grow' }),
+                    h('span', { className: 'acc-mono', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '110px' }, title: String(row.id) }, String(row.id)),
+                  ),
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
+                    h(
+                      'span',
+                      { className: 'acc-muted' },
+                      row.composition && row.composition.available === true
+                        ? `${t('meta.presetSource')} ${row.composition.rowCount} ${t('meta.rowsUnit')}`
+                        : `${t('meta.presetSource')} ${t('common.unavailable')}`,
+                    ),
+                    h('span', { className: 'acc-muted', style: { ...CLAMP_STYLE } }, `${t('meta.presetModel')} ${modelText(row.model, t)}`),
+                    h(
+                      'span',
+                      { className: 'acc-muted' },
+                      `${t('meta.presetTools')} ${row.tools && row.tools.available === true ? String(row.tools.visible) : t('common.unavailable')} · ${t('meta.presetSessions')} ${String(blockValue(row.sessions))}`,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         h(C.Truncated, { truncated: data.truncated === true, label: `${t('meta.presetsTruncated')} ${data.total}` }),
-        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted' }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
+        Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted', style: { margin: 0, paddingLeft: '18px', fontSize: '11px' } }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
       ),
       selected.length > 0 ? h(PresetDetailModal, { t, presetId: selected, onClose: () => setSelected('') }) : null,
     )
@@ -3891,63 +4932,63 @@ ACC.addI18n({
     const [exported, setExported] = ACC.useState(null)
     const [error, setError] = ACC.useState(null)
     const [busy, setBusy] = ACC.useState(false)
-    const [open, setOpen] = ACC.useState(false)
+    const [openRaw, setOpenRaw] = ACC.useState(false)
+    const [downloaded, setDownloaded] = ACC.useState(false)
+    const download = useDownload()
 
     const generate = () => {
       setBusy(true)
       setError(null)
       ACC.api('meta.export', {})
-        .then((value) => {
-          setExported(value)
-          setOpen(true)
-        })
+        .then((value) => setExported(value))
         .catch((failure) => setError(failure))
         .finally(() => setBusy(false))
     }
 
     const text = exported === null ? '' : JSON.stringify(exported, null, 2)
+    const presetCount = exported !== null && Array.isArray(exported.presets) ? exported.presets.length : 0
+    const agentCount = exported !== null && Array.isArray(exported.agents) ? exported.agents.length : 0
     return h(
       'div',
       { style: STACK_STYLE },
       h(
         C.Card,
         { title: t('meta.exportTitle'), subtitle: t('meta.exportHint') },
+        /* Stated before the button is pressed, not after. */
         h(C.Notice, { tone: 'info' }, t('meta.exportRedaction')),
         h(
           C.Toolbar,
           null,
-          h(C.Btn, { tone: 'primary', onClick: generate, disabled: busy }, busy ? t('common.loading') : t('meta.exportGenerate')),
-          exported === null ? null : h(C.Btn, { onClick: () => setOpen(true) }, t('meta.exportReopen')),
-          exported === null ? null : h(C.Btn, { onClick: () => downloadText(text, 'dcc-config-export.json') }, t('meta.exportDownload')),
+          h(C.Btn, { tone: 'primary', onClick: generate, disabled: busy, icon: 'check' }, busy ? t('meta.exportGenerating') : t('meta.exportGenerate')),
+          exported === null ? null : h(C.Btn, { onClick: () => { download({ filename: 'dcc-config-export.json', text }); setDownloaded(true) }, icon: 'check' }, downloaded ? t('meta.downloaded') : t('meta.exportDownload')),
+          exported === null ? null : h(CopyButton, { text, t, label: t('meta.exportCopy') }),
+          exported === null ? null : h(C.Btn, { tone: 'ghost', onClick: generate, disabled: busy }, t('common.refresh')),
         ),
-        error === null ? null : h(C.ErrorBox, { error, label: t('meta.exportFailed') }),
-        exported === null ? h(C.Empty, { title: t('meta.exportEmpty'), hint: t('meta.exportEmptyHint') }) : null,
-      ),
-      open && exported !== null
-        ? h(
-            C.Modal,
-            { title: t('meta.exportTitle'), onClose: () => setOpen(false) },
-            h(C.Notice, { tone: 'info' }, t('meta.exportRedaction')),
-            Array.isArray(exported.warnings) && exported.warnings.length > 0 ? h(C.Notice, { tone: 'warn' }, exported.warnings.join(' · ')) : null,
-            exported.truncated === true ? h(C.Notice, { tone: 'warn' }, String(exported.truncationReason || t('meta.exportTruncated'))) : null,
-            h(C.KeyValues, {
-              items: [
-                { label: t('meta.exportSchemaVersion'), value: String(exported.schemaVersion) },
-                { label: t('meta.exportedAt'), value: String(exported.exportedAt) },
-                { label: t('meta.exportBytes'), value: ACC.fmt.bytes(utf8Bytes(text)) },
-                { label: t('meta.exportPresets'), value: Array.isArray(exported.presets) ? String(exported.presets.length) : '0' },
-                { label: t('meta.exportAgents'), value: Array.isArray(exported.agents) ? String(exported.agents.length) : '0' },
-              ],
-            }),
-            h(C.Code, { text }),
-            h(
-              C.Toolbar,
-              null,
-              h(C.Btn, { onClick: () => downloadText(text, 'dcc-config-export.json') }, t('meta.exportDownload')),
-              h(C.Btn, { tone: 'ghost', onClick: () => setOpen(false) }, t('common.close')),
+        error === null ? null : h(C.ErrorBox, { error, label: t('meta.exportFailed'), onRetry: generate }),
+        exported === null
+          ? h(C.Empty, { title: t('meta.exportEmpty'), hint: t('meta.exportEmptyHint'), icon: 'check', action: h(C.Btn, { tone: 'primary', onClick: generate }, t('meta.exportGenerate')) })
+          : h(
+              'div',
+              { style: STACK_STYLE, 'aria-live': 'polite' },
+              h(C.Notice, { tone: 'success' }, t('meta.exportGenerated', { presets: presetCount, agents: agentCount, bytes: ACC.fmt.bytes(utf8Bytes(text)) })),
+              Array.isArray(exported.warnings) && exported.warnings.length > 0 ? h(C.Notice, { tone: 'warn' }, exported.warnings.join(' · ')) : null,
+              exported.truncated === true ? h(C.Notice, { tone: 'warn' }, String(exported.truncationReason || t('meta.exportTruncated'))) : null,
+              h(C.KeyValues, {
+                items: [
+                  { label: t('meta.exportSchemaVersion'), value: String(exported.schemaVersion) },
+                  { label: t('meta.exportedAt'), value: ACC.fmt.dateTime(exported.exportedAt) },
+                  { label: t('meta.exportBytes'), value: ACC.fmt.bytes(utf8Bytes(text)) },
+                  { label: t('meta.exportPresets'), value: String(presetCount) },
+                  { label: t('meta.exportAgents'), value: String(agentCount) },
+                ],
+              }),
+              h(
+                Disclosure,
+                { open: openRaw, onToggle: () => setOpenRaw((value) => !value), label: t('meta.exportShowJson') },
+                h(C.Code, { text }),
+              ),
             ),
-          )
-        : null,
+      ),
     )
   }
 
@@ -3960,20 +5001,28 @@ ACC.addI18n({
     const [busy, setBusy] = ACC.useState(false)
     const [confirmOpen, setConfirmOpen] = ACC.useState(false)
     const [applied, setApplied] = ACC.useState(null)
+    const [openRaw, setOpenRaw] = ACC.useState(false)
+    const textRef = ACC.useRef(null)
+
+    const parse = () => {
+      try {
+        return { document: JSON.parse(text) }
+      } catch (parseError) {
+        return { error: Object.assign(new Error(String(parseError.message || parseError)), { code: 'invalid_json' }) }
+      }
+    }
 
     const runPreview = () => {
       setError(null)
       setApplied(null)
-      let parsed
-      try {
-        parsed = JSON.parse(text)
-      } catch (parseError) {
+      const parsed = parse()
+      if (parsed.error) {
         setPreview(null)
-        setError(Object.assign(new Error(String(parseError.message || parseError)), { code: 'invalid_json' }))
+        setError(parsed.error)
         return
       }
       setBusy(true)
-      ACC.api('meta.importPreview', { document: parsed })
+      ACC.api('meta.importPreview', { document: parsed.document })
         .then((value) => setPreview(value))
         .catch((failure) => {
           setPreview(null)
@@ -3986,19 +5035,26 @@ ACC.addI18n({
       setConfirmOpen(false)
       setBusy(true)
       setError(null)
-      let parsed
-      try {
-        parsed = JSON.parse(text)
-      } catch (parseError) {
+      const parsed = parse()
+      if (parsed.error) {
         setBusy(false)
-        setError(Object.assign(new Error(String(parseError.message || parseError)), { code: 'invalid_json' }))
+        setError(parsed.error)
         return
       }
-      ACC.api('meta.importApply', { document: parsed, confirm: true })
+      ACC.api('meta.importApply', { document: parsed.document, confirm: true })
         .then((value) => setApplied(value))
         .catch((failure) => setError(failure))
         .finally(() => setBusy(false))
     }
+
+    const writeRows = preview === null ? [] : writeabilityRows(preview.writeability, t)
+    const blocked = writeRows.filter((row) => !row.available)
+    const canApply = preview !== null && preview.applySupported && preview.applySupported.pluginState === true
+    const diff = preview === null ? {} : preview.diff || {}
+    const changedPresets = diff.presets && Array.isArray(diff.presets.modified) ? diff.presets.modified : []
+    const addedPresets = diff.presets && Array.isArray(diff.presets.added) ? diff.presets.added : []
+    const removedPresets = diff.presets && Array.isArray(diff.presets.removed) ? diff.presets.removed : []
+    const models = diff.models && diff.models.changed === true ? diff.models : null
 
     return h(
       'div',
@@ -4007,56 +5063,122 @@ ACC.addI18n({
         C.Card,
         { title: t('meta.importTitle'), subtitle: t('meta.importHint') },
         h(C.Notice, { tone: 'warn' }, t('meta.importLimits')),
-        h('textarea', {
-          className: 'acc-code',
-          style: TEXTAREA_STYLE,
-          value: text,
-          placeholder: t('meta.importPlaceholder'),
-          onChange: (event) => setText(event.target.value),
-          'aria-label': t('meta.importDocument'),
-        }),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-meta-import' }, t('meta.importDocument')),
+          h('textarea', {
+            id: 'acc-meta-import',
+            ref: textRef,
+            className: 'acc-textarea',
+            value: text,
+            placeholder: t('meta.importPlaceholder'),
+            onChange: (event) => setText(event.target.value),
+            'aria-invalid': error !== null && error.code === 'invalid_json' ? 'true' : undefined,
+            'aria-describedby': 'acc-meta-import-hint',
+            spellCheck: false,
+          }),
+          h('span', { id: 'acc-meta-import-hint', className: 'acc-muted', style: { fontSize: '11px' } }, t('meta.importBytesHint', { bytes: ACC.fmt.bytes(utf8Bytes(text)) })),
+        ),
         h(
           C.Toolbar,
           null,
-          h(C.Btn, { tone: 'primary', onClick: runPreview, disabled: busy || text.trim().length === 0 }, busy ? t('common.loading') : t('meta.importPreview')),
-          text.length === 0 ? null : h(C.Btn, { tone: 'ghost', onClick: () => { setText(''); setPreview(null); setError(null); setApplied(null) } }, t('meta.importClear')),
+          h(C.Btn, { tone: 'primary', onClick: runPreview, disabled: busy || text.trim().length === 0, icon: 'check' }, busy ? t('common.loading') : t('meta.importPreview')),
+          text.length === 0
+            ? null
+            : h(C.Btn, { tone: 'ghost', onClick: () => { setText(''); setPreview(null); setError(null); setApplied(null) } }, t('meta.importClear')),
         ),
-        error === null ? null : h(C.ErrorBox, { error, label: t('meta.importParseFailed') }),
+        error === null ? null : h(C.ErrorBox, { error, label: error.code === 'invalid_json' ? t('meta.importParseFailed') : t('meta.loadFailed'), onRetry: error.code === 'invalid_json' ? undefined : runPreview }),
       ),
       preview === null
         ? null
         : h(
             C.Card,
-            { title: t('meta.importDiffTitle') },
+            { title: t('meta.importDiffTitle'), subtitle: t('meta.importDiffHint') },
             h(C.KeyValues, {
               items: [
-                { label: t('meta.exportSchemaVersion'), value: String(preview.documentSummary ? preview.documentSummary.schemaVersion : '') },
-                { label: t('meta.exportedAt'), value: String((preview.documentSummary && preview.documentSummary.exportedAt) || '—') },
-                { label: t('meta.exportPresets'), value: String(preview.documentSummary ? preview.documentSummary.presetCount : 0) },
-                { label: t('meta.exportAgents'), value: String(preview.documentSummary ? preview.documentSummary.agentCount : 0) },
-                { label: t('meta.importUnchanged'), value: String(preview.diff && preview.diff.presets ? preview.diff.presets.unchanged : '—') },
+                {
+                  label: t('meta.importSummary'),
+                  value: t('meta.importSummaryValue', {
+                    added: addedPresets.length,
+                    removed: removedPresets.length,
+                    changed: changedPresets.length,
+                    unchanged: String(diff.presets && diff.presets.unchanged !== undefined ? diff.presets.unchanged : '—'),
+                  }),
+                },
+                { label: t('meta.exportSchemaVersion'), value: String(preview.documentSummary ? preview.documentSummary.schemaVersion : '—') },
+                { label: t('meta.exportedAt'), value: preview.documentSummary && preview.documentSummary.exportedAt ? ACC.fmt.dateTime(preview.documentSummary.exportedAt) : '—' },
+                { label: t('meta.importModels'), value: models === null ? t('meta.importUnchangedValue') : t('meta.importChangedValue') },
               ],
             }),
-            h(C.Notice, { tone: 'info' }, t('meta.importDiffHint')),
-            h(C.Code, { text: unifiedDiffText(preview, t) }),
-            h('h4', { className: 'acc-card-title' }, t('meta.importWriteability')),
-            h(C.Table, {
-              columns: [
-                { key: 'target', label: t('meta.importTargetSection') },
-                { key: 'status', label: t('meta.importStatus') },
-                { key: 'reason', label: t('common.reason') },
-                { key: 'hint', label: t('common.detail') },
-              ],
-              rows: writeabilityRows(preview.writeability, t),
-              rowKey: 'key',
-            }),
-            preview.writeability && preview.writeability.hostPresets && preview.writeability.hostPresets.available === false
-              ? h(C.Notice, { tone: 'danger' }, `${t('meta.importBlockedNotice')} ${String(preview.writeability.hostPresets.reason || '')}`)
+            addedPresets.length > 0
+              ? h(
+                  'div',
+                  { className: 'acc-row', style: { gap: '6px' } },
+                  h(C.Badge, { tone: 'success' }, t('meta.importAdded')),
+                  addedPresets.map((entry) => h(C.Badge, { key: String(entry.id), tone: 'success', title: String(entry.id) }, String(entry.name || entry.id))),
+                )
               : null,
+            removedPresets.length > 0
+              ? h(
+                  'div',
+                  { className: 'acc-row', style: { gap: '6px' } },
+                  h(C.Badge, { tone: 'danger' }, t('meta.importRemoved')),
+                  removedPresets.map((entry) => h(C.Badge, { key: String(entry.id), tone: 'danger', title: String(entry.id) }, String(entry.name || entry.id))),
+                )
+              : null,
+            changedPresets.length === 0 && models === null && addedPresets.length === 0 && removedPresets.length === 0
+              ? h(C.Notice, { tone: 'success' }, t('meta.importDiffEmpty'))
+              : h(
+                  'div',
+                  { style: STACK_STYLE },
+                  changedPresets.length > 0 ? h('h4', { className: 'acc-section-title' }, t('meta.importModifiedTitle', { count: changedPresets.length })) : null,
+                  changedPresets.map((entry) => h(PresetDiff, { key: String(entry.id), entry, t })),
+                  models === null
+                    ? null
+                    : h(
+                        'div',
+                        { style: STACK_STYLE },
+                        h('h4', { className: 'acc-section-title' }, t('meta.importModels')),
+                        h(
+                          'div',
+                          { className: 'acc-grid-2' },
+                          h('div', { style: DIFF_PANEL_STYLE }, h('div', { className: 'acc-section-title' }, t('meta.diffCurrent')), (models.fields || []).filter((field) => field.changed).map((field) => diffField(field.field, field.current, t))),
+                          h('div', { style: DIFF_PANEL_STYLE }, h('div', { className: 'acc-section-title' }, t('meta.diffTarget')), (models.fields || []).filter((field) => field.changed).map((field) => diffField(field.field, field.target, t))),
+                        ),
+                      ),
+                ),
+            h(
+              Disclosure,
+              { open: openRaw, onToggle: () => setOpenRaw((value) => !value), label: t('meta.importRawDiffToggle') },
+              h(C.Code, { text: rawDiffLines(preview, t) }),
+            ),
+            h('h4', { className: 'acc-section-title' }, t('meta.importWriteability')),
+            blocked.length > 0
+              ? h(C.Notice, { tone: 'danger' }, h('div', null, h('strong', null, t('meta.blockedTitle'))), h('div', null, t('meta.blockedBody')))
+              : null,
+            h(
+              'div',
+              { className: 'acc-list' },
+              writeRows.map((row) =>
+                h(
+                  'div',
+                  { key: row.key, className: 'acc-list-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '2px', cursor: 'default' } },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px' } },
+                    h('strong', { style: { fontSize: '12px' } }, row.target),
+                    h(C.Badge, { tone: row.available ? 'success' : row.code === 'not_applied' ? 'warn' : 'danger' }, row.available ? t('meta.importWritable') : row.code === 'not_applied' ? t('meta.importNotApplied') : t('meta.importBlocked')),
+                  ),
+                  row.reason ? h('span', { className: 'acc-muted', style: { fontSize: '11px', wordBreak: 'break-word' } }, row.reason) : null,
+                  row.hint ? h('span', { className: 'acc-muted', style: { fontSize: '11px', wordBreak: 'break-word' } }, row.hint) : null,
+                ),
+              ),
+            ),
             h(
               C.Toolbar,
               null,
-              h(C.Btn, { tone: 'primary', onClick: () => setConfirmOpen(true), disabled: busy || !(preview.applySupported && preview.applySupported.pluginState === true) }, t('meta.importApply')),
+              h(C.Btn, { tone: 'primary', onClick: () => setConfirmOpen(true), disabled: busy || !canApply, icon: 'check' }, t('meta.importApply')),
             ),
             h(C.Notice, { tone: 'info' }, t('meta.importApplyHint')),
           ),
@@ -4082,56 +5204,109 @@ ACC.addI18n({
       confirmOpen
         ? h(
             C.Modal,
-            { title: t('meta.importConfirmTitle'), onClose: () => setConfirmOpen(false) },
+            {
+              title: t('meta.importConfirmTitle'),
+              onClose: () => setConfirmOpen(false),
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: () => setConfirmOpen(false) }, t('common.cancel')),
+                h(C.Btn, { tone: 'primary', onClick: runApply }, t('meta.importApplyCta')),
+              ),
+            },
             h(C.Notice, { tone: 'warn' }, t('meta.importConfirmBody')),
-            h(C.Notice, { tone: 'danger' }, t('meta.importBlockedNotice')),
-            h(
-              C.Toolbar,
-              null,
-              h(C.Btn, { tone: 'primary', onClick: runApply }, t('common.confirm')),
-              h(C.Btn, { tone: 'ghost', onClick: () => setConfirmOpen(false) }, t('common.cancel')),
-            ),
+            h(C.Notice, { tone: 'danger' }, h('div', null, h('strong', null, t('meta.blockedTitle')), h('div', null, t('meta.blockedBody')))),
+            h(C.Notice, { tone: 'info' }, t('meta.importRollbackHint')),
           )
         : null,
     )
   }
 
-  /** @param {{ t: Function }} props */
+  /** @param {{ t: Function, navigate: Function }} props */
   function MetaPage(props) {
     const t = props.t
     const [tab, setTab] = ACC.useState('agents')
+    const tabRefs = ACC.useRef({})
+    const move = (delta) => {
+      const index = TABS.findIndex((entry) => entry.id === tab)
+      const next = TABS[(index + delta + TABS.length) % TABS.length]
+      setTab(next.id)
+      const node = tabRefs.current[next.id]
+      if (node && typeof node.focus === 'function') node.focus()
+    }
     return h(
       'div',
       { style: PAGE_STYLE },
       h(
-        C.Toolbar,
-        null,
-        TABS.map((entry) => h(C.Btn, { key: entry.id, tone: tab === entry.id ? 'primary' : 'default', onClick: () => setTab(entry.id) }, t(entry.key))),
+        'div',
+        { className: 'acc-tabs', role: 'tablist', 'aria-label': t('meta.tabsLabel') },
+        TABS.map((entry) =>
+          h(
+            'button',
+            {
+              key: entry.id,
+              ref: (node) => { tabRefs.current[entry.id] = node },
+              type: 'button',
+              role: 'tab',
+              id: `acc-meta-tab-${entry.id}`,
+              'aria-selected': tab === entry.id,
+              'aria-controls': `acc-meta-panel-${entry.id}`,
+              tabIndex: tab === entry.id ? 0 : -1,
+              className: `acc-tab${tab === entry.id ? ' is-active' : ''}`,
+              onClick: () => setTab(entry.id),
+              onKeyDown: (event) => {
+                if (event.key === 'ArrowRight') { event.preventDefault(); move(1) }
+                else if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1) }
+                else if (event.key === 'Home') { event.preventDefault(); setTab(TABS[0].id) }
+                else if (event.key === 'End') { event.preventDefault(); setTab(TABS[TABS.length - 1].id) }
+              },
+            },
+            t(entry.key),
+          ),
+        ),
       ),
-      tab === 'agents'
-        ? h(AgentsView, { t })
-        : tab === 'presets'
-          ? h(PresetsView, { t })
-          : tab === 'export'
-            ? h(ExportView, { t })
-            : h(ImportView, { t }),
+      h(
+        'div',
+        { role: 'tabpanel', id: `acc-meta-panel-${tab}`, 'aria-labelledby': `acc-meta-tab-${tab}` },
+        tab === 'agents'
+          ? h(AgentsView, { t })
+          : tab === 'presets'
+            ? h(PresetsView, { t })
+            : tab === 'export'
+              ? h(ExportView, { t })
+              : h(ImportView, { t }),
+      ),
     )
   }
 
   ACC.registerPage({
     id: 'meta',
     titleKey: 'nav.meta',
-    order: 50,
+    order: 60,
     render: (props) => h(MetaPage, props),
   })
 })()
 ;
 
 /* ---- pages/overview.js ---- */
-/* Overview page — the reference implementation every other page copies.
- * It shows environment facts, one number per data source with an explicit
- * "unavailable + reason" state, and shortcut cards that navigate internally. */
+/* Overview page — the front door of the console.
+ *
+ * Information hierarchy, top to bottom:
+ *   1. "Needs attention" strip (only when a module reports a real problem).
+ *   2. Environment facts (identity of the running host).
+ *   3. Key counts — each card is a button that opens the owning page; a count
+ *      that cannot be read shows the reason, never a fabricated 0.
+ *   4. Module status table — one row per module, with the exact detail and a
+ *      button that opens that module's page.
+ *
+ * Layout only lives here: the settings column already scrolls, so the page
+ * never claims height/overflow. */
 (function overviewPage() {
+  /** Root rhythm: vertical only (the host owns padding and scrolling). */
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '16px', padding: '8px 0' }
+  const STAT_HINT_STYLE = { color: 'var(--dsw-alias-label-tertiary)', font: '12px/16px var(--dsw-font-family, sans-serif)' }
+  const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }
+
   /**
    * @param {unknown} source
    * @param {(key: string, values?: Record<string, string | number>) => string} t
@@ -4144,80 +5319,272 @@ ACC.addI18n({
     return String(t('common.unavailable'))
   }
 
+  /** @param {string} state @param {Function} t */
+  function stateLabel(state, t) {
+    const key =
+      state === 'FULL' ? 'common.stateFull'
+        : state === 'PARTIAL' ? 'common.statePartial'
+          : state === 'ALTERNATIVE' ? 'common.stateAlternative'
+            : state === 'BLOCKED' ? 'common.stateBlocked'
+              : state === 'DEFERRED' ? 'common.stateDeferred'
+                : 'common.stateUnknown'
+    return `${String(state)} · ${t(key)}`
+  }
+
+  /** @param {string} state */
+  function stateTone(state) {
+    if (state === 'FULL') return 'success'
+    if (state === 'BLOCKED') return 'danger'
+    if (state === 'PARTIAL' || state === 'ALTERNATIVE' || state === 'DEFERRED') return 'warn'
+    return 'neutral'
+  }
+
   /**
-   * @param {{ label: string, source: unknown, onOpen?: Function, t: Function }} props
+   * One clickable number. Unavailable sources show the reason instead of 0 and
+   * the button still opens the owning page (which shows the full explanation).
+   * @param {{ label: string, source: unknown, page?: string, pageTitle?: string, onOpen: Function, t: Function }} props
    */
   function StatCard(props) {
     const source = /** @type {Record<string, unknown> | null} */ (props.source)
-    const available = source !== null && source.available === true
+    const available = source !== null && typeof source === 'object' && source.available === true
+    const reason = source !== null && typeof source === 'object' ? String(source.reason || '') : ''
+    const hint = source !== null && typeof source === 'object' ? String(source.hint || '') : ''
+    const value = countText(source, props.t)
+    const openLabel = props.pageTitle ? props.t('overview.openPage', { page: props.pageTitle }) : undefined
     return h(
       'button',
       {
         type: 'button',
         className: `acc-card acc-stat${available ? '' : ' acc-stat-unavailable'}`,
         onClick: props.onOpen,
-        title: available ? undefined : String((source && (source.hint || source.reason)) || ''),
+        title: available ? openLabel : `${reason}${hint ? ` · ${hint}` : ''}`,
+        'aria-label': `${props.label}：${value}${available ? '' : `（${props.t('common.unavailable')}: ${reason}）`}${openLabel ? ` — ${openLabel}` : ''}`,
       },
       h('span', { className: 'acc-stat-label' }, props.label),
-      h('span', { className: 'acc-stat-value' }, countText(source, props.t)),
-      available ? null : h('span', { className: 'acc-stat-reason' }, String((source && source.reason) || props.t('common.unavailable'))),
+      h('span', { className: 'acc-stat-value' }, value),
+      available
+        ? h('span', { style: STAT_HINT_STYLE }, openLabel || '')
+        : h('span', { className: 'acc-stat-reason', title: reason }, reason || props.t('common.unavailable')),
     )
   }
 
-  /** @param {{ summary: any, t: Function, navigate: Function }} props */
-  function OverviewBody(props) {
+  /** Small badge row used for the state distribution. @param {{ counts: Record<string, number>, t: Function }} props */
+  function StateSummary(props) {
+    const order = ['FULL', 'PARTIAL', 'ALTERNATIVE', 'DEFERRED', 'BLOCKED', 'UNKNOWN']
+    const entries = order.filter((state) => (props.counts[state] || 0) > 0)
+    if (entries.length === 0) return null
+    return h(
+      'div',
+      { className: 'acc-row', 'aria-label': props.t('overview.modulesSummary') },
+      entries.map((state) =>
+        h(C.Badge, { key: state, tone: stateTone(state), title: stateLabel(state, props.t) }, `${state} × ${props.counts[state]}`),
+      ),
+    )
+  }
+
+  /**
+   * "Needs attention" row: diagnostics errors/warnings and instruction-file
+   * issues, each linking to the page that owns the fix. Renders nothing when
+   * everything is clean, so the strip never becomes decoration.
+   * @param {{ summary: any, t: Function, navigate: Function }} props
+   */
+  function AttentionStrip(props) {
     const { summary, t, navigate } = props
+    const diagnostics = summary.diagnostics && summary.diagnostics.available === true ? summary.diagnostics : null
+    const agents = summary.agents && summary.agents.available === true ? summary.agents : null
+    const usage = summary.usageToday && summary.usageToday.available === true ? summary.usageToday : null
+    const problems = []
+    if (diagnostics !== null && (diagnostics.error > 0 || diagnostics.warn > 0)) {
+      problems.push(
+        h(
+          'div',
+          { key: 'diag', className: 'acc-row' },
+          h(C.Badge, { tone: diagnostics.error > 0 ? 'danger' : 'warn' }, t('overview.attentionDiagnostics', { errors: diagnostics.error, warnings: diagnostics.warn })),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('overview.viewDiagnostics')),
+        ),
+      )
+    }
+    const issueErrors = agents !== null && agents.issues ? agents.issues.error : 0
+    const issueWarnings = agents !== null && agents.issues ? agents.issues.warn : 0
+    if (issueErrors > 0 || issueWarnings > 0) {
+      problems.push(
+        h(
+          'div',
+          { key: 'agents', className: 'acc-row' },
+          h(C.Badge, { tone: issueErrors > 0 ? 'danger' : 'warn' }, t('overview.attentionAgents', { errors: issueErrors, warnings: issueWarnings })),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('agents') }, t('overview.viewAgents')),
+        ),
+      )
+    }
+    if (usage !== null && usage.enabled === false) {
+      problems.push(
+        h(
+          'div',
+          { key: 'usage', className: 'acc-row' },
+          h(C.Badge, { tone: 'warn' }, t('overview.attentionUsageOff')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('usage') }, t('overview.viewUsage')),
+        ),
+      )
+    }
+    if (problems.length === 0) return null
+    return h(C.Notice, { tone: 'warn' }, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, problems))
+  }
+
+  /** @param {{ summary: any, t: Function, navigate: Function, reload: Function }} props */
+  function OverviewBody(props) {
+    const { summary, t, navigate, reload } = props
     const environment = summary.environment || {}
     const counts = summary.counts || {}
     const usage = summary.usageToday || {}
+    const agents = summary.agents && summary.agents.available === true ? summary.agents : null
     const modules = Array.isArray(summary.modules) ? summary.modules : []
     const capabilities = summary.capabilities || { present: 0, total: 0, missing: [] }
+    const missing = Array.isArray(capabilities.missing) ? capabilities.missing : []
+    const stateCounts = {}
+    for (const entry of modules) stateCounts[entry.state] = (stateCounts[entry.state] || 0) + 1
+    const capabilityRatio = capabilities.total > 0 ? capabilities.present / capabilities.total : 0
+    const instructions = agents === null
+      ? { available: false, reason: /** @type {any} */ (summary.agents || {}).reason }
+      : { available: true, value: agents.files ? agents.files.total : 0 }
+    const generatedAt = summary.generatedAt ? ACC.fmt.dateTime(summary.generatedAt) : ''
+
+    const statCards = [
+      { key: 'sessions', label: t('overview.sessions'), source: counts.sessions, page: 'sessions' },
+      { key: 'tools', label: t('overview.tools'), source: counts.tools, page: 'tools' },
+      { key: 'presets', label: t('overview.presets'), source: counts.presets, page: 'meta' },
+      {
+        key: 'calls',
+        label: t('overview.todayCalls'),
+        source: usage && usage.available === true ? { available: true, value: usage.calls } : usage,
+        page: 'usage',
+      },
+      { key: 'backups', label: t('overview.backups'), source: summary.counters && summary.counters.backups, page: 'agents' },
+      { key: 'instructions', label: t('overview.instructions'), source: instructions, page: 'agents' },
+    ]
 
     return h(
       'div',
-      { className: 'acc-content-inner' },
+      { style: PAGE_STYLE },
+      h(AttentionStrip, { summary, t, navigate }),
       h(
         C.Card,
-        { title: t('overview.environment') },
+        {
+          title: t('overview.environment'),
+          subtitle: `${String(environment.platform || '')} · Node ${String(environment.node || '')}`,
+          actions: [
+            generatedAt ? h('span', { key: 'at', className: 'acc-muted' }, t('overview.generatedAt', { time: generatedAt })) : null,
+            h(C.Btn, { key: 'refresh', onClick: reload, title: t('common.refresh') }, t('common.refresh')),
+          ],
+        },
         h(C.KeyValues, {
           items: [
             { label: t('overview.pluginVersion'), value: String(summary.pluginVersion || '') },
-            { label: t('overview.dshVersion'), value: environment.dshVersion ? String(environment.dshVersion) : String(environment.dshVersionReason || t('common.unknown')) },
+            {
+              label: t('overview.dshVersion'),
+              value: environment.dshVersion
+                ? String(environment.dshVersion)
+                : h('span', { title: String(environment.dshVersionReason || '') }, String(t('common.unknown'))),
+            },
             { label: t('overview.node'), value: String(environment.node || '') },
             { label: t('overview.platform'), value: String(environment.platform || '') },
             { label: t('overview.profile'), value: environment.profile ? String(environment.profile) : t('common.unknown') },
             { label: t('overview.cwd'), value: h('span', { className: 'acc-mono' }, String(environment.cwd || '')) },
             { label: t('overview.storage'), value: h('span', { className: 'acc-mono' }, String(environment.storageRoot || '')) },
-            { label: t('overview.capabilities'), value: `${capabilities.present}/${capabilities.total}${capabilities.missing.length > 0 ? `（${t('overview.missing')}: ${capabilities.missing.join(', ')}）` : ''}` },
+            {
+              label: t('overview.capabilities'),
+              value: h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                h(
+                  'span',
+                  { title: missing.length > 0 ? `${t('overview.missing')}: ${missing.join(', ')}` : t('common.none') },
+                  t('overview.capabilitiesValue', { present: capabilities.present, total: capabilities.total }),
+                ),
+                h(
+                  'div',
+                  {
+                    className: 'acc-bar',
+                    role: 'img',
+                    'aria-label': t('overview.capabilitiesValue', { present: capabilities.present, total: capabilities.total }),
+                    style: { maxWidth: '240px' },
+                  },
+                  h('div', { className: 'acc-bar-fill', style: { width: `${Math.round(capabilityRatio * 100)}%` } }),
+                ),
+              ),
+            },
+            {
+              label: t('overview.missing'),
+              value: missing.length === 0 ? t('common.none') : h('span', { className: 'acc-mono', title: missing.join(', ') }, missing.join(', ')),
+            },
           ],
         }),
       ),
       h(
-        'div',
-        { className: 'acc-stat-grid' },
-        h(StatCard, { label: t('overview.sessions'), source: counts.sessions, onOpen: () => navigate('sessions'), t }),
-        h(StatCard, { label: t('overview.tools'), source: counts.tools, onOpen: () => navigate('tools'), t }),
-        h(StatCard, { label: t('overview.presets'), source: counts.presets, onOpen: () => navigate('meta'), t }),
-        h(StatCard, {
-          label: t('overview.todayCalls'),
-          source: usage && usage.available === true ? { available: true, value: usage.calls } : usage,
-          onOpen: () => navigate('usage'),
-          t,
-        }),
-        h(StatCard, { label: t('overview.backups'), source: summary.counters && summary.counters.backups, onOpen: () => navigate('agents'), t }),
+        'section',
+        { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, 'aria-label': t('overview.countsGroup') },
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h('h3', { className: 'acc-section-title' }, t('overview.countsGroup')),
+          h('span', { className: 'acc-muted' }, t('overview.countsHint')),
+        ),
+        h(
+          'div',
+          { className: 'acc-stat-grid' },
+          statCards.map((card) =>
+            h(StatCard, {
+              key: card.key,
+              label: card.label,
+              source: card.source,
+              pageTitle: t(`nav.${card.page}`),
+              onOpen: () => navigate(card.page),
+              t,
+            }),
+          ),
+        ),
       ),
       h(
         C.Card,
-        { title: t('overview.modules'), subtitle: t('overview.modulesHint') },
+        {
+          title: t('overview.modules'),
+          subtitle: t('overview.modulesHint'),
+          actions: h(StateSummary, { counts: stateCounts, t }),
+        },
+        /* Three columns only: the settings column is ~360px wide, so the method
+         * count and the state detail ride along as a second line instead of
+         * forcing a horizontal scrollbar. */
         h(C.Table, {
           columns: [
-            { key: 'id', label: t('overview.module'), render: (row) => t(row.titleKey) },
-            { key: 'state', label: t('overview.state'), render: (row) => h(C.Badge, { tone: row.state === 'FULL' ? 'success' : row.state === 'BLOCKED' ? 'danger' : 'warn', title: row.detail }, row.state) },
-            { key: 'methods', label: t('overview.methods'), align: 'right', render: (row) => String(row.methodCount) },
-            { key: 'detail', label: t('common.detail'), render: (row) => (row.detail ? String(row.detail) : '—') },
+            {
+              key: 'id',
+              label: t('overview.module'),
+              render: (row) =>
+                h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
+                  h('span', null, t(row.titleKey)),
+                  h(
+                    'span',
+                    { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.detail || '') },
+                    `${t('overview.methodsValue', { count: row.methodCount })}${row.detail ? ` · ${String(row.detail)}` : ''}`,
+                  ),
+                ),
+            },
+            {
+              key: 'state',
+              label: t('overview.state'),
+              render: (row) => h(C.Badge, { tone: stateTone(row.state), title: String(row.detail || '') }, stateLabel(row.state, t)),
+            },
+            {
+              key: 'open',
+              label: '',
+              align: 'right',
+              render: (row) => h(C.Btn, { tone: 'ghost', onClick: () => navigate(row.id), title: t('overview.openPage', { page: t(row.titleKey) }) }, t('overview.open')),
+            },
           ],
           rows: modules,
-          empty: h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') }),
+          rowKey: 'id',
+          empty: h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint'), action: h(C.Btn, { onClick: reload }, t('common.refresh')) }),
         }),
       ),
       usage && usage.available === false
@@ -4230,8 +5597,10 @@ ACC.addI18n({
   function OverviewPage(props) {
     const summary = ACC.useAsync((context) => ACC.api('overview.summary', {}, context), [])
     if (summary.status === 'loading') return h(C.Loading, { label: props.t('common.loading') })
-    if (summary.status === 'error') return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: summary.reload, label: props.t('overview.failed') })
-    return h(OverviewBody, { summary: summary.data, t: props.t, navigate: props.navigate })
+    if (summary.status === 'error') {
+      return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: summary.reload, label: props.t('overview.failed') })
+    }
+    return h(OverviewBody, { summary: summary.data, t: props.t, navigate: props.navigate, reload: summary.reload })
   }
 
   ACC.registerPage({
@@ -4250,9 +5619,12 @@ ACC.addI18n({
  * turn closed by crash repair (`interrupted`), an open raw tail that belongs to
  * no running Agent, or synthetic `TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED`
  * tool results. The page never offers a "continue" action: continuing happens in
- * the host's native session UI, and this page only says so. */
+ * the host's native session UI, and this page only says so — loudly, at the top.
+ *
+ * Layout: policy banner → scan controls + progress → candidate cards → running
+ * sessions and scan errors (collapsible) → capability facts. */
 (function recoveryPage() {
-  var SIGNAL_KEYS = {
+  const SIGNAL_KEYS = {
     'turn-interrupted': 'recovery.signalTurnInterrupted',
     'turn-open': 'recovery.signalTurnOpen',
     'step-open': 'recovery.signalStepOpen',
@@ -4260,23 +5632,26 @@ ACC.addI18n({
     'tool-not-started': 'recovery.signalNotStarted',
   }
 
-  var ADVICE_KEYS = {
+  const ADVICE_KEYS = {
     'continue-in-native-ui': 'recovery.adviceContinue',
     'check-stalled-turn': 'recovery.adviceStalled',
     'inspect-incomplete-log': 'recovery.adviceIncomplete',
     'verify-tool-outcome': 'recovery.adviceVerifyTools',
   }
 
-  var PAGE_ROOT_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
-  var MONO_STYLE = { fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)', fontSize: '11px' }
-  var MUTED_STYLE = { color: 'var(--dsw-alias-label-secondary, inherit)' }
-
-  var LIVENESS_KEYS = {
+  const LIVENESS_KEYS = {
     running: 'recovery.livenessRunning',
     idle: 'recovery.livenessIdle',
     'not-live': 'recovery.livenessNotLive',
     unknown: 'recovery.livenessUnknown',
   }
+
+  const PAGE_ROOT_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px' }
+  const MONO_STYLE = { fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)', fontSize: '11px' }
+  const MUTED_STYLE = { color: 'var(--dsw-alias-label-secondary, inherit)' }
+  const FACT_STYLE = { display: 'flex', flexDirection: 'column', gap: '2px' }
+  const FACT_LABEL_STYLE = { color: 'var(--dsw-alias-label-tertiary)', font: '12px/16px var(--dsw-font-family, sans-serif)' }
 
   /** @param {unknown} value @param {Function} t @returns {string} */
   function timeText(value, t) {
@@ -4319,6 +5694,79 @@ ACC.addI18n({
     }
   }
 
+  /** Inline copy feedback (the host has no toast service). */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      if (text.length === 0) {
+        setState('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => setState('done'), () => setState('failed'))
+        return
+      }
+      setState('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('recovery.copied') : state === 'failed' ? props.t('recovery.copyFailed') : props.label || props.t('recovery.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
+  }
+
+  /** Collapsible block with a real button header (keyboard + ARIA). */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '2px 0',
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('span', { style: MUTED_STYLE }, props.label),
+      ),
+      props.open ? props.children : null,
+    )
+  }
+
+  /** Prominent "detect only" banner: this page cannot and will not resume. */
+  function PolicyBanner(props) {
+    const { t } = props
+    return h(
+      C.Notice,
+      { tone: 'warn' },
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        h('strong', null, t('recovery.detectOnlyTitle')),
+        h('div', null, t('recovery.detectOnlyBody')),
+        h('ul', { style: { margin: '2px 0 0', paddingLeft: '18px' } },
+          h('li', null, t('recovery.detectOnlyBullet1')),
+          h('li', null, t('recovery.detectOnlyBullet2')),
+          h('li', null, t('recovery.detectOnlyBullet3')),
+        ),
+      ),
+    )
+  }
+
   /** @param {{ title?: unknown, candidate: Record<string, unknown>, t: Function }} props */
   function CandidateCard(props) {
     const candidate = props.candidate
@@ -4329,6 +5777,23 @@ ACC.addI18n({
     const adviceKey = ADVICE_KEYS[String(candidate.recommendation || '')] || 'recovery.adviceDefault'
     const confidenceKey = candidate.confidence === 'high' ? 'recovery.confidenceHigh' : candidate.confidence === 'medium' ? 'recovery.confidenceMedium' : 'recovery.confidenceLow'
     const toolsSourceKey = candidate.toolsSource === 'unknown-outcome' ? 'recovery.toolsSourceUnknown' : candidate.toolsSource === 'pending' ? 'recovery.toolsSourcePending' : null
+    const [openEvidence, setOpenEvidence] = ACC.useState(false)
+    const [openMessage, setOpenMessage] = ACC.useState(false)
+    const hasMessage = message && typeof message === 'object' && typeof message.text === 'string' && message.text.length > 0
+    const evidenceText_ = evidence.map((item) => `#${String(item.seq)} ${String(item.type)} — ${evidenceText(item, t)}`).join('\n')
+    const summaryText = [
+      `${t('recovery.sessionId')}: ${String(candidate.sessionId || '')}`,
+      `${t('recovery.interruptedAt')}: ${timeText(candidate.interruptedAt, t)}`,
+      `${t('recovery.confidence')}: ${t(confidenceKey)}`,
+      `${t('recovery.liveness')}: ${t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown')}`,
+      `${t('recovery.tools')}: ${toolsText(candidate.tools, t)}`,
+      `${t('recovery.advice')}: ${t(adviceKey)}`,
+      evidenceText_,
+    ].join('\n')
+
+    /** One small fact cell. */
+    const fact = (label, value) => h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, label), h('span', null, value))
+
     return h(
       C.Card,
       {
@@ -4338,7 +5803,9 @@ ACC.addI18n({
           candidate.title ? String(candidate.title) : String(t('recovery.untitled')),
           h(C.Badge, { tone: 'info' }, `${t('recovery.confidence')}: ${t(confidenceKey)}`),
           h(C.Badge, { tone: candidate.live === true ? 'neutral' : 'warn' }, candidate.live === true ? t('recovery.liveSession') : t('recovery.storedSession')),
+          h(C.Badge, { tone: 'neutral' }, t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown')),
         ),
+        actions: h(CopyButton, { text: summaryText, t, label: t('recovery.copyEvidence') }),
       },
       signals.length > 0
         ? h(
@@ -4349,76 +5816,80 @@ ACC.addI18n({
             ),
           )
         : null,
-      h(C.KeyValues, {
-        items: [
-          { label: t('recovery.sessionId'), value: h('span', { style: MONO_STYLE }, String(candidate.sessionId || '')) },
-          { label: t('recovery.interruptedAt'), value: timeText(candidate.interruptedAt, t) },
-          {
-            label: t('recovery.lastEvent'),
-            value: candidate.lastEvent
-              ? h('span', { style: MONO_STYLE }, `#${String(candidate.lastEvent.seq)} ${String(candidate.lastEvent.type)}`)
-              : String(t('common.unknown')),
-          },
-          { label: t('recovery.turn'), value: candidate.turn === null || candidate.turn === undefined ? String(t('common.unknown')) : String(candidate.turn) },
-          { label: t('recovery.liveness'), value: t(LIVENESS_KEYS[String(candidate.liveness || 'unknown')] || 'recovery.livenessUnknown') },
-          { label: t('recovery.cwd'), value: candidate.cwd ? h('span', { style: MONO_STYLE }, String(candidate.cwd)) : String(t('common.unknown')) },
-          {
-            label: t('recovery.tools'),
-            value: `${toolsText(candidate.tools, t)}${toolsSourceKey === null ? '' : ` ${t(toolsSourceKey)}`}`,
-          },
-          {
-            label: t('recovery.lastUserMessage'),
-            value:
-              message && typeof message === 'object' && typeof message.text === 'string' && message.text.length > 0
-                ? h(C.Code, { text: String(message.text) })
-                : h('span', { style: MUTED_STYLE }, t('recovery.noUserMessage')),
-          },
-        ],
-      }),
+      h(
+        'div',
+        { className: 'acc-grid-fit' },
+        fact(t('recovery.sessionId'), h('span', { style: MONO_STYLE }, String(candidate.sessionId || ''))),
+        fact(t('recovery.interruptedAt'), timeText(candidate.interruptedAt, t)),
+        fact(
+          t('recovery.lastEvent'),
+          candidate.lastEvent ? h('span', { style: MONO_STYLE }, `#${String(candidate.lastEvent.seq)} ${String(candidate.lastEvent.type)}`) : String(t('common.unknown')),
+        ),
+        fact(t('recovery.turn'), candidate.turn === null || candidate.turn === undefined ? String(t('common.unknown')) : String(candidate.turn)),
+        fact(t('recovery.tools'), `${toolsText(candidate.tools, t)}${toolsSourceKey === null ? '' : ` ${t(toolsSourceKey)}`}`),
+        fact(t('recovery.cwd'), candidate.cwd ? h('span', { style: MONO_STYLE }, String(candidate.cwd)) : String(t('common.unknown'))),
+      ),
+      h(
+        C.Notice,
+        { tone: 'info' },
+        h('div', null, h('strong', null, `${t('recovery.advice')}: `), t(adviceKey)),
+      ),
       evidence.length > 0
         ? h(
-            'div',
-            null,
-            h('div', { style: MUTED_STYLE }, t('recovery.evidence')),
-            h(
-              C.Code,
-              {
-                text: evidence
-                  .map((item) => `#${String(item.seq)} ${String(item.type)} — ${evidenceText(item, t)}`)
-                  .join('\n'),
-              },
-            ),
+            Disclosure,
+            { open: openEvidence, onToggle: () => setOpenEvidence((value) => !value), label: t('recovery.evidenceToggle', { count: evidence.length }) },
+            h(C.Code, { text: evidenceText_ }),
             typeof candidate.evidenceTruncated === 'number' && candidate.evidenceTruncated > 0
               ? h('div', { style: MUTED_STYLE }, t('recovery.evidenceTruncated', { count: ACC.fmt.num(candidate.evidenceTruncated) }))
               : null,
           )
         : null,
-      h(
-        C.Notice,
-        { tone: 'info' },
-        h('div', null, h('strong', null, `${t('recovery.advice')}：`), t(adviceKey)),
-        Array.isArray(candidate.tools) && candidate.tools.length > 0
-          ? h('div', { style: MUTED_STYLE }, `${t('recovery.tools')}：${toolsText(candidate.tools, t)}`)
-          : null,
-      ),
+      hasMessage
+        ? h(
+            Disclosure,
+            { open: openMessage, onToggle: () => setOpenMessage((value) => !value), label: t('recovery.messageToggle') },
+            h(C.Code, { text: String(message.text) }),
+          )
+        : h('div', { style: MUTED_STYLE }, t('recovery.noUserMessage')),
     )
   }
 
-  /** @param {{ data: Record<string, any>, t: Function, reload: Function }} props */
+  /** Loading state for the scan: elapsed time plus what the scan actually reads. */
+  function ScanProgress(props) {
+    const { t, limit } = props
+    const [elapsed, setElapsed] = ACC.useState(0)
+    ACC.useEffect(() => {
+      const started = Date.now()
+      const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500)
+      return () => clearInterval(timer)
+    }, [])
+    return h(
+      'div',
+      { className: 'acc-card', 'aria-live': 'polite', style: { padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('div', { className: 'acc-row' }, h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }), h('strong', null, t('recovery.scanningProgress', { seconds: elapsed }))),
+      h('div', { style: MUTED_STYLE }, t('recovery.scanningHint', { limit: ACC.fmt.num(limit) })),
+    )
+  }
+
+  /** @param {{ data: Record<string, any>, t: Function, reload: Function, navigate: Function, limit: number, onLimit: Function }} props */
   function RecoveryBody(props) {
     const data = props.data
     const t = props.t
+    // Hooks stay unconditional: every branch below renders from these.
+    const [openActive, setOpenActive] = ACC.useState(false)
+    const [openErrors, setOpenErrors] = ACC.useState(false)
+    const [openCapability, setOpenCapability] = ACC.useState(false)
     if (data.available === false) {
       return h(
         'div',
         { style: PAGE_ROOT_STYLE },
-        h(C.Notice, { tone: 'warn' }, t('recovery.detectOnly')),
         h(
           C.Card,
           { title: t('recovery.unavailableTitle'), actions: h(C.Btn, { onClick: props.reload }, t('recovery.scan')) },
           h(C.Notice, { tone: 'warn' }, String(data.reason || t('common.unavailable'))),
           data.hint ? h('div', { style: MUTED_STYLE }, String(data.hint)) : null,
           h('div', null, t('recovery.alternative')),
+          h(C.Btn, { onClick: () => props.navigate('diagnostics') }, t('recovery.openDiagnostics')),
         ),
       )
     }
@@ -4429,105 +5900,136 @@ ACC.addI18n({
     const scan = capabilities.scan || {}
     const resume = capabilities.resume || {}
     const audit = data.audit || {}
+
     return h(
       'div',
       { style: PAGE_ROOT_STYLE },
-      h(C.Notice, { tone: 'warn' }, t('recovery.detectOnly')),
       h(
         C.Card,
         {
           title: t('recovery.summaryTitle'),
-          actions: h(C.Btn, { onClick: props.reload }, t('recovery.scan')),
+          subtitle: data.generatedAt ? `${t('recovery.generatedAt')}: ${ACC.fmt.dateTime(data.generatedAt)}` : undefined,
+          actions: h(
+            'div',
+            { className: 'acc-row' },
+            h(
+              'select',
+              {
+                className: 'acc-select',
+                value: String(props.limit),
+                'aria-label': t('recovery.scanRange'),
+                title: t('recovery.scanRangeHint'),
+                onChange: (event) => props.onLimit(Number(event.target.value)),
+              },
+              [30, 60, 120].map((value) => h('option', { key: String(value), value: String(value) }, t('recovery.scanRangeN', { count: value }))),
+            ),
+            h(C.Btn, { onClick: props.reload }, t('recovery.scan')),
+          ),
         },
-        h(C.KeyValues, {
-          items: [
-            { label: t('recovery.scanned'), value: t('recovery.scannedValue', { scanned: ACC.fmt.num(data.scanned), total: ACC.fmt.num(data.total) }) },
-            { label: t('recovery.candidateCount'), value: ACC.fmt.num(candidates.length) },
-            { label: t('recovery.activeCount'), value: ACC.fmt.num(active.length) },
-            { label: t('recovery.errorCount'), value: ACC.fmt.num(errors.length) },
-            {
-              label: t('recovery.capabilityScan'),
-              value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
-            },
-            {
-              label: t('recovery.capabilityResume'),
-              value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
-            },
-            {
-              label: t('common.audit'),
-              value: audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailed', { reason: String(audit.reason || t('common.unknown')) }),
-            },
-          ],
-        }),
+        h(
+          'div',
+          { className: 'acc-grid-fit' },
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.scanned')), h('strong', null, t('recovery.scannedValue', { scanned: ACC.fmt.num(data.scanned), total: ACC.fmt.num(data.total) }))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.scannedEvents')), h('strong', null, ACC.fmt.num(data.eventsRead))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.candidateCount')), h('strong', null, ACC.fmt.num(candidates.length))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.activeCount')), h('strong', null, ACC.fmt.num(active.length))),
+          h('div', { style: FACT_STYLE }, h('span', { style: FACT_LABEL_STYLE }, t('recovery.errorCount')), h('strong', null, ACC.fmt.num(errors.length))),
+        ),
         h(C.Truncated, { truncated: data.truncated === true, label: t('recovery.truncated', { limit: ACC.fmt.num(data.limit) }) }),
         data.budgetExceeded === true ? h(C.Notice, { tone: 'warn' }, t('recovery.budget')) : null,
+        active.length > 0
+          ? h(
+              Disclosure,
+              { open: openActive, onToggle: () => setOpenActive((value) => !value), label: `${t('recovery.activeTitle')}（${active.length}）` },
+              h(C.Notice, { tone: 'neutral' }, t('recovery.activeNotice', { count: ACC.fmt.num(active.length) })),
+              h(
+                'ul',
+                { style: { margin: 0, paddingLeft: '18px', ...MUTED_STYLE } },
+                active.map((entry) =>
+                  h('li', { key: String(entry.sessionId) }, `${entry.title ? String(entry.title) : String(entry.sessionId)}（turn ${String(entry.turn)}）`),
+                ),
+              ),
+            )
+          : null,
+        errors.length > 0
+          ? h(
+              Disclosure,
+              { open: openErrors, onToggle: () => setOpenErrors((value) => !value), label: `${t('recovery.errorsTitle')}（${errors.length}）` },
+              h(C.Notice, { tone: 'warn' }, t('recovery.errorsNotice', { count: ACC.fmt.num(errors.length) })),
+              h(
+                'ul',
+                { style: { margin: 0, paddingLeft: '18px', ...MUTED_STYLE } },
+                errors.map((entry) => h('li', { key: `${String(entry.sessionId)}:${String(entry.code)}` }, `${String(entry.sessionId)}: ${String(entry.code)}`)),
+              ),
+            )
+          : null,
       ),
       candidates.length === 0
-        ? h(C.Empty, { title: t('recovery.empty'), hint: t('recovery.emptyHint') })
+        ? h(C.Empty, {
+            title: t('recovery.empty'),
+            hint: t('recovery.emptyHint'),
+            action: h(
+              'div',
+              { className: 'acc-row' },
+              h(C.Btn, { tone: 'primary', onClick: props.reload }, t('recovery.emptyRescan')),
+              h(C.Btn, { onClick: () => props.navigate('sessions') }, t('recovery.emptySessions')),
+            ),
+          })
         : h(
             'div',
-            null,
+            { style: STACK_STYLE },
+            h('h3', { className: 'acc-section-title' }, t('recovery.candidatesHeading', { count: candidates.length })),
             candidates.map((candidate) => h(CandidateCard, { key: String(candidate.sessionId), candidate, t })),
           ),
-      active.length > 0
-        ? h(
-            C.Notice,
-            { tone: 'neutral' },
-            t('recovery.activeNotice', { count: ACC.fmt.num(active.length) }),
-            h(
-              'div',
-              { style: MUTED_STYLE },
-              active
-                .slice(0, 5)
-                .map((entry) => `${entry.title ? String(entry.title) : String(entry.sessionId)}（turn ${String(entry.turn)}）`)
-                .join('，'),
-            ),
-          )
-        : null,
-      errors.length > 0
-        ? h(
-            C.Notice,
-            { tone: 'warn' },
-            t('recovery.errorsNotice', { count: ACC.fmt.num(errors.length) }),
-            h(
-              'div',
-              { style: MUTED_STYLE },
-              errors
-                .slice(0, 5)
-                .map((entry) => `${String(entry.sessionId)}: ${String(entry.code)}`)
-                .join('，'),
-            ),
-          )
-        : null,
       h(
         C.Card,
         { title: t('recovery.capabilityTitle') },
-        h(C.KeyValues, {
-          items: [
-            {
-              label: t('recovery.capabilityScan'),
-              value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
-            },
-            {
-              label: t('recovery.capabilityResume'),
-              value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
-            },
-            {
-              label: t('recovery.policyTitle'),
-              value: t('recovery.policyBody'),
-            },
-          ],
-        }),
+        h(
+          Disclosure,
+          { open: openCapability, onToggle: () => setOpenCapability((value) => !value), label: t('recovery.capabilityToggle') },
+          h(C.KeyValues, {
+            items: [
+              {
+                label: t('recovery.capabilityScan'),
+                value: scan.available === false ? String(scan.reason || t('common.unavailable')) : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
+              },
+              {
+                label: t('recovery.capabilityResume'),
+                value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
+              },
+              { label: t('recovery.policyTitle'), value: t('recovery.policyBody') },
+              {
+                label: t('recovery.auditLabel'),
+                value: audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailed', { reason: String(audit.reason || t('common.unknown')) }),
+              },
+            ],
+          }),
+        ),
       ),
     )
   }
 
-  /** @param {{ t: Function }} props */
+  /** @param {{ t: Function, navigate: Function }} props */
   function RecoveryPage(props) {
-    const state = ACC.useAsync((context) => ACC.api('recovery.scan', { limit: 30 }, context), [])
-    if (state.status === 'loading') return h(C.Loading, { label: props.t('recovery.scanning') })
-    if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
-    return h(RecoveryBody, { data: state.data, t: props.t, reload: state.reload })
+    const [limit, setLimit] = ACC.useState(30)
+    const state = ACC.useAsync((context) => ACC.api('recovery.scan', { limit }, context), [limit])
+    return h(
+      'div',
+      { style: PAGE_ROOT_STYLE },
+      h(PolicyBanner, { t: props.t }),
+      state.status === 'loading'
+        ? h(ScanProgress, { t: props.t, limit })
+        : state.status === 'error'
+          ? h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: props.t('recovery.failed') })
+          : h(RecoveryBody, {
+              data: state.data,
+              t: props.t,
+              reload: state.reload,
+              navigate: props.navigate,
+              limit,
+              onLimit: setLimit,
+            }),
+    )
   }
 
   ACC.registerPage({
@@ -4540,13 +6042,19 @@ ACC.addI18n({
 ;
 
 /* ---- pages/sessions.js ---- */
-/* Sessions page — the archive-first session manager. It lists host sessions
- * through `sessions.list`, filters/groups them locally per page, archives or
- * unarchives the selection through `sessions.archive` / `sessions.unarchive`,
- * and expands a row into a bounded `sessions.detail` panel with a Details and
- * an Activity view. There is deliberately no delete action: the host exposes
- * no public session deletion capability, so the page states that instead of
- * inventing one. */
+/* Sessions page — the archive-first session manager.
+ *
+ * It lists host sessions through `sessions.list`, filters/groups them locally
+ * per page, archives or unarchives the selection through `sessions.archive` /
+ * `sessions.unarchive`, and expands a row into a bounded `sessions.detail`
+ * panel with a Details and an Activity view. There is deliberately no delete
+ * action: the host exposes no public session deletion capability, so the page
+ * states that instead of inventing one.
+ *
+ * Layout: the settings column is ~360px wide, so the session list is a record
+ * list (each row is a stacked block with an inline detail panel) rather than a
+ * wide table, and the toolbar keeps a fixed row order so switching tabs,
+ * views or typing a query never reflows the page. */
 (function sessionsPage() {
   const PAGE_SIZE = 50
   const SEARCH_DEBOUNCE_MS = 250
@@ -4558,43 +6066,32 @@ ACC.addI18n({
     section: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0', fontSize: 13, lineHeight: '22px', color: 'var(--dsw-alias-label-primary, #0f1115)' },
     row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
     muted: { color: 'var(--dsw-alias-label-secondary, #61666b)', fontSize: 12 },
-    faint: { color: 'var(--dsw-alias-label-tertiary, #81858c)', fontSize: 12 },
+    faint: { color: 'var(--dsw-alias-label-tertiary, #81858c)', fontSize: 11 },
     mono: { fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)', fontSize: 11, wordBreak: 'break-all' },
-    input: {
-      flex: '1 1 260px',
-      minWidth: 180,
-      padding: '5px 8px',
-      font: 'inherit',
-      color: 'inherit',
-      background: 'var(--dsw-alias-settings-card-fill, transparent)',
-      border: '1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .16))',
-      borderRadius: 'var(--dsw-radius-sm, 8px)',
-    },
-    tabs: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-    tab: (active) => ({
-      padding: '4px 10px',
-      font: 'inherit',
-      fontSize: 12,
-      cursor: 'pointer',
-      color: active ? 'var(--dsw-alias-label-primary, #0f1115)' : 'var(--dsw-alias-label-secondary, #61666b)',
-      background: active ? 'var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, .06))' : 'transparent',
-      border: `1px solid ${active ? 'var(--dsw-alias-border-l2, rgba(0, 0, 0, .16))' : 'transparent'}`,
-      borderRadius: 'var(--dsw-radius-sm, 8px)',
-      fontWeight: active ? 600 : 400,
-    }),
     column: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
-    titleCell: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
-    titleButton: { padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '42ch' },
-    rowMeta: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
     badges: { display: 'flex', flexWrap: 'wrap', gap: 4 },
-    toolbarSpacer: { flex: '1 1 auto' },
     panelBody: { display: 'flex', flexDirection: 'column', gap: 12 },
     list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 },
     listItem: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '4px 0', borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, .04))' },
-    bar: { height: 4, borderRadius: 2, background: 'var(--dsw-alias-state-business-primary, #4176e6)' },
-    barTrack: { flex: '1 1 80px', maxWidth: 200, height: 4, borderRadius: 2, background: 'var(--dsw-alias-border-l1, rgba(0, 0, 0, .06))' },
+    barTrack: { flex: '1 1 80px', maxWidth: 180, height: 6, borderRadius: 999, background: 'var(--dsw-alias-border-l2, rgba(0,0,0,.1))', overflow: 'hidden' },
+    bar: { height: '100%', borderRadius: 999, background: 'var(--dsw-alias-state-business-primary, #4176e6)' },
     noticeList: { margin: '4px 0 0', paddingLeft: 18, fontSize: 12 },
-    identity: { display: 'flex', flexDirection: 'column', gap: 2 },
+    sessionRow: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 3,
+      padding: '8px 10px',
+      borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .1))',
+    },
+    statCell: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 2,
+      padding: '8px 10px',
+      border: '.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .1))',
+      borderRadius: 'var(--dsw-radius-sm, 8px)',
+    },
+    clamp: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
   }
 
   /** The host does not hand plugins a current-session id; accept one when a
@@ -4709,18 +6206,27 @@ ACC.addI18n({
     const archive = props.mode === 'archive'
     return h(
       C.Modal,
-      { title: props.t(archive ? 'sessions.archiveConfirmTitle' : 'sessions.unarchiveConfirmTitle'), onClose: props.onCancel },
+      {
+        title: props.t(archive ? 'sessions.archiveConfirmTitle' : 'sessions.unarchiveConfirmTitle'),
+        tone: 'warning',
+        onClose: props.onCancel,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { tone: 'ghost', onClick: props.onCancel, disabled: props.busy }, props.t('common.cancel')),
+          h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t(archive ? 'sessions.archiveCta' : 'sessions.unarchiveCta', { count: props.ids.length })),
+        ),
+      },
       h('p', { style: { margin: 0 } }, props.t(archive ? 'sessions.archiveConfirm' : 'sessions.unarchiveConfirm', { count: props.ids.length })),
-      h(
-        C.Toolbar,
-        null,
-        h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t('common.confirm')),
-        h(C.Btn, { tone: 'ghost', onClick: props.onCancel, disabled: props.busy }, props.t('common.cancel')),
-      ),
+      h(C.Notice, { tone: 'info' }, props.t(archive ? 'sessions.archiveScope' : 'sessions.unarchiveScope')),
     )
   }
 
-  /** @param {{ outcome: any, t: Function, busy: boolean, onRetry: Function }} props */
+  /**
+   * Batch result: one line per affected session plus a retry that only resends
+   * the failed ids. Nothing is hidden behind a single aggregate number.
+   * @param {{ outcome: any, t: Function, busy: boolean, onRetry: Function, onDismiss: Function }} props
+   */
   function BatchOutcome(props) {
     const outcome = props.outcome
     if (outcome === null || outcome === undefined) return null
@@ -4734,29 +6240,41 @@ ACC.addI18n({
     const result = outcome.result || {}
     const ok = typeof result.ok === 'number' ? result.ok : 0
     const failed = typeof result.failed === 'number' ? result.failed : 0
-    const failures = Array.isArray(result.results) ? result.results.filter((entry) => entry.ok !== true) : []
+    const results = Array.isArray(result.results) ? result.results : []
+    const failures = results.filter((entry) => entry.ok !== true)
+    const successes = results.filter((entry) => entry.ok === true)
     return h(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+      { style: { display: 'flex', flexDirection: 'column', gap: 6 }, role: 'status', 'aria-live': 'polite' },
       h(C.Notice, { tone: failed > 0 ? 'warn' : 'success' }, failed > 0 ? props.t('sessions.resultMixed', { ok, failed }) : props.t('sessions.resultAllOk', { ok })),
-      failures.length > 0
+      results.length > 0
         ? h(
             'ul',
             { style: style.noticeList },
+            successes.slice(0, FAILURE_LIST_LIMIT).map((entry) =>
+              h('li', { key: `ok-${String(entry.id)}` }, h('span', { style: { color: 'var(--dsw-alias-state-success-primary, #22c55e)' } }, '✓ '), h('span', { style: style.mono }, String(entry.id)), ` · ${props.t('sessions.resultItemOk')}`),
+            ),
             failures.slice(0, FAILURE_LIST_LIMIT).map((entry) =>
               h(
                 'li',
-                { key: String(entry.id) },
+                { key: `fail-${String(entry.id)}` },
+                h('span', { style: { color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, '✗ '),
                 h('span', { style: style.mono }, String(entry.id)),
                 ` · ${String(entry.code || 'error')} · ${String(entry.message || '')}`,
                 Array.isArray(entry.activity) && entry.activity.length > 0 ? ` · ${entry.activity.join(', ')}` : '',
               ),
             ),
+            results.length > FAILURE_LIST_LIMIT * 2 ? h('li', null, props.t('sessions.resultClipped', { shown: Math.min(results.length, FAILURE_LIST_LIMIT * 2), total: results.length })) : null,
           )
         : null,
       failures.length > 0
-        ? h(C.Btn, { onClick: props.onRetry, disabled: props.busy }, props.t('sessions.retryFailed'))
-        : null,
+        ? h(
+            'div',
+            { className: 'acc-row', style: { gap: 6 } },
+            h(C.Btn, { onClick: props.onRetry, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t('sessions.retryFailedOnly', { count: failures.length })),
+            h(C.Btn, { tone: 'ghost', onClick: props.onDismiss }, props.t('sessions.dismissResult')),
+          )
+        : h(C.Btn, { tone: 'ghost', onClick: props.onDismiss }, props.t('sessions.dismissResult')),
     )
   }
 
@@ -4776,95 +6294,76 @@ ACC.addI18n({
   }
 
   /**
-   * One session table. `C.Table` owns the grid; the expanded detail panel is
-   * rendered directly under the table because the shared table cannot host a
-   * per-row panel.
-   * @param {{ rows: any[], t: Function, selected: Set<string>, expandedId: string | null, onToggle: Function, onToggleAll: Function, onExpand: Function, expandedRow: any }} props
+   * One session row: checkbox + expandable title + facts. The detail panel is
+   * rendered directly under its own row, so an expanded session never jumps to
+   * the bottom of the list.
+   * @param {{ row: any, t: Function, selected: boolean, expanded: boolean, onToggle: Function, onExpand: Function, selectedIds: string[] }} props
    */
-  function SessionTable(props) {
+  function SessionRow(props) {
+    const row = props.row
     const t = props.t
-    const allSelected = props.rows.length > 0 && props.rows.every((row) => props.selected.has(row.id))
-    const columns = [
-      {
-        key: 'select',
-        align: 'center',
-        label: h('input', {
-          type: 'checkbox',
-          checked: allSelected,
-          onChange: props.onToggleAll,
-          'aria-label': allSelected ? t('sessions.selectNone') : t('sessions.selectAll'),
-        }),
-        render: (row) =>
-          h('input', {
-            type: 'checkbox',
-            checked: props.selected.has(row.id),
-            onChange: () => props.onToggle(row.id),
-            'aria-label': `${t('sessions.colSelect')} ${row.id}`,
-          }),
-      },
-      {
-        key: 'title',
-        label: t('sessions.colTitle'),
-        render: (row) =>
-          h(
-            'div',
-            { style: style.titleCell },
-            h(
-              'button',
-              {
-                type: 'button',
-                style: style.titleButton,
-                onClick: () => props.onExpand(row.id),
-                title: row.id,
-                'aria-expanded': props.expandedId === row.id,
-              },
-              row.titleAvailable === true && typeof row.title === 'string' ? row.title : t('sessions.untitled'),
-            ),
-            h('div', { style: style.rowMeta }, h('span', { style: style.mono }, String(row.id))),
-            h(StatusBadges, { row, t }),
-          ),
-      },
-      {
-        key: 'workspace',
-        label: t('sessions.colWorkspace'),
-        render: (row) => (row.workspace !== null && row.workspace !== undefined ? String(row.workspace.title) : t('sessions.ungrouped')),
-      },
-      {
-        key: 'updated',
-        label: t('sessions.colUpdated'),
-        render: (row) =>
-          h(
-            'span',
-            { title: `${ACC.fmt.dateTime(row.updatedAt)} · ${updatedSourceLabel(row.updatedAtSource, t)}` },
-            ACC.fmt.relTime(row.updatedAt),
-          ),
-      },
-      { key: 'size', label: t('sessions.colSize'), align: 'right', render: (row) => sizeText(row.sizeBytes, t) },
-      {
-        key: 'detail',
-        label: t('sessions.colDetail'),
-        align: 'right',
-        render: (row) =>
-          h(
-            C.Btn,
-            { tone: 'ghost', onClick: () => props.onExpand(row.id), title: props.expandedId === row.id ? t('sessions.collapse') : t('sessions.expand') },
-            props.expandedId === row.id ? '▾' : '▸',
-          ),
-      },
-    ]
     return h(
       'div',
-      { style: style.column },
-      h(C.Table, { columns, rows: props.rows, rowKey: 'id', empty: null }),
-      props.expandedRow === null || props.expandedRow === undefined
-        ? null
-        : h(DetailPanel, { row: props.expandedRow, t, onClose: () => props.onExpand(props.expandedRow.id) }),
+      { style: style.sessionRow, 'data-selected': props.selected ? 'true' : 'false' },
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: '6px', alignItems: 'flex-start' } },
+        h('input', {
+          type: 'checkbox',
+          checked: props.selected,
+          onChange: () => props.onToggle(row.id),
+          'aria-label': `${t('sessions.colSelect')} ${row.titleAvailable === true && typeof row.title === 'string' ? row.title : row.id}`,
+          style: { marginTop: '3px', flex: '0 0 auto' },
+        }),
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => props.onExpand(row.id),
+            'aria-expanded': props.expanded,
+            title: row.id,
+            style: {
+              flex: '1 1 auto',
+              minWidth: 0,
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: '6px',
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              color: 'inherit',
+              font: 'inherit',
+              fontWeight: 600,
+              textAlign: 'left',
+              cursor: 'pointer',
+            },
+          },
+          h('span', { 'aria-hidden': 'true' }, props.expanded ? '▾' : '▸'),
+          h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.titleAvailable === true && typeof row.title === 'string' ? row.title : t('sessions.untitled')),
+        ),
+      ),
+      h(
+        'div',
+        { style: { ...style.row, gap: '6px', paddingLeft: '24px' } },
+        h(StatusBadges, { row, t }),
+        row.origin && row.origin !== 'user' ? h(KindBadge, { kind: row.origin, t }) : null,
+      ),
+      h(
+        'div',
+        { style: { ...style.row, gap: '8px', paddingLeft: '24px' } },
+        h('span', { style: { ...style.mono, ...style.clamp, maxWidth: '150px' }, title: String(row.id) }, String(row.id)),
+        h('span', { style: style.faint }, row.workspace !== null && row.workspace !== undefined ? String(row.workspace.title) : t('sessions.ungrouped')),
+        h('span', { style: style.faint, title: `${ACC.fmt.dateTime(row.updatedAt)} · ${updatedSourceLabel(row.updatedAtSource, t)}` }, ACC.fmt.relTime(row.updatedAt)),
+        h('span', { style: style.faint }, sizeText(row.sizeBytes, t)),
+      ),
+      props.expanded ? h(DetailPanel, { row, t, onClose: () => props.onExpand(row.id) }) : null,
     )
   }
 
   /**
    * Inline detail panel: lazy `sessions.detail` read with Details and Activity
-   * views. Every block either shows real numbers or its unavailable reason.
+   * views. Activity statistics are two-column cards; every block either shows
+   * real numbers or its unavailable reason.
    * @param {{ row: any, t: Function, onClose: Function }} props
    */
   function DetailPanel(props) {
@@ -4872,24 +6371,13 @@ ACC.addI18n({
     const [view, setView] = useState('detail')
     const detailState = ACC.useAsync((context) => ACC.api('sessions.detail', { sessionId: props.row.id }, context), [props.row.id])
 
-    /** @param {{ block: any, title: string, children?: any }} options */
-    function sectionTitle(block, title) {
-      return h('div', { style: { fontWeight: 600, marginTop: 4 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null)
-    }
-
-    /** @param {any} block @param {string} title @returns {any} */
+    /** @param {any} block @param {string} title */
     function unavailableNotice(block, title) {
-      return h(
-        C.Notice,
-        { tone: 'warn' },
-        `${title}：${t('common.unavailable')} · ${t('sessions.noteReason', { reason: String(block.reason || '') })}`,
-      )
+      return h(C.Notice, { tone: 'warn' }, `${title}：${t('common.unavailable')} · ${t('sessions.noteReason', { reason: String(block.reason || '') })}`)
     }
 
     if (detailState.status === 'loading') return h(C.Loading, { label: t('sessions.detailLoading') })
-    if (detailState.status === 'error') {
-      return h(C.ErrorBox, { error: detailState.error, onRetry: detailState.reload, label: t('sessions.detailFailed') })
-    }
+    if (detailState.status === 'error') return h(C.ErrorBox, { error: detailState.error, onRetry: detailState.reload, label: t('sessions.detailFailed') })
     const detail = detailState.data
     if (detail === null || typeof detail !== 'object' || detail.available !== true) {
       return h(C.Notice, { tone: 'warn' }, t('sessions.detailUnavailable', { reason: String(detail && detail.reason ? detail.reason : t('common.unknown')) }))
@@ -4906,10 +6394,7 @@ ACC.addI18n({
     const detailRows = [
       { label: t('sessions.detailId'), value: h('span', { style: style.mono }, String(session.id || props.row.id)) },
       { label: t('sessions.detailSize'), value: sizeText(session.sizeBytes, t) },
-      {
-        label: t('sessions.detailEventCount'),
-        value: typeof session.eventCount === 'number' ? String(session.eventCount) : t('sessions.detailEventUnknown'),
-      },
+      { label: t('sessions.detailEventCount'), value: typeof session.eventCount === 'number' ? String(session.eventCount) : t('sessions.detailEventUnknown') },
       { label: t('sessions.detailCreated'), value: ACC.fmt.dateTime(session.createdAt) },
       { label: t('sessions.detailUpdated'), value: `${ACC.fmt.dateTime(session.updatedAt)}（${updatedSourceLabel(session.updatedAtSource, t)}）` },
       { label: t('sessions.detailWorkspace'), value: session.workspace ? String(session.workspace.title) : t('sessions.ungrouped') },
@@ -4919,7 +6404,8 @@ ACC.addI18n({
       { label: t('sessions.detailFormat'), value: session.formatStatus ? String(session.formatStatus) : '—' },
     ]
 
-    const statsRows = []
+    /** Two-column stat cards for the activity view. */
+    const statCards = []
     if (stats.available === true) {
       const numeric = [
         ['sessions.statsTurns', stats.turns],
@@ -4933,20 +6419,31 @@ ACC.addI18n({
         ['sessions.statsToolErrors', stats.toolErrors],
       ]
       for (const [key, value] of numeric) {
-        if (typeof value === 'number') statsRows.push({ label: t(key), value: ACC.fmt.num(value) })
+        if (typeof value !== 'number') continue
+        statCards.push(h('div', { key, style: style.statCell }, h('span', { style: style.faint }, t(key)), h('strong', null, ACC.fmt.num(value))))
       }
       const attachments = stats.attachments
-      if (attachments !== null && typeof attachments === 'object' && attachments.available === true) {
-        statsRows.push({ label: t('sessions.statsAttachments'), value: t('sessions.statsAttachmentsValue', { images: attachments.images, files: attachments.files }) })
-      } else {
-        statsRows.push({ label: t('sessions.statsAttachments'), value: `${t('common.unavailable')}（${String((attachments && attachments.reason) || '')}）` })
-      }
+      statCards.push(
+        h(
+          'div',
+          { key: 'attachments', style: style.statCell },
+          h('span', { style: style.faint }, t('sessions.statsAttachments')),
+          attachments !== null && typeof attachments === 'object' && attachments.available === true
+            ? h('strong', null, t('sessions.statsAttachmentsValue', { images: attachments.images, files: attachments.files }))
+            : h('span', { style: style.faint }, `${t('common.unavailable')}（${String((attachments && attachments.reason) || '')}）`),
+        ),
+      )
     }
 
     /** @param {any} block @param {string} title @param {any} body */
     function renderBlock(block, title, body) {
       if (block.available !== true) return unavailableNotice(block, title)
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(block, title), body)
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        h('div', { style: { fontWeight: 600, fontSize: 12 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null),
+        body,
+      )
     }
 
     const lineageBody = h(
@@ -4971,7 +6468,7 @@ ACC.addI18n({
                   'li',
                   { key: `p-${node.id}`, style: style.listItem },
                   h(KindBadge, { kind: node.kind, t }),
-                  h('span', null, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
+                  h('span', { style: { minWidth: 0, ...style.clamp } }, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
                   h('span', { style: style.mono }, String(node.id)),
                   h(C.Badge, { tone: node.archived === true ? 'warn' : 'neutral' }, node.archived === true ? t('sessions.badgeArchived') : node.running === 'running' ? t('sessions.badgeRunning') : t('sessions.badgeNotLive')),
                 ),
@@ -4992,7 +6489,7 @@ ACC.addI18n({
                   'li',
                   { key: `c-${node.id}`, style: style.listItem },
                   h(KindBadge, { kind: node.kind, t }),
-                  h('span', null, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
+                  h('span', { style: { minWidth: 0, ...style.clamp } }, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
                   h('span', { style: style.mono }, String(node.id)),
                 ),
               ),
@@ -5015,16 +6512,22 @@ ACC.addI18n({
               ? t('sessions.eventScanTruncated', { scanned: scan.scanned, total: scan.eventCount, bound: scan.bound })
               : t('sessions.eventScan', { scanned: scan.scanned, total: scan.eventCount }),
           )
-        : h(C.Notice, { tone: 'warn' }, `${t('common.unavailable')}：${String(scan.reason || '')}`),
-      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(lineage, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
+        : h(C.Notice, { tone: 'warn' }, `${t('common.unavailable')}: ${String(scan.reason || '')}`),
+      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
       references.available === true ? null : unavailableNotice(references, t('sessions.referencesTitle')),
     )
 
+    const toolMax = (toolUsage.items || []).reduce((max, item) => (item.count > max ? item.count : max), 1)
     const activityView = h(
       'div',
       { style: style.panelBody },
       stats.available === true
-        ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(stats, t('sessions.statsTitle')), h(C.KeyValues, { items: statsRows }))
+        ? h(
+            'div',
+            { style: style.column },
+            h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.statsTitle'), h('span', { style: style.faint }, ` · ${t('sessions.statsCardsHint')}`)),
+            h('div', { className: 'acc-grid-2' }, statCards),
+          )
         : unavailableNotice(stats, t('sessions.statsTitle')),
       stats.source === 'listEvents' ? h(C.Notice, { tone: 'info' }, t('sessions.statsSourceListEvents')) : null,
       stats.source === 'projection' ? h(C.Notice, { tone: 'info' }, t('sessions.statsSourceProjection')) : null,
@@ -5037,16 +6540,15 @@ ACC.addI18n({
           : h(
               'ul',
               { style: style.list },
-              (toolUsage.items || []).map((entry) => {
-                const maxCount = (toolUsage.items || []).reduce((max, item) => (item.count > max ? item.count : max), 1)
-                return h(
+              (toolUsage.items || []).map((entry) =>
+                h(
                   'li',
                   { key: String(entry.name), style: style.listItem },
-                  h('span', { style: { ...style.mono, flex: '0 0 auto' } }, String(entry.name)),
-                  h('span', { style: style.barTrack }, h('span', { style: { ...style.bar, display: 'block', width: `${Math.max(4, Math.round((entry.count / maxCount) * 100))}%` } })),
+                  h('span', { style: { ...style.mono, flex: '0 0 auto', maxWidth: '120px', ...style.clamp } }, String(entry.name)),
+                  h('span', { style: style.barTrack, role: 'img', 'aria-label': `${String(entry.name)}: ${ACC.fmt.num(entry.count)}` }, h('span', { style: { ...style.bar, display: 'block', width: `${Math.max(4, Math.round((entry.count / toolMax) * 100))}%` } })),
                   h('span', { style: { flex: '0 0 auto' } }, ACC.fmt.num(entry.count)),
-                )
-              }),
+                ),
+              ),
               toolUsage.truncated === true ? h('div', { style: style.faint }, t('sessions.capTools', { max: 100 })) : null,
             ),
       ),
@@ -5096,18 +6598,39 @@ ACC.addI18n({
     )
 
     return h(
-      C.Card,
-      {
-        title: `${t('sessions.detailTitle')} · ${typeof session.title === 'string' ? session.title : t('sessions.untitled')}`,
-        className: 'acc-session-detail',
-        actions: h(
-          C.Toolbar,
-          null,
-          h('button', { type: 'button', style: style.tab(view === 'detail'), onClick: () => setView('detail'), 'aria-pressed': view === 'detail' }, t('sessions.viewDetail')),
-          h('button', { type: 'button', style: style.tab(view === 'activity'), onClick: () => setView('activity'), 'aria-pressed': view === 'activity' }, t('sessions.viewActivity')),
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 10, marginTop: 6, padding: '10px', border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))', borderRadius: 'var(--dsw-radius-sm, 8px)', background: 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'strong',
+          { style: { minWidth: 0, ...style.clamp } },
+          `${t('sessions.detailTitle')} · ${typeof session.title === 'string' ? session.title : t('sessions.untitled')}`,
         ),
-      },
+        h(C.Btn, { tone: 'ghost', onClick: props.onClose, title: t('sessions.collapse') }, t('common.close')),
+      ),
+      h(
+        'div',
+        { className: 'acc-tabs', role: 'tablist', 'aria-label': t('sessions.detailViewAria') },
+        [
+          { id: 'detail', label: t('sessions.viewDetail') },
+          { id: 'activity', label: t('sessions.viewActivity') },
+        ].map((entry) =>
+          h(
+            'button',
+            {
+              key: entry.id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': view === entry.id,
+              className: `acc-tab${view === entry.id ? ' is-active' : ''}`,
+              onClick: () => setView(entry.id),
+            },
+            entry.label,
+          ),
+        ),
+      ),
       view === 'detail' ? detailView : activityView,
     )
   }
@@ -5121,7 +6644,6 @@ ACC.addI18n({
     const [expandedGroup, setExpandedGroup] = useState(false)
     const group = props.group
     const shown = expandedGroup ? group.items : group.items.slice(0, GROUP_RENDER_LIMIT)
-    const expandedRow = props.expandedId === null ? null : group.items.find((row) => row.id === props.expandedId) || null
     return h(
       C.Card,
       {
@@ -5133,21 +6655,22 @@ ACC.addI18n({
         : h(
             'div',
             { style: style.column },
-            h(SessionTable, {
-              rows: shown,
-              t: props.t,
-              selected: props.selected,
-              expandedId: props.expandedId,
-              onToggle: props.onToggle,
-              onToggleAll: () => props.onToggleAll(shown.map((row) => row.id)),
-              onExpand: props.onExpand,
-              expandedRow: expandedRow !== null && shown.some((row) => row.id === expandedRow.id) ? expandedRow : null,
-            }),
+            shown.map((row) =>
+              h(SessionRow, {
+                key: row.id,
+                row,
+                t: props.t,
+                selected: props.selected.has(row.id),
+                expanded: props.expandedId === row.id,
+                onToggle: props.onToggle,
+                onExpand: props.onExpand,
+              }),
+            ),
             group.items.length > GROUP_RENDER_LIMIT
               ? h(
                   C.Btn,
                   { tone: 'ghost', onClick: () => setExpandedGroup((value) => !value) },
-                  expandedGroup ? props.t('sessions.collapse') : `${props.t('sessions.groupLoaded', { loaded: shown.length, total: group.items.length })} · ${props.t('sessions.colDetail')}`,
+                  expandedGroup ? props.t('sessions.collapse') : props.t('sessions.showMoreRows', { shown: shown.length, total: group.items.length }),
                 )
               : null,
           ),
@@ -5168,6 +6691,7 @@ ACC.addI18n({
     const [busy, setBusy] = useState(false)
     const [outcome, setOutcome] = useState(null)
     const [, setTick] = useState(0)
+    const [openGroups, setOpenGroups] = useState({})
 
     useEffect(() => {
       const timer = setTimeout(() => setQuery(input.trim()), SEARCH_DEBOUNCE_MS)
@@ -5185,6 +6709,7 @@ ACC.addI18n({
     useEffect(() => {
       setSelected(new Set())
       setExpandedId(null)
+      setOutcome(null)
     }, [query, tab])
 
     const items = feed.items
@@ -5222,6 +6747,7 @@ ACC.addI18n({
         if (ids.length === 0) return
         setBusy(true)
         setConfirm(null)
+        setOutcome(null)
         try {
           const result = await ACC.api(mode === 'archive' ? 'sessions.archive' : 'sessions.unarchive', { ids })
           setOutcome({ mode, result })
@@ -5258,141 +6784,183 @@ ACC.addI18n({
       return [...map.values()].sort((left, right) => right.total - left.total)
     }, [items, feed.meta])
 
-    const expandedRow = expandedId === null ? null : items.find((row) => row.id === expandedId) || null
-    const manualRetryIds = outcome !== null && outcome.result !== undefined ? outcome.result.failedIds : null
     const remaining = Math.max(0, feed.total - items.length)
-
-    const toolbar = h(
-      'div',
-      { style: style.column },
-      h(
-        'div',
-        { style: style.row },
-        h(
-          'div',
-          { style: style.tabs, role: 'tablist', 'aria-label': t('sessions.tabAria') },
-          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'all', style: style.tab(tab === 'all'), onClick: () => setTab('all') }, t('sessions.tabAll')),
-          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'archived', style: style.tab(tab === 'archived'), onClick: () => setTab('archived') }, t('sessions.tabArchived')),
-        ),
-        h(
-          'div',
-          { style: style.tabs, 'aria-label': t('sessions.viewAria') },
-          h('button', { type: 'button', style: style.tab(view === 'flat'), onClick: () => setView('flat'), 'aria-pressed': view === 'flat' }, t('sessions.viewFlat')),
-          h('button', { type: 'button', style: style.tab(view === 'workspace'), onClick: () => setView('workspace'), 'aria-pressed': view === 'workspace' }, t('sessions.viewWorkspace')),
-        ),
-        h('span', { style: style.toolbarSpacer }),
-        h('span', { style: style.muted }, t('sessions.selected', { count: selectedIds.length })),
-        h(C.Btn, { onClick: () => runBatch(tab === 'archived' ? 'unarchive' : 'archive', selectedIds), disabled: busy || selectedIds.length === 0 || (feed.meta && feed.meta.archive && feed.meta.archive.available === false) }, tab === 'archived' ? t('sessions.unarchiveAction') : t('sessions.archiveAction')),
-        h(C.Btn, { tone: 'ghost', onClick: feed.reload, disabled: feed.status === 'loading' }, t('common.refresh')),
-      ),
-      h(
-        'div',
-        { style: style.row },
-        h('input', {
-          type: 'search',
-          style: style.input,
-          value: input,
-          placeholder: t('sessions.searchPlaceholder'),
-          'aria-label': t('sessions.searchAria'),
-          onChange: (event) => setInput(event.target.value),
-        }),
-        input.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
-        items.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => toggleAll(), disabled: items.length === 0 }, allSelected ? t('sessions.selectNone') : t('sessions.selectAll')) : null,
-      ),
-      h(
-        'div',
-        { style: style.row },
-        h(
-          'span',
-          { style: style.faint },
-          feed.status === 'ready' ? `${t('sessions.loadedCount', { loaded: items.length, total: feed.total })} · ${feed.meta && feed.meta.search && feed.meta.search.mode === 'fulltext' ? t('sessions.searchModeFulltext') : t('sessions.searchModeTitleId')}` : '',
-        ),
-        feed.meta && feed.meta.search && feed.meta.search.fulltext && feed.meta.search.fulltext.available === false ? h('span', { style: style.faint }, t('sessions.searchFulltextDisabled')) : null,
-        feed.meta && feed.meta.search && feed.meta.search.titleIndex && feed.meta.search.titleIndex.complete === false && query.length > 0
-          ? h('span', { style: style.faint }, t('sessions.searchCoverage', { covered: feed.meta.search.titleIndex.covered, total: feed.meta.search.titleIndex.total }))
-          : null,
-        currentSessionId.length === 0 ? h('span', { style: style.faint }, t('sessions.currentHint')) : null,
-      ),
-    )
-
+    const archiveUnavailable = (feed.meta && feed.meta.archive && feed.meta.archive.available === false)
+      || (summary.status === 'ready' && summary.data && summary.data.archive && summary.data.archive.available === false)
     // The module never offers deletion, so the explanation must appear even
     // while the summary request is still loading or has failed.
     const deleteUnavailable = !(summary.status === 'ready' && summary.data && summary.data.delete && summary.data.delete.available === true)
-    const banner = h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-      deleteUnavailable ? h(C.Notice, { tone: 'info' }, t('sessions.deleteNotice')) : null,
-      feed.meta && feed.meta.archive && feed.meta.archive.available === false
-        ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String(feed.meta.archive.reason || '') }))
-        : null,
-      summary.status === 'ready' && summary.data && summary.data.archive && summary.data.archive.available === false
-        ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String(summary.data.archive.reason || '') }))
-        : null,
-      h(BatchOutcome, { outcome, t, busy, onRetry: () => { if (manualRetryIds !== null) runBatch(outcome.mode, manualRetryIds) } }),
-    )
-
-    if (feed.status === 'loading') return h('div', { style: style.section }, banner, toolbar, h(C.Loading, { label: t('sessions.loading') }))
-    if (feed.status === 'error') {
-      return h('div', { style: style.section }, banner, toolbar, h(C.ErrorBox, { error: feed.error, onRetry: feed.reload, label: t('sessions.loadFailed') }))
-    }
-
-    if (items.length === 0) {
-      const emptyTitle = query.length > 0 ? t('sessions.emptySearch', { query }) : tab === 'archived' ? t('sessions.emptyArchived') : t('sessions.emptyAll')
-      const emptyHint = query.length > 0 ? t('sessions.emptySearchHint') : tab === 'archived' ? t('sessions.emptyArchivedHint') : t('sessions.emptyAllHint')
-      return h('div', { style: style.section }, banner, toolbar, h(C.Empty, { title: emptyTitle, hint: emptyHint }))
-    }
-
-    const body =
-      view === 'workspace'
-        ? h(
-            'div',
-            { style: style.column },
-            groups.map((group) =>
-              h(WorkspaceGroup, {
-                key: group.id,
-                group,
-                t,
-                selected,
-                expandedId,
-                onToggle: toggleOne,
-                onToggleAll: toggleAll,
-                onExpand: toggleExpand,
-              }),
-            ),
-            feed.hasMore
-              ? h('div', { style: style.row }, h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })))
-              : h('div', { style: style.faint }, t('sessions.allLoaded', { total: feed.total })),
-          )
-        : h(
-            'div',
-            { style: style.column },
-            h(SessionTable, {
-              rows: items,
-              t,
-              selected,
-              expandedId,
-              onToggle: toggleOne,
-              onToggleAll: () => toggleAll(),
-              onExpand: toggleExpand,
-              expandedRow,
-            }),
-            feed.hasMore
-              ? h('div', { style: style.row }, h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })))
-              : h('div', { style: style.faint }, t('sessions.allLoaded', { total: feed.total })),
-          )
+    const searchMode = feed.status === 'ready' && feed.meta && feed.meta.search && feed.meta.search.mode === 'fulltext' ? t('sessions.searchModeFulltext') : t('sessions.searchModeTitleId')
 
     return h(
       'div',
       { style: style.section },
-      banner,
-      toolbar,
       h(
-        'div',
-        { style: style.column },
-        h('div', { style: style.row }, h('h3', { style: { margin: 0, fontSize: 13 } }, t('sessions.title')), h('span', { style: style.faint }, t('sessions.description'))),
-        h('span', { style: style.faint }, t('sessions.sizeGenerationNote')),
+        C.Card,
+        { title: t('sessions.title'), subtitle: t('sessions.description') },
+        /* Fixed row order: switching tab/view or typing never reflows this block. */
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h(
+            'div',
+            { className: 'acc-tabs', role: 'tablist', 'aria-label': t('sessions.tabAria') },
+            [
+              { id: 'all', label: t('sessions.tabAll') },
+              { id: 'archived', label: t('sessions.tabArchived') },
+            ].map((entry) =>
+              h(
+                'button',
+                {
+                  key: entry.id,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': tab === entry.id,
+                  className: `acc-tab${tab === entry.id ? ' is-active' : ''}`,
+                  onClick: () => setTab(entry.id),
+                },
+                entry.label,
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'acc-tabs', role: 'group', 'aria-label': t('sessions.viewAria') },
+            [
+              { id: 'flat', label: t('sessions.viewFlat') },
+              { id: 'workspace', label: t('sessions.viewWorkspace') },
+            ].map((entry) =>
+              h(
+                'button',
+                {
+                  key: entry.id,
+                  type: 'button',
+                  'aria-pressed': view === entry.id,
+                  className: `acc-tab${view === entry.id ? ' is-active' : ''}`,
+                  onClick: () => setView(entry.id),
+                },
+                entry.label,
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h('input', {
+            type: 'search',
+            className: 'acc-input acc-grow',
+            value: input,
+            placeholder: t('sessions.searchPlaceholder'),
+            'aria-label': t('sessions.searchAria'),
+            onChange: (event) => setInput(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Escape') setInput('') },
+          }),
+          input.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between', minHeight: '20px' } },
+          h(
+            'span',
+            { style: style.faint },
+            feed.status === 'ready' ? `${t('sessions.loadedCount', { loaded: items.length, total: feed.total })} · ${searchMode}` : t('common.loading'),
+          ),
+          h('span', { style: style.muted }, t('sessions.selected', { count: selectedIds.length })),
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px' } },
+          items.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => toggleAll(), disabled: items.length === 0 }, allSelected ? t('sessions.selectNone') : t('sessions.selectAll')) : null,
+          selectedIds.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setSelected(new Set()) }, t('sessions.clearSelection')) : null,
+          h(C.Btn, {
+            tone: 'primary',
+            onClick: () => setConfirm({ mode: tab === 'archived' ? 'unarchive' : 'archive', ids: selectedIds }),
+            disabled: busy || selectedIds.length === 0 || archiveUnavailable,
+            title: archiveUnavailable ? t('sessions.archiveUnavailableShort') : t('sessions.batchActionHint', { count: selectedIds.length }),
+          }, tab === 'archived' ? t('sessions.unarchiveAction') : t('sessions.archiveAction')),
+          h(C.Btn, { tone: 'ghost', onClick: feed.reload, disabled: feed.status === 'loading', icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+        ),
+        deleteUnavailable ? h(C.Notice, { tone: 'info' }, t('sessions.deleteNotice')) : null,
+        archiveUnavailable ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String((feed.meta && feed.meta.archive && feed.meta.archive.reason) || (summary.data && summary.data.archive && summary.data.archive.reason) || '') })) : null,
+        feed.meta && feed.meta.search && feed.meta.search.fulltext && feed.meta.search.fulltext.available === false
+          ? h(C.Notice, { tone: 'info' }, t('sessions.searchFulltextDisabled'))
+          : null,
+        feed.meta && feed.meta.search && feed.meta.search.titleIndex && feed.meta.search.titleIndex.complete === false && query.length > 0
+          ? h(C.Notice, { tone: 'warn' }, t('sessions.searchCoverage', { covered: feed.meta.search.titleIndex.covered, total: feed.meta.search.titleIndex.total }))
+          : null,
+        currentSessionId.length === 0 ? h(C.Notice, { tone: 'info' }, t('sessions.currentHint')) : null,
+        h(BatchOutcome, {
+          outcome,
+          t,
+          busy,
+          onRetry: () => { if (outcome && outcome.result && Array.isArray(outcome.result.failedIds)) runBatch(outcome.mode, outcome.result.failedIds) },
+          onDismiss: () => setOutcome(null),
+        }),
+        h('div', { style: style.faint }, t('sessions.sizeGenerationNote')),
       ),
-      body,
+      feed.status === 'loading'
+        ? h(C.Loading, { label: t('sessions.loading') })
+        : feed.status === 'error'
+          ? h(C.ErrorBox, { error: feed.error, onRetry: feed.reload, label: t('sessions.loadFailed') })
+          : items.length === 0
+            ? (() => {
+                const emptyTitle = query.length > 0 ? t('sessions.emptySearch', { query }) : tab === 'archived' ? t('sessions.emptyArchived') : t('sessions.emptyAll')
+                const emptyHint = query.length > 0 ? t('sessions.emptySearchHint') : tab === 'archived' ? t('sessions.emptyArchivedHint') : t('sessions.emptyAllHint')
+                return h(C.Empty, {
+                  title: emptyTitle,
+                  hint: emptyHint,
+                  icon: 'inbox',
+                  action: h(
+                    'div',
+                    { className: 'acc-row' },
+                    h(C.Btn, { onClick: feed.reload, icon: 'retry' }, t('common.refresh')),
+                    tab === 'archived' ? h(C.Btn, { tone: 'ghost', onClick: () => setTab('all') }, t('sessions.emptyBackToAll')) : null,
+                    query.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
+                  ),
+                })
+              })()
+            : view === 'workspace'
+              ? h(
+                  'div',
+                  { style: style.column },
+                  groups.map((group) =>
+                    h(WorkspaceGroup, {
+                      key: group.id,
+                      group,
+                      t,
+                      selected,
+                      expandedId,
+                      onToggle: toggleOne,
+                      onToggleAll: toggleAll,
+                      onExpand: toggleExpand,
+                    }),
+                  ),
+                )
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column' } },
+                  items.map((row) =>
+                    h(SessionRow, {
+                      key: row.id,
+                      row,
+                      t,
+                      selected: selected.has(row.id),
+                      expanded: expandedId === row.id,
+                      onToggle: toggleOne,
+                      onExpand: toggleExpand,
+                    }),
+                  ),
+                ),
+      feed.status === 'ready' && items.length > 0
+        ? feed.hasMore
+          ? h(
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'center' } },
+              h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })),
+            )
+          : h('div', { style: { ...style.faint, textAlign: 'center' } }, t('sessions.allLoaded', { total: feed.total }))
+        : null,
       confirm === null
         ? null
         : h(BatchConfirm, {
@@ -5417,11 +6985,20 @@ ACC.addI18n({
 
 /* ---- pages/templates.js ---- */
 /* Templates page — category/search list, source + rendered dual view, variable
- * form, diff-before-apply through module A's save pipeline, and user-template
- * CRUD (create / edit / import / export / delete) limited to the plugin's own
- * directory. */
+ * form with inline missing-field highlighting, line-level diff before applying
+ * through module A's save pipeline, and user-template CRUD (create / edit /
+ * import / export / delete) limited to the plugin's own directory.
+ *
+ * Layout note: the host settings column is ~360px wide, so the list is a vertical
+ * record list and the diff is rendered line by line (never a wide table). */
 (function templatesPage() {
   const CATEGORY_IDS = ['agents', 'convention', 'persona', 'tooling', 'diagnostics']
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
+  const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }
+  const DIFF_ADD_BG = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)'
+  const DIFF_DEL_BG = 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 14%, transparent)'
+  const DIFF_HUNK_BG = 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))'
 
   /** @returns {'zh' | 'en'} the language the host document declares */
   function currentLang() {
@@ -5437,17 +7014,6 @@ ACC.addI18n({
     return String(value[lang] || value.zh || value.en || '')
   }
 
-  /** @param {{ filename: string, mime: string, text: string }} input */
-  function download(input) {
-    const blob = new Blob([input.text], { type: input.mime })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = input.filename
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
   /** @param {string} content @returns {string[]} */
   function placeholdersOf(content) {
     const out = []
@@ -5458,6 +7024,49 @@ ACC.addI18n({
       match = pattern.exec(String(content || ''))
     }
     return out
+  }
+
+  /** Download helper with URL cleanup on unmount. */
+  function useDownload() {
+    const timers = ACC.useRef([])
+    ACC.useEffect(() => () => {
+      for (const timer of timers.current) clearTimeout(timer)
+      timers.current = []
+    }, [])
+    return ACC.useCallback((input) => {
+      const blob = new Blob([input.text], { type: input.mime })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = input.filename
+      anchor.click()
+      const timer = setTimeout(() => URL.revokeObjectURL(url), 1000)
+      timers.current.push(timer)
+    }, [])
+  }
+
+  /** Inline copy feedback (the host has no toast service). */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      if (text.length === 0) {
+        setState('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => setState('done'), () => setState('failed'))
+        return
+      }
+      setState('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('templates.copied') : state === 'failed' ? props.t('templates.copyFailed') : props.label || props.t('templates.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
   }
 
   /** @param {{ category: string, t: Function }} props */
@@ -5471,27 +7080,100 @@ ACC.addI18n({
   }
 
   /**
-   * Detail pane for one template: variables form, source/rendered tabs, and the
+   * Line-level unified-diff renderer: `+`, `-`, `@@` and context lines keep
+   * their own colour and a `+`/`-` gutter, so a narrow column stays readable.
+   * @param {{ text: string, t: Function, label?: string }} props
+   */
+  function DiffLines(props) {
+    const text = String(props.text || '')
+    const lines = text.split('\n')
+    const visible = lines.length > 400 ? lines.slice(0, 400) : lines
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))', borderRadius: 'var(--dsw-radius-sm, 8px)', overflow: 'hidden' } },
+      visible.map((line, index) => {
+        const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'context'
+        const background = kind === 'add' ? DIFF_ADD_BG : kind === 'del' ? DIFF_DEL_BG : kind === 'hunk' ? DIFF_HUNK_BG : 'transparent'
+        const color = kind === 'add' ? 'var(--dsw-alias-state-success-primary, #22c55e)' : kind === 'del' ? 'var(--dsw-alias-state-error-primary, #ec1313)' : 'inherit'
+        const gutter = kind === 'add' ? '+' : kind === 'del' ? '-' : kind === 'hunk' ? '@' : ' '
+        return h(
+          'div',
+          {
+            key: String(index),
+            style: {
+              display: 'flex',
+              gap: '6px',
+              minWidth: 0,
+              padding: '0 8px',
+              background,
+              fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+              fontSize: '11px',
+              lineHeight: '17px',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            },
+          },
+          h('span', { 'aria-hidden': 'true', style: { flex: '0 0 8px', color } }, gutter),
+          h('span', { style: { minWidth: 0, color: kind === 'context' ? 'inherit' : color } }, line.length === 0 ? ' ' : line),
+        )
+      }),
+      lines.length > visible.length
+        ? h('div', { className: 'acc-muted', style: { padding: '4px 8px', fontSize: '11px' } }, props.t('templates.diffClipped', { shown: visible.length, total: lines.length }))
+        : null,
+    )
+  }
+
+  /** One row of the variable form; missing required values are marked inline. */
+  function VariableField(props) {
+    const { item, value, onChange, t } = props
+    const missing = item.auto !== true && (typeof value !== 'string' || value.length === 0)
+    return h(
+      'div',
+      { className: 'acc-field' },
+      h(
+        'label',
+        { className: 'acc-label', htmlFor: `acc-var-${item.name}`, style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+        h('span', { className: 'acc-mono' }, `{{${item.name}}}`),
+        item.auto === true ? h(C.Badge, { tone: 'neutral' }, t('templates.varAuto')) : null,
+        item.declared === false ? h(C.Badge, { tone: 'warn', title: t('templates.varMissingHint') }, t('templates.varMissing')) : null,
+      ),
+      item.auto === true
+        ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.varAutoHint'))
+        : h('input', {
+            id: `acc-var-${item.name}`,
+            className: 'acc-input acc-mono',
+            type: 'text',
+            value: typeof value === 'string' ? value : '',
+            placeholder: t('templates.varPlaceholder'),
+            'aria-invalid': missing ? 'true' : undefined,
+            onChange: (event) => onChange(item.name, event.target.value),
+          }),
+      missing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.varRequired')) : null,
+    )
+  }
+
+  /**
+   * Detail pane for one template: variable form, source/rendered tabs, and the
    * diff → confirm → apply flow.
-   * @param {{ id: string, t: Function }} props
+   * @param {{ id: string, t: Function, onClose: Function, onChanged: Function }} props
    */
   function TemplateDetail(props) {
     const { id, t } = props
     const detail = ACC.useAsync((context) => ACC.api('templates.get', { id }, context), [id])
-    const [vars, setVars] = useState({})
-    const [tab, setTab] = useState('source')
-    const [rendered, setRendered] = useState(null)
-    const [renderError, setRenderError] = useState(null)
-    const [rendering, setRendering] = useState(false)
-    const [applyOpen, setApplyOpen] = useState(false)
-    const [pathValue, setPathValue] = useState('')
-    const [preview, setPreview] = useState(null)
-    const [previewError, setPreviewError] = useState(null)
-    const [previewing, setPreviewing] = useState(false)
-    const [applying, setApplying] = useState(false)
-    const [applied, setApplied] = useState(null)
+    const [vars, setVars] = ACC.useState({})
+    const [tab, setTab] = ACC.useState('source')
+    const [rendered, setRendered] = ACC.useState(null)
+    const [renderError, setRenderError] = ACC.useState(null)
+    const [rendering, setRendering] = ACC.useState(false)
+    const [applyOpen, setApplyOpen] = ACC.useState(false)
+    const [pathValue, setPathValue] = ACC.useState('')
+    const [preview, setPreview] = ACC.useState(null)
+    const [previewError, setPreviewError] = ACC.useState(null)
+    const [previewing, setPreviewing] = ACC.useState(false)
+    const [applying, setApplying] = ACC.useState(false)
+    const [applied, setApplied] = ACC.useState(null)
 
-    useEffect(() => {
+    ACC.useEffect(() => {
       setVars({})
       setRendered(null)
       setRenderError(null)
@@ -5505,7 +7187,7 @@ ACC.addI18n({
     const data = detail.status === 'ready' ? detail.data : null
     const placeholders = data && Array.isArray(data.placeholders) ? data.placeholders : []
 
-    const initialValues = useMemo(() => {
+    const initialValues = ACC.useMemo(() => {
       const out = {}
       const declared = data && Array.isArray(data.variables) ? data.variables : []
       for (const variable of declared) {
@@ -5514,11 +7196,11 @@ ACC.addI18n({
       return out
     }, [data])
 
-    useEffect(() => {
+    ACC.useEffect(() => {
       setVars(initialValues)
     }, [initialValues])
 
-    const runRender = useCallback(async () => {
+    const runRender = ACC.useCallback(async () => {
       setRendering(true)
       setRenderError(null)
       try {
@@ -5532,7 +7214,7 @@ ACC.addI18n({
       }
     }, [id, vars])
 
-    const openApply = useCallback(() => {
+    const openApply = ACC.useCallback(() => {
       const target = data && typeof data.target === 'string' && data.target.length > 0 ? data.target : 'AGENTS.md'
       setPathValue(target)
       setPreview(null)
@@ -5541,7 +7223,7 @@ ACC.addI18n({
       setApplyOpen(true)
     }, [data])
 
-    const runPreview = useCallback(async () => {
+    const runPreview = ACC.useCallback(async () => {
       setPreviewing(true)
       setPreviewError(null)
       try {
@@ -5555,7 +7237,7 @@ ACC.addI18n({
       }
     }, [id, pathValue, vars])
 
-    const runApply = useCallback(async () => {
+    const runApply = ACC.useCallback(async () => {
       if (preview === null) return
       setApplying(true)
       setPreviewError(null)
@@ -5570,13 +7252,14 @@ ACC.addI18n({
         if (result && result.available !== false) {
           const refreshed = await ACC.api('templates.preview', { id, path: pathValue, variables: vars })
           setPreview(refreshed)
+          props.onChanged()
         }
       } catch (error) {
         setPreviewError(error)
       } finally {
         setApplying(false)
       }
-    }, [id, pathValue, vars, preview])
+    }, [id, pathValue, vars, preview, props.onChanged])
 
     if (detail.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (detail.status === 'error') return h(C.ErrorBox, { error: detail.error, onRetry: detail.reload, label: t('templates.failed') })
@@ -5584,10 +7267,12 @@ ACC.addI18n({
     const missing = rendered && Array.isArray(rendered.missing) ? rendered.missing : (data && data.preview && Array.isArray(data.preview.missing) ? data.preview.missing : [])
     const renderedText = rendered !== null ? rendered.text : (data && data.preview ? data.preview.text : '')
     const autoFilled = rendered !== null && Array.isArray(rendered.autoFilled) ? rendered.autoFilled : (data && data.preview && Array.isArray(data.preview.autoFilled) ? data.preview.autoFilled : [])
+    const missingRequired = placeholders.filter((item) => item.auto !== true && (typeof vars[item.name] !== 'string' || vars[item.name].length === 0))
+    const conflict = previewError !== null && String(previewError.code || '') === 'conflict'
 
     return h(
       'div',
-      { className: 'acc-content-inner' },
+      { style: STACK_STYLE },
       h(
         C.Card,
         {
@@ -5596,122 +7281,160 @@ ACC.addI18n({
           actions: h(
             'div',
             { className: 'acc-row' },
-            h(CategoryBadge, { category: data.category, t }),
-            h(SourceBadge, { source: data.source, t }),
-            h(C.Btn, { tone: 'primary', onClick: openApply }, t('templates.apply')),
+            h(C.Btn, { tone: 'primary', onClick: openApply, icon: 'check' }, t('templates.apply')),
+            h(C.Btn, { tone: 'ghost', onClick: props.onClose, title: t('templates.collapseHint') }, t('templates.collapse')),
           ),
         },
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px' } },
+          h(CategoryBadge, { category: data.category, t }),
+          h(SourceBadge, { source: data.source, t }),
+          h(C.Badge, { tone: 'neutral' }, `${t('templates.bytes')} ${ACC.fmt.bytes(data.bytes)}`),
+          h(C.Badge, { tone: 'neutral' }, `${t('templates.variables')} ${placeholders.length}`),
+        ),
         h(C.KeyValues, {
           items: [
             { label: 'ID', value: h('span', { className: 'acc-mono' }, data.id) },
             { label: t('templates.targetHint'), value: data.target ? h('span', { className: 'acc-mono' }, data.target) : '—' },
             { label: t('templates.vars'), value: placeholders.length > 0 ? placeholders.map((item) => item.name).join(', ') : '—' },
-            { label: t('templates.bytes'), value: ACC.fmt.bytes(data.bytes) },
+            { label: t('common.updatedAt'), value: data.updatedAt ? ACC.fmt.dateTime(data.updatedAt) : '—' },
           ],
         }),
         data.source === 'builtin' ? h(C.Notice, { tone: 'info' }, t('templates.builtinReadonly')) : null,
-        placeholders.length > 0
-          ? h(
-            'div',
-            null,
-            h('div', { className: 'acc-muted' }, t('templates.varsHint')),
+      ),
+      placeholders.length > 0
+        ? h(
+            C.Card,
+            { title: t('templates.varsTitle'), subtitle: t('templates.varsHint') },
             h(
               'div',
-              { className: 'acc-row', style: { marginTop: '6px' } },
-              placeholders.map((item) => h(
-                'label',
-                { key: item.name, className: 'acc-row', style: { gap: '4px' } },
-                h('span', { className: 'acc-mono' }, item.name),
-                item.auto === true && typeof vars[item.name] !== 'string'
-                  ? h(C.Badge, { tone: 'neutral' }, t('templates.varAuto'))
-                  : h('input', {
-                    className: 'acc-select',
-                    type: 'text',
-                    value: typeof vars[item.name] === 'string' ? vars[item.name] : '',
-                    placeholder: item.declared ? '' : t('templates.varMissing'),
-                    onChange: (event) => setVars((previous) => ({ ...previous, [item.name]: event.target.value })),
-                    style: { minWidth: '140px' },
-                  }),
-              )),
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '10px' } },
+              placeholders.map((item) =>
+                h(VariableField, {
+                  key: item.name,
+                  item,
+                  value: vars[item.name],
+                  t,
+                  onChange: (name, value) => setVars((previous) => ({ ...previous, [name]: value })),
+                }),
+              ),
             ),
+            missing.length > 0 ? h(C.Notice, { tone: 'warn' }, `${t('templates.missingVars')}: ${missing.join(', ')}`) : null,
+            autoFilled.length > 0 ? h(C.Notice, { tone: 'info' }, `${t('templates.varAuto')}: ${autoFilled.join(', ')}`) : null,
+            missingRequired.length > 0 ? h(C.Notice, { tone: 'warn' }, t('templates.varRequiredCount', { count: missingRequired.length })) : null,
           )
-          : null,
+        : null,
+      h(
+        C.Card,
+        {
+          title: t('templates.previewTitle'),
+          actions: h(
+            'div',
+            { className: 'acc-row' },
+            h(C.Btn, { onClick: runRender, disabled: rendering || missingRequired.length > 0, icon: 'check' }, rendering ? t('templates.rendering') : t('templates.render')),
+            h(CopyButton, { text: tab === 'source' ? String(data.content || '') : String(renderedText || ''), t, label: t('templates.copyContent') }),
+          ),
+        },
         h(
           'div',
-          { className: 'acc-row' },
-          h(C.Btn, { onClick: runRender, disabled: rendering }, rendering ? t('templates.rendering') : t('templates.render')),
-          h(C.Btn, { tone: 'ghost', onClick: () => setTab('source') }, t('templates.sourceCode')),
-          h(C.Btn, { tone: 'ghost', onClick: () => setTab('rendered') }, t('templates.rendered')),
+          { className: 'acc-tabs', role: 'tablist', 'aria-label': t('templates.viewLabel') },
+          [
+            { id: 'source', label: t('templates.sourceCode') },
+            { id: 'rendered', label: t('templates.rendered') },
+          ].map((entry) =>
+            h(
+              'button',
+              {
+                key: entry.id,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': tab === entry.id,
+                className: `acc-tab${tab === entry.id ? ' is-active' : ''}`,
+                onClick: () => setTab(entry.id),
+              },
+              entry.label,
+            ),
+          ),
         ),
-        renderError ? h(C.ErrorBox, { error: renderError, label: t('templates.failed') }) : null,
-        missing.length > 0
-          ? h(C.Notice, { tone: 'warn' }, `${t('templates.missingVars')}：${missing.join(', ')}`)
-          : null,
-        autoFilled.length > 0
-          ? h(C.Notice, { tone: 'info' }, `${t('templates.varAuto')}：${autoFilled.join(', ')}`)
-          : null,
-        h(C.Code, { text: tab === 'source' ? data.content : renderedText }),
+        renderError ? h(C.ErrorBox, { error: renderError, label: t('templates.failed'), onRetry: runRender }) : null,
+        tab === 'source'
+          ? h(C.Code, { text: String(data.content || '') })
+          : renderedText.length === 0
+            ? h(C.Empty, { title: t('templates.renderedEmpty'), hint: t('templates.renderedEmptyHint'), action: h(C.Btn, { onClick: runRender, disabled: missingRequired.length > 0 }, t('templates.render')) })
+            : h(C.Code, { text: renderedText }),
       ),
       applyOpen
         ? h(
-          C.Modal,
-          { title: t('templates.applyTitle'), onClose: () => setApplyOpen(false) },
-          h('div', { className: 'acc-muted' }, t('templates.applyHint')),
-          h(
-            'label',
-            { className: 'acc-row', style: { gap: '6px' } },
-            h('span', null, t('templates.pathLabel')),
-            h('input', {
-              className: 'acc-select acc-grow',
-              type: 'text',
-              value: pathValue,
-              onChange: (event) => setPathValue(event.target.value),
-              placeholder: 'AGENTS.md',
-            }),
-          ),
-          h('div', { className: 'acc-muted' }, t('templates.pathHint')),
-          h(
-            'div',
-            { className: 'acc-row' },
-            h(C.Btn, { onClick: runPreview, disabled: previewing || pathValue.length === 0 }, previewing ? t('templates.previewing') : t('templates.preview')),
-          ),
-          previewError ? h(C.ErrorBox, { error: previewError, label: t('templates.previewFailed') }) : null,
-          preview !== null
-            ? h(
-              'div',
-              null,
-              h(C.KeyValues, {
-                items: [
-                  { label: t('common.path'), value: h('span', { className: 'acc-mono' }, preview.path) },
-                  { label: t('templates.addedRemoved', { added: preview.added, removed: preview.removed }), value: preview.exists ? `${ACC.fmt.bytes(preview.currentBytes)} → ${ACC.fmt.bytes(preview.nextBytes)}` : t('common.unknown') },
-                  { label: t('templates.diff'), value: preview.writable ? 'writable' : t('templates.notWritable') },
-                ],
-              }),
-              preview.changed === false
-                ? h(C.Notice, { tone: 'success' }, t('templates.noChanges'))
-                : h(C.Code, { text: preview.diff }),
-            )
-            : null,
-          applied !== null
-            ? applied.available === false
-              ? h(C.Notice, { tone: 'warn' }, `${t('templates.applyBlocked')}：${applied.code} — ${applied.reason}`)
-              : h(C.Notice, { tone: 'success' }, `${t('templates.applyDone')}：${applied.path}${applied.backup ? ` · backup=${applied.backup.name || applied.backup}` : ''}`)
-            : null,
-          h(
-            'div',
-            { className: 'acc-row' },
+            C.Card,
+            { title: t('templates.applyTitle'), subtitle: t('templates.applyHint') },
             h(
-              C.Btn,
-              {
-                tone: 'primary',
-                disabled: applying || preview === null || preview.changed === false || preview.writable === false || applied !== null,
-                onClick: runApply,
-              },
-              applying ? t('templates.applying') : t('templates.confirmApply'),
+              'div',
+              { className: 'acc-field' },
+              h('label', { className: 'acc-label', htmlFor: 'acc-template-path' }, t('templates.pathLabel')),
+              h('input', {
+                id: 'acc-template-path',
+                className: 'acc-input acc-mono',
+                type: 'text',
+                value: pathValue,
+                placeholder: 'AGENTS.md',
+                onChange: (event) => { setPathValue(event.target.value); setPreview(null) },
+              }),
+              h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.pathHint')),
             ),
-            h(C.Btn, { tone: 'ghost', onClick: () => setApplyOpen(false) }, t('common.close')),
-          ),
-        )
+            h(
+              C.Toolbar,
+              null,
+              h(C.Btn, { onClick: runPreview, disabled: previewing || pathValue.length === 0, icon: 'check' }, previewing ? t('templates.previewing') : t('templates.preview')),
+              h(C.Btn, { tone: 'ghost', onClick: () => setApplyOpen(false) }, t('common.close')),
+            ),
+            previewError
+              ? h(C.ErrorBox, {
+                  error: previewError,
+                  label: conflict ? t('templates.conflictTitle') : t('templates.previewFailed'),
+                  onRetry: conflict ? runPreview : undefined,
+                })
+              : null,
+            conflict ? h(C.Notice, { tone: 'warn' }, t('templates.conflictHint')) : null,
+            preview !== null
+              ? h(
+                  'div',
+                  { style: STACK_STYLE },
+                  h(C.KeyValues, {
+                    items: [
+                      { label: t('common.path'), value: h('span', { className: 'acc-mono' }, preview.path) },
+                      {
+                        label: t('templates.addedRemoved', { added: preview.added, removed: preview.removed }),
+                        value: preview.exists ? `${ACC.fmt.bytes(preview.currentBytes)} → ${ACC.fmt.bytes(preview.nextBytes)}` : t('common.unknown'),
+                      },
+                      { label: t('templates.diff'), value: preview.writable ? t('templates.writable') : t('templates.notWritable') },
+                    ],
+                  }),
+                  preview.changed === false
+                    ? h(C.Notice, { tone: 'success' }, t('templates.noChanges'))
+                    : h(DiffLines, { text: String(preview.diff || ''), t }),
+                  applied !== null
+                    ? applied.available === false
+                      ? h(C.Notice, { tone: 'warn' }, `${t('templates.applyBlocked')}: ${applied.code} — ${applied.reason}`)
+                      : h(C.Notice, { tone: 'success' }, `${t('templates.applyDone')}: ${applied.path}${applied.backup ? ` · ${t('templates.backup')}=${applied.backup.name || applied.backup}` : ''}`)
+                    : null,
+                  h(
+                    C.Toolbar,
+                    null,
+                    h(
+                      C.Btn,
+                      {
+                        tone: 'primary',
+                        disabled: applying || preview.changed === false || preview.writable === false || applied !== null,
+                        onClick: runApply,
+                      },
+                      applying ? t('templates.applying') : t('templates.confirmApply'),
+                    ),
+                    h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.applySafety')),
+                  ),
+                )
+              : null,
+          )
         : null,
     )
   }
@@ -5719,23 +7442,23 @@ ACC.addI18n({
   /** @param {{ t: Function }} props */
   function TemplatesPage(props) {
     const { t } = props
-    const [category, setCategory] = useState('')
-    const [searchInput, setSearchInput] = useState('')
-    const [query, setQuery] = useState('')
-    const [selectedId, setSelectedId] = useState(null)
-    const [notice, setNotice] = useState(null)
-    const [errorNotice, setErrorNotice] = useState(null)
-    const [modal, setModal] = useState(null)
-    const [busy, setBusy] = useState(false)
+    const [category, setCategory] = ACC.useState('')
+    const [searchInput, setSearchInput] = ACC.useState('')
+    const [query, setQuery] = ACC.useState('')
+    const [selectedId, setSelectedId] = ACC.useState(null)
+    const [notice, setNotice] = ACC.useState(null)
+    const [errorNotice, setErrorNotice] = ACC.useState(null)
+    const [modal, setModal] = ACC.useState(null)
+    const [busy, setBusy] = ACC.useState(false)
 
-    useEffect(() => {
+    ACC.useEffect(() => {
       const timer = setTimeout(() => setQuery(searchInput), 300)
       return () => clearTimeout(timer)
     }, [searchInput])
 
     const list = ACC.useAsync((context) => ACC.api('templates.list', { category, query }, context), [category, query])
 
-    const runAction = useCallback(async (action) => {
+    const runAction = ACC.useCallback(async (action) => {
       setBusy(true)
       setErrorNotice(null)
       try {
@@ -5751,16 +7474,34 @@ ACC.addI18n({
       }
     }, [list.reload])
 
+    /** Esc leaves the detail pane while no dialog is open. */
+    ACC.useEffect(() => {
+      if (selectedId === null || modal !== null) return undefined
+      const handler = (event) => {
+        if (event.key !== 'Escape') return
+        const tag = event.target && event.target.tagName ? String(event.target.tagName).toLowerCase() : ''
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+        event.stopPropagation()
+        setSelectedId(null)
+      }
+      document.addEventListener('keydown', handler)
+      return () => document.removeEventListener('keydown', handler)
+    }, [selectedId, modal])
+
     if (list.status === 'loading' && list.data === undefined) return h(C.Loading, { label: t('common.loading') })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('templates.failed') })
 
     const data = list.data || { items: [], total: 0, categories: [] }
     const items = Array.isArray(data.items) ? data.items : []
-    const rows = items.map((item) => ({ ...item, titleText: localized(item.title) }))
+    const categoryCount = (id) => {
+      const entry = Array.isArray(data.categories) ? data.categories.find((categoryEntry) => categoryEntry.id === id) : undefined
+      return entry ? entry.count : 0
+    }
+    const totalCount = Array.isArray(data.categories) ? data.categories.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0) : items.length
 
     return h(
       'div',
-      { className: 'acc-content-inner' },
+      { style: PAGE_STYLE },
       h(
         C.Card,
         {
@@ -5771,129 +7512,136 @@ ACC.addI18n({
             { className: 'acc-row' },
             h(C.Btn, { tone: 'primary', onClick: () => setModal({ kind: 'create' }) }, t('templates.create')),
             h(C.Btn, { onClick: () => setModal({ kind: 'import' }) }, t('templates.import')),
-            h(C.Btn, { tone: 'ghost', onClick: list.reload }, t('templates.refresh')),
+            h(C.Btn, { tone: 'ghost', onClick: list.reload, icon: 'retry', ariaLabel: t('templates.refresh') }, t('templates.refresh')),
           ),
         },
         h(
-          C.Toolbar,
-          null,
-          h(
-            'select',
-            {
-              className: 'acc-select',
-              value: category,
-              'aria-label': t('templates.category'),
-              onChange: (event) => setCategory(event.target.value),
-            },
-            h('option', { value: '' }, t('templates.allCategories')),
-            CATEGORY_IDS.map((id) => {
-              const counts = Array.isArray(data.categories) ? data.categories.find((entry) => entry.id === id) : undefined
-              return h('option', { key: id, value: id }, `${t(`templates.category.${id}`)}${counts ? ` （${counts.count}）` : ''}`)
-            }),
-          ),
+          'div',
+          { className: 'acc-tabs', role: 'tablist', 'aria-label': t('templates.category') },
+          [{ id: '', label: t('templates.allCategories'), count: totalCount }]
+            .concat(CATEGORY_IDS.map((id) => ({ id, label: t(`templates.category.${id}`), count: categoryCount(id) })))
+            .map((entry) =>
+              h(
+                'button',
+                {
+                  key: entry.id === '' ? 'all' : entry.id,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': category === entry.id,
+                  className: `acc-tab${category === entry.id ? ' is-active' : ''}`,
+                  onClick: () => setCategory(entry.id),
+                },
+                `${entry.label} ${entry.count}`,
+              ),
+            ),
+        ),
+        h(
+          'div',
+          { className: 'acc-row' },
           h('input', {
-            className: 'acc-select acc-grow',
+            className: 'acc-input acc-grow',
             type: 'search',
             value: searchInput,
             placeholder: t('templates.searchPlaceholder'),
             'aria-label': t('templates.search'),
             onChange: (event) => setSearchInput(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Escape') setSearchInput('') },
           }),
-          h('span', { className: 'acc-muted' }, `${items.length} / ${data.total}`),
+          h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${items.length} / ${data.total}`),
         ),
-        data.problem ? h(C.Notice, { tone: 'warn' }, `${t('templates.problem')}：${data.problem}`) : null,
+        data.problem ? h(C.Notice, { tone: 'warn' }, `${t('templates.problem')}: ${data.problem}`) : null,
         errorNotice ? h(C.ErrorBox, { error: errorNotice, label: t('templates.failed') }) : null,
         notice ? h(C.Notice, { tone: 'success' }, String(notice)) : null,
-        h(C.Table, {
-          columns: [
-            {
-              key: 'titleText',
-              label: t('templates.name'),
-              render: (row) => h(
-                'div',
-                null,
-                h(C.Btn, { tone: 'ghost', onClick: () => setSelectedId(row.id) }, row.titleText),
-                h('div', { className: 'acc-muted acc-mono' }, row.id),
-              ),
-            },
-            {
-              key: 'source',
-              label: t('templates.source'),
-              render: (row) => h(SourceBadge, { source: row.source, t }),
-            },
-            {
-              key: 'category',
-              label: t('templates.category'),
-              render: (row) => h(CategoryBadge, { category: row.category, t }),
-            },
-            { key: 'variableCount', label: t('templates.vars'), align: 'right', render: (row) => String(row.variableCount) },
-            { key: 'bytes', label: t('templates.bytes'), align: 'right', render: (row) => ACC.fmt.bytes(row.bytes) },
-            {
-              key: 'updatedAt',
-              label: t('templates.updated'),
-              render: (row) => (row.updatedAt ? ACC.fmt.relTime(row.updatedAt) : '—'),
-            },
-            {
-              key: 'actions',
-              label: t('common.detail'),
-              render: (row) => h(
+        items.length === 0
+          ? h(C.Empty, {
+              title: t('templates.empty'),
+              hint: t('templates.emptyHint'),
+              icon: 'inbox',
+              action: h(
                 'div',
                 { className: 'acc-row' },
-                h(C.Btn, { onClick: () => setSelectedId(row.id) }, t('common.detail')),
-                h(C.Btn, {
-                  onClick: () => {
-                    runAction(async () => {
-                      const exported = await ACC.api('templates.export', { id: row.id })
-                      setModal({ kind: 'export', payload: exported })
-                      return null
-                    }).catch(() => {})
-                  },
-                }, t('templates.export')),
-                row.source === 'user'
-                  ? h(C.Btn, { onClick: () => setModal({ kind: 'edit', payload: row }) }, t('templates.edit'))
-                  : null,
-                row.source === 'user'
-                  ? h(C.Btn, { tone: 'danger', onClick: () => setModal({ kind: 'delete', payload: row }) }, t('templates.delete'))
-                  : null,
+                h(C.Btn, { tone: 'primary', onClick: () => setModal({ kind: 'create' }) }, t('templates.create')),
+                h(C.Btn, { tone: 'ghost', onClick: () => { setCategory(''); setSearchInput('') } }, t('templates.clearFilters')),
               ),
-            },
-          ],
-          rows,
-          rowKey: 'id',
-          empty: h(C.Empty, { title: t('templates.empty'), hint: t('templates.emptyHint') }),
-        }),
+            })
+          : h(
+              'div',
+              { className: 'acc-list' },
+              items.map((item) =>
+                h(
+                  'button',
+                  {
+                    key: item.id,
+                    type: 'button',
+                    className: `acc-list-item${selectedId === item.id ? ' is-selected' : ''}`,
+                    'aria-selected': selectedId === item.id,
+                    'aria-label': `${t('templates.openPreview')}: ${localized(item.title)}`,
+                    onClick: () => setSelectedId(item.id),
+                    style: { flexDirection: 'column', alignItems: 'stretch', gap: '3px' },
+                  },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px' } },
+                    h('strong', { style: { minWidth: 0, ...CLAMP_STYLE } }, localized(item.title)),
+                    h(CategoryBadge, { category: item.category, t }),
+                    h(SourceBadge, { source: item.source, t }),
+                    h('span', { className: 'acc-grow' }),
+                    h('span', { className: 'acc-mono', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '90px' }, title: item.id }, item.id),
+                  ),
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
+                    h('span', { className: 'acc-muted', style: { ...CLAMP_STYLE } }, localized(item.description) || '—'),
+                    h('span', { className: 'acc-muted' }, `${ACC.fmt.bytes(item.bytes)} · ${t('templates.variables')} ${item.variableCount}`),
+                    item.updatedAt ? h('span', { className: 'acc-muted' }, ACC.fmt.relTime(item.updatedAt)) : null,
+                  ),
+                ),
+              ),
+            ),
         h(C.Truncated, { truncated: data.truncated, total: data.total, shown: items.length, label: t('common.truncated', { shown: items.length, total: data.total }) }),
+        items.length > 0 && selectedId === null ? h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.selectHint')) : null,
+        items.some((item) => item.source === 'user')
+          ? h(
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+              h(C.Btn, { tone: 'ghost', onClick: () => setModal({ kind: 'import' }) }, t('templates.import')),
+            )
+          : null,
       ),
       selectedId === null
-        ? h(C.Empty, { title: t('templates.select') })
-        : h(TemplateDetail, { id: selectedId, t }),
-      modal === null ? null : h(TemplateModal, {
-        key: `${modal.kind}:${(modal.payload && modal.payload.id) || ''}`,
-        modal,
-        t,
-        busy,
-        onClose: () => setModal(null),
-        onSubmit: async (action) => {
-          const result = await runAction(action)
-          setModal(null)
-          if (modal.kind === 'delete' && modal.payload) {
-            setSelectedId((current) => (current === modal.payload.id ? null : current))
-          }
-          return result
-        },
-      }),
+        ? null
+        : h(TemplateDetail, { id: selectedId, t, onClose: () => setSelectedId(null), onChanged: list.reload }),
+      modal === null
+        ? null
+        : h(TemplateModal, {
+            key: `${modal.kind}:${(modal.payload && modal.payload.id) || ''}`,
+            modal,
+            t,
+            busy,
+            onClose: () => setModal(null),
+            onSubmit: async (action) => {
+              const result = await runAction(action)
+              setModal(null)
+              if (modal.kind === 'delete' && modal.payload) {
+                setSelectedId((current) => (current === modal.payload.id ? null : current))
+              }
+              return result
+            },
+          }),
     )
   }
 
   /**
-   * One modal for create / edit / import / export / delete.
+   * One modal for create / edit / import / export / delete. Every dialog keeps
+   * an explicit primary action whose label states the consequence.
    * @param {{ modal: any, t: Function, busy: boolean, onClose: Function, onSubmit: Function }} props
    */
   function TemplateModal(props) {
     const { modal, t } = props
     const kind = modal.kind
     const payload = modal.payload || {}
-    const [form, setForm] = useState(() => ({
+    const download = useDownload()
+    const [form, setForm] = ACC.useState(() => ({
       id: kind === 'edit' ? payload.id : '',
       category: kind === 'edit' ? payload.category : 'agents',
       titleZh: kind === 'edit' ? localized(payload.title) : '',
@@ -5904,11 +7652,13 @@ ACC.addI18n({
       tags: kind === 'edit' && Array.isArray(payload.tags) ? payload.tags.join(', ') : '',
       content: '',
     }))
-    const [importText, setImportText] = useState('')
-    const [localError, setLocalError] = useState(null)
+    const [importText, setImportText] = ACC.useState('')
+    const [localError, setLocalError] = ACC.useState(null)
+    const [downloaded, setDownloaded] = ACC.useState(false)
+    const [copyState, setCopyState] = ACC.useState('idle')
 
-    useEffect(() => {
-      if (kind !== 'edit') return
+    ACC.useEffect(() => {
+      if (kind !== 'edit') return undefined
       let alive = true
       ACC.api('templates.get', { id: payload.id })
         .then((detail) => {
@@ -5920,6 +7670,12 @@ ACC.addI18n({
         })
       return () => { alive = false }
     }, [kind, payload.id])
+
+    ACC.useEffect(() => {
+      if (copyState === 'idle') return undefined
+      const timer = setTimeout(() => setCopyState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [copyState])
 
     /** @param {string} field @param {string} value */
     const setField = (field, value) => setForm((previous) => ({ ...previous, [field]: value }))
@@ -5949,189 +7705,280 @@ ACC.addI18n({
 
     if (kind === 'export') {
       const text = JSON.stringify(payload.document, null, 2)
+      const copy = () => {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(() => setCopyState('done'), () => setCopyState('failed'))
+          return
+        }
+        setCopyState('failed')
+      }
       return h(
         C.Modal,
-        { title: t('templates.exportTitle'), onClose: props.onClose },
+        {
+          title: t('templates.exportTitle'),
+          onClose: props.onClose,
+          footer: h(
+            'div',
+            { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+            h(C.Btn, {
+              tone: 'primary',
+              onClick: () => {
+                download({ filename: payload.filename || `${payload.document.id}.json`, mime: 'application/json;charset=utf-8', text })
+                setDownloaded(true)
+              },
+            }, downloaded ? t('templates.downloaded') : t('templates.download')),
+            h(C.Btn, { tone: 'ghost', onClick: copy }, copyState === 'done' ? t('templates.copied') : copyState === 'failed' ? t('templates.copyFailed') : t('templates.copy')),
+            h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
+          ),
+        },
+        h(C.Notice, { tone: 'info' }, t('templates.exportHint')),
         h(C.Code, { text }),
-        h(
-          'div',
-          { className: 'acc-row' },
-          h(C.Btn, {
-            tone: 'primary',
-            onClick: () => download({ filename: payload.filename || `${payload.document.id}.json`, mime: 'application/json;charset=utf-8', text }),
-          }, t('templates.download')),
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
-        ),
       )
     }
 
     if (kind === 'delete') {
+      const deleting = props.busy
       return h(
         C.Modal,
-        { title: t('templates.deleteTitle'), onClose: props.onClose },
+        {
+          title: t('templates.deleteTitle'),
+          tone: 'warning',
+          onClose: props.onClose,
+          footer: h(
+            'div',
+            { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+            h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
+            h(
+              C.Btn,
+              {
+                tone: 'danger',
+                disabled: deleting,
+                onClick: async () => {
+                  setLocalError(null)
+                  try {
+                    await props.onSubmit(async () => {
+                      await ACC.api('templates.delete', { id: payload.id, confirm: true })
+                      return t('templates.deleted')
+                    })
+                  } catch (error) {
+                    setLocalError(error)
+                  }
+                },
+              },
+              deleting ? t('templates.deleting') : t('templates.deleteCta'),
+            ),
+          ),
+        },
         h(C.Notice, { tone: 'danger' }, t('templates.deleteConfirm')),
         h('div', { className: 'acc-mono' }, payload.id),
+        h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.deleteScope')),
         localError ? h(C.ErrorBox, { error: localError, label: t('templates.delete') }) : null,
-        h(
-          'div',
-          { className: 'acc-row' },
-          h(C.Btn, {
-            tone: 'danger',
-            disabled: props.busy,
-            onClick: async () => {
-              setLocalError(null)
-              try {
-                await props.onSubmit(async () => {
-                  await ACC.api('templates.delete', { id: payload.id, confirm: true })
-                  return t('templates.deleted')
-                })
-              } catch (error) {
-                setLocalError(error)
-              }
-            },
-          }, t('templates.delete')),
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
-        ),
       )
     }
 
     if (kind === 'import') {
       return h(
         C.Modal,
-        { title: t('templates.importTitle'), onClose: props.onClose },
+        {
+          title: t('templates.importTitle'),
+          onClose: props.onClose,
+          footer: h(
+            'div',
+            { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+            h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
+            h(
+              C.Btn,
+              {
+                tone: 'primary',
+                disabled: props.busy || importText.trim().length === 0,
+                onClick: async () => {
+                  setLocalError(null)
+                  let document_
+                  try {
+                    document_ = JSON.parse(importText)
+                  } catch (error) {
+                    setLocalError(Object.assign(new Error(t('templates.importParseFailed')), { code: 'bad_request', hint: String(error && error.message) }))
+                    return
+                  }
+                  try {
+                    await props.onSubmit(async () => {
+                      const result = await ACC.api('templates.import', { document: document_, overwrite: true })
+                      return `${t('templates.imported')}: ${result.imported}`
+                    })
+                  } catch (error) {
+                    setLocalError(error)
+                  }
+                },
+              },
+              t('templates.importRun'),
+            ),
+          ),
+        },
         h('div', { className: 'acc-muted' }, t('templates.importHint')),
-        h('textarea', {
-          className: 'acc-select',
-          value: importText,
-          rows: 12,
-          style: { fontFamily: 'var(--ds-font-family-code, var(--acc-mono))', fontSize: '11px' },
-          onChange: (event) => setImportText(event.target.value),
-        }),
-        localError ? h(C.ErrorBox, { error: localError, label: t('templates.applyFailed') }) : null,
         h(
           'div',
-          { className: 'acc-row' },
-          h(C.Btn, {
-            tone: 'primary',
-            disabled: props.busy || importText.trim().length === 0,
-            onClick: async () => {
-              setLocalError(null)
-              let document
-              try {
-                document = JSON.parse(importText)
-              } catch (error) {
-                setLocalError(Object.assign(new Error('JSON 解析失败'), { code: 'bad_request', hint: String(error && error.message) }))
-                return
-              }
-              try {
-                await props.onSubmit(async () => {
-                  const result = await ACC.api('templates.import', { document, overwrite: true })
-                  return `${t('templates.imported')}：${result.imported}`
-                })
-              } catch (error) {
-                setLocalError(error)
-              }
-            },
-          }, t('templates.importRun')),
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-import' }, t('templates.importDocument')),
+          h('textarea', {
+            id: 'acc-template-import',
+            className: 'acc-textarea',
+            value: importText,
+            rows: 12,
+            spellCheck: false,
+            'aria-invalid': localError !== null ? 'true' : undefined,
+            onChange: (event) => setImportText(event.target.value),
+          }),
         ),
+        h(C.Notice, { tone: 'warn' }, t('templates.importOverwriteHint')),
+        localError ? h(C.ErrorBox, { error: localError, label: t('templates.applyFailed') }) : null,
       )
     }
 
     // create / edit form
     const isEdit = kind === 'edit'
-    const invalid = form.id.trim().length === 0 || form.titleZh.trim().length === 0 || form.titleEn.trim().length === 0 || form.content.trim().length === 0
+    const idMissing = form.id.trim().length === 0
+    const titleZhMissing = form.titleZh.trim().length === 0
+    const titleEnMissing = form.titleEn.trim().length === 0
+    const contentMissing = form.content.trim().length === 0
+    const invalid = idMissing || titleZhMissing || titleEnMissing || contentMissing
+    const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/
+    const idInvalidPattern = !idMissing && !idPattern.test(form.id.trim())
+    const fieldError = (missing) => missing ? { 'aria-invalid': 'true' } : {}
     return h(
       C.Modal,
-      { title: isEdit ? t('templates.editTitle') : t('templates.newTitle'), onClose: props.onClose },
+      {
+        title: isEdit ? t('templates.editTitle') : t('templates.newTitle'),
+        onClose: props.onClose,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
+          h(
+            C.Btn,
+            {
+              tone: 'primary',
+              disabled: props.busy || invalid || idInvalidPattern,
+              onClick: async () => {
+                setLocalError(null)
+                const document_ = buildDocument(form)
+                try {
+                  await props.onSubmit(async () => {
+                    if (isEdit) {
+                      await ACC.api('templates.update', { id: form.id, template: document_ })
+                      return t('templates.saved')
+                    }
+                    await ACC.api('templates.create', { template: document_ })
+                    return t('templates.saved')
+                  })
+                } catch (error) {
+                  setLocalError(error)
+                }
+              },
+            },
+            props.busy ? t('templates.saving') : isEdit ? t('templates.saveEdit') : t('templates.saveCreate'),
+          ),
+        ),
+      },
       h(
         'div',
-        { className: 'acc-row' },
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.id')),
+        { className: 'acc-grid-2' },
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-id' }, t('templates.form.id')),
           h('input', {
-            className: 'acc-select',
+            id: 'acc-template-form-id',
+            className: 'acc-input acc-mono',
             type: 'text',
             value: form.id,
             disabled: isEdit,
             placeholder: 'my-template',
+            ...fieldError(idMissing || idInvalidPattern),
             onChange: (event) => setField('id', event.target.value),
-          })),
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.category')),
-          h('select', {
-            className: 'acc-select',
-            value: form.category,
-            onChange: (event) => setField('category', event.target.value),
-          }, CATEGORY_IDS.map((id) => h('option', { key: id, value: id }, t(`templates.category.${id}`))))),
+          }),
+          h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, idInvalidPattern ? t('templates.form.idInvalid') : t('templates.form.idHint')),
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-category' }, t('templates.form.category')),
+          h(
+            'select',
+            { id: 'acc-template-form-category', className: 'acc-select', value: form.category, onChange: (event) => setField('category', event.target.value) },
+            CATEGORY_IDS.map((id) => h('option', { key: id, value: id }, t(`templates.category.${id}`))),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-title-zh' }, t('templates.form.titleZh')),
+          h('input', {
+            id: 'acc-template-form-title-zh',
+            className: 'acc-input',
+            type: 'text',
+            value: form.titleZh,
+            ...fieldError(titleZhMissing),
+            onChange: (event) => setField('titleZh', event.target.value),
+          }),
+          titleZhMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-title-en' }, t('templates.form.titleEn')),
+          h('input', {
+            id: 'acc-template-form-title-en',
+            className: 'acc-input',
+            type: 'text',
+            value: form.titleEn,
+            ...fieldError(titleEnMissing),
+            onChange: (event) => setField('titleEn', event.target.value),
+          }),
+          titleEnMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-desc-zh' }, t('templates.form.descZh')),
+          h('input', { id: 'acc-template-form-desc-zh', className: 'acc-input', type: 'text', value: form.descZh, onChange: (event) => setField('descZh', event.target.value) }),
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-desc-en' }, t('templates.form.descEn')),
+          h('input', { id: 'acc-template-form-desc-en', className: 'acc-input', type: 'text', value: form.descEn, onChange: (event) => setField('descEn', event.target.value) }),
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-target' }, t('templates.form.target')),
+          h('input', { id: 'acc-template-form-target', className: 'acc-input acc-mono', type: 'text', value: form.target, onChange: (event) => setField('target', event.target.value) }),
+        ),
+        h(
+          'div',
+          { className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-template-form-tags' }, t('templates.form.tags')),
+          h('input', { id: 'acc-template-form-tags', className: 'acc-input', type: 'text', value: form.tags, placeholder: 'a, b', onChange: (event) => setField('tags', event.target.value) }),
+        ),
       ),
-      h('div', { className: 'acc-muted' }, t('templates.form.idHint')),
       h(
         'div',
-        { className: 'acc-row' },
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.titleZh')),
-          h('input', { className: 'acc-select', type: 'text', value: form.titleZh, onChange: (event) => setField('titleZh', event.target.value) })),
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.titleEn')),
-          h('input', { className: 'acc-select', type: 'text', value: form.titleEn, onChange: (event) => setField('titleEn', event.target.value) })),
+        { className: 'acc-field' },
+        h('label', { className: 'acc-label', htmlFor: 'acc-template-form-content' }, t('templates.form.content')),
+        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('templates.form.contentHint')),
+        h('textarea', {
+          id: 'acc-template-form-content',
+          className: 'acc-textarea',
+          value: form.content,
+          rows: 12,
+          spellCheck: false,
+          ...fieldError(contentMissing),
+          onChange: (event) => setField('content', event.target.value),
+        }),
+        contentMissing ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, t('templates.form.required')) : null,
+        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${t('templates.form.variablesNote')}: ${placeholdersOf(form.content).join(', ') || '—'}`),
       ),
-      h(
-        'div',
-        { className: 'acc-row' },
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.descZh')),
-          h('input', { className: 'acc-select', type: 'text', value: form.descZh, onChange: (event) => setField('descZh', event.target.value) })),
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.descEn')),
-          h('input', { className: 'acc-select', type: 'text', value: form.descEn, onChange: (event) => setField('descEn', event.target.value) })),
-      ),
-      h(
-        'div',
-        { className: 'acc-row' },
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.target')),
-          h('input', { className: 'acc-select', type: 'text', value: form.target, onChange: (event) => setField('target', event.target.value) })),
-        h('label', { className: 'acc-row', style: { gap: '4px' } },
-          h('span', null, t('templates.form.tags')),
-          h('input', { className: 'acc-select', type: 'text', value: form.tags, onChange: (event) => setField('tags', event.target.value) })),
-      ),
-      h('div', { className: 'acc-muted' }, t('templates.form.contentHint')),
-      h('textarea', {
-        className: 'acc-select',
-        value: form.content,
-        rows: 12,
-        style: { fontFamily: 'var(--ds-font-family-code, var(--acc-mono))', fontSize: '11px' },
-        onChange: (event) => setField('content', event.target.value),
-      }),
-      h('div', { className: 'acc-muted' }, `${t('templates.form.variablesNote')}：${placeholdersOf(form.content).join(', ') || '—'}`),
       localError ? h(C.ErrorBox, { error: localError, label: t('templates.applyFailed') }) : null,
-      h(
-        'div',
-        { className: 'acc-row' },
-        h(C.Btn, {
-          tone: 'primary',
-          disabled: props.busy || invalid,
-          onClick: async () => {
-            setLocalError(null)
-            const document = buildDocument(form)
-            try {
-              await props.onSubmit(async () => {
-                if (isEdit) {
-                  await ACC.api('templates.update', { id: form.id, template: document })
-                  return t('templates.saved')
-                }
-                await ACC.api('templates.create', { template: document })
-                return t('templates.saved')
-              })
-            } catch (error) {
-              setLocalError(error)
-            }
-          },
-        }, props.busy ? t('templates.saving') : t('templates.save')),
-        h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.cancel')),
-        invalid ? h('span', { className: 'acc-muted' }, t('templates.form.invalid')) : null,
-      ),
     )
   }
 
@@ -6146,13 +7993,20 @@ ACC.addI18n({
 
 /* ---- pages/tools.js ---- */
 /* Tools page — read-only registry inventory with the three status layers
- * (registered / visible to the selected Agent / called in history). Every
- * unavailable block shows its reason; the page never runs a tool probe. */
+ * (registered / visible to the selected Agent / called in history).
+ *
+ * Interaction rules kept here:
+ *   - The inventory is filterable and never calls a probe.
+ *   - A tool row is one button (`aria-expanded`) that opens the detail card;
+ *     `/` focuses the search field and Esc collapses the open detail.
+ *   - Every unavailable block shows its reason instead of a 0.
+ *   - Schema text and evidence rows are copyable, so a report can quote them. */
 (function toolsPage() {
-  /* Layout only: the host scrolls the content column, so pages never take over
-   * height/overflow. Colors/typography come from the shared acc-* classes. */
+  /* Layout only: the host scrolls the content column, so the page never takes
+   * over height/overflow. Colors/typography come from the shared acc-* classes. */
   const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
+  const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '260px' }
 
   /** @param {string} value @param {Function} t */
   function statusBadge(value, t) {
@@ -6161,12 +8015,31 @@ ACC.addI18n({
     return h(C.Badge, { tone, title: String(value) }, label)
   }
 
+  /**
+   * A named layer badge ("✓ registered" / "✗ visible") so three yes/no badges
+   * in a row stay distinguishable without hovering.
+   * @param {{ label: string, value: string, t: Function }} props
+   */
+  function layerBadge(props) {
+    const tone = props.value === 'yes' ? 'success' : props.value === 'no' ? 'neutral' : 'warn'
+    const glyph = props.value === 'yes' ? '✓' : props.value === 'no' ? '✗' : '?'
+    const text = props.value === 'yes' ? props.t('tools.yes') : props.value === 'no' ? props.t('tools.no') : props.value === 'unknown' ? props.t('tools.unknown') : props.t('common.unavailable')
+    return h(C.Badge, { tone, title: `${props.label}: ${text}` }, `${glyph} ${props.label}`)
+  }
+
+  /** @param {unknown} rate @param {Function} t */
+  function rateValue(rate) {
+    if (rate === null || typeof rate !== 'object') return null
+    const source = /** @type {Record<string, any>} */ (rate)
+    if (source.available === true && typeof source.value === 'number') return source.value
+    return null
+  }
+
   /** @param {unknown} rate @param {Function} t */
   function rateText(rate, t) {
-    if (rate === null || typeof rate !== 'object') return String(t('common.unknown'))
-    const source = /** @type {Record<string, any>} */ (rate)
-    if (source.available === true && typeof source.value === 'number') return `${(source.value * 100).toFixed(1)}%`
-    return String(t('common.unavailable'))
+    const value = rateValue(rate)
+    if (value === null) return String(t('common.unavailable'))
+    return `${(value * 100).toFixed(1)}%`
   }
 
   /** @param {number | null | undefined} value */
@@ -6174,6 +8047,67 @@ ACC.addI18n({
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
     if (value < 1000) return `${Math.round(value)} ms`
     return `${(value / 1000).toFixed(2)} s`
+  }
+
+  /**
+   * Share of one cluster inside the failed calls of the window, rendered as a
+   * bar with the exact numbers in its text alternative.
+   * @param {{ count: number, total: number, t: Function }} props
+   */
+  function RatioBar(props) {
+    const total = props.total > 0 ? props.total : 0
+    const ratio = total === 0 ? 0 : Math.min(1, props.count / total)
+    const percent = total === 0 ? '0' : (ratio * 100).toFixed(0)
+    const label = props.t('tools.clusterShare', { count: props.count, percent })
+    return h(
+      'div',
+      { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '150px' } },
+      h(
+        'div',
+        { className: 'acc-bar', role: 'img', 'aria-label': label, title: label, style: { flex: '1 1 auto' } },
+        h('div', { className: 'acc-bar-fill is-danger', style: { width: `${Math.round(ratio * 100)}%` } }),
+      ),
+      h('span', { className: 'acc-muted', style: { fontVariantNumeric: 'tabular-nums' } }, `${percent}%`),
+    )
+  }
+
+  /** Copy one block of evidence text; feedback is inline, not a toast. */
+  function CopyButton(props) {
+    const [state, setState] = ACC.useState('idle')
+    const copy = ACC.useCallback(() => {
+      const text = String(props.text || '')
+      const finish = (next) => setState(next)
+      if (text.length === 0) {
+        finish('failed')
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(() => finish('done'), () => finish('failed'))
+        return
+      }
+      finish('failed')
+    }, [props.text])
+    ACC.useEffect(() => {
+      if (state === 'idle') return undefined
+      const timer = setTimeout(() => setState('idle'), 1800)
+      return () => clearTimeout(timer)
+    }, [state])
+    const label = state === 'done' ? props.t('tools.copied') : state === 'failed' ? props.t('tools.copyFailed') : props.label || props.t('tools.copy')
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, 'aria-live': 'polite' }, label)
+  }
+
+  /** Esc collapses the open detail panel while it is open. */
+  function useEscape(active, onEscape) {
+    ACC.useEffect(() => {
+      if (!active) return undefined
+      const handler = (event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        onEscape()
+      }
+      document.addEventListener('keydown', handler)
+      return () => document.removeEventListener('keydown', handler)
+    }, [active, onEscape])
   }
 
   /** @param {{ value: unknown, onOpen: Function, t: Function }} props */
@@ -6184,12 +8118,13 @@ ACC.addI18n({
     return h(C.Badge, { tone, title: String(source.basis || '') }, label)
   }
 
-  /** @param {{ detail: any, t: Function }} props */
+  /** @param {{ detail: any, t: Function, onClose: Function }} props */
   function DetailBody(props) {
-    const { detail, t } = props
+    const { detail, t, onClose } = props
     const definition = detail.definition || {}
     const history = detail.history || {}
     const checks = detail.checks || {}
+    const status = detail.status || {}
     const clusters = Array.isArray(history.errorClusters) ? history.errorClusters : []
     const samples = Array.isArray(history.failureSamples) ? history.failureSamples : []
     const agents = Array.isArray(detail.visibility && detail.visibility.agents) ? detail.visibility.agents : []
@@ -6197,77 +8132,96 @@ ACC.addI18n({
     const parameters = detail.schema && detail.schema.parameters
     const outputSchema = detail.schema && detail.schema.outputSchema
     const issues = Array.isArray(definition.issues) ? definition.issues : []
+    const failures = typeof history.failures === 'number' ? history.failures : 0
+    const clusterMax = clusters.reduce((max, cluster) => Math.max(max, Number(cluster.count) || 0), 0)
+    const schemaText = parameters === null || parameters === undefined ? '' : String(parameters.text || '')
 
     return h(
       'div',
-      { style: PAGE_STYLE },
+      { style: STACK_STYLE },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'div',
+          { className: 'acc-row' },
+          statusBadge(status.registered, t),
+          statusBadge(status.visibleToCurrentAgent, t),
+          statusBadge(status.called, t),
+          h(SourceBadge, { value: detail.source, t }),
+        ),
+        h(C.Btn, { tone: 'ghost', onClick: onClose, title: t('tools.closeDetailHint') }, t('tools.closeDetail')),
+      ),
       h(C.Notice, { tone: 'info' }, t('tools.probeNotice')),
-      h(
-        C.Card,
-        { title: t('tools.detailChecks') },
-        definition.available === false
-          ? h(C.Notice, { tone: 'warn' }, String(definition.reason || ''))
-          : h(C.KeyValues, {
-              items: [
-                { label: t('tools.definitionComplete'), value: statusBadge(definition.definitionComplete === true ? 'yes' : 'no', t) },
-                { label: t('tools.schemaParsable'), value: statusBadge(definition.schemaParsable === true ? 'yes' : 'no', t) },
-                { label: t('tools.executablePresent'), value: statusBadge(definition.hasExecute === true ? 'yes' : 'no', t) },
-                { label: t('tools.nameUnique'), value: statusBadge(checks.nameUnique === true ? 'yes' : checks.nameUnique === false ? 'no' : 'unknown', t) },
-                { label: t('tools.parameterCount'), value: String(definition.parameterCount === undefined ? '—' : definition.parameterCount) },
-                { label: t('tools.definitionTimeout'), value: definition.timeoutMs === null || definition.timeoutMs === undefined ? '—' : msText(definition.timeoutMs) },
-                { label: t('tools.shadowedIn'), value: Array.isArray(checks.shadowedIn) && checks.shadowedIn.length > 0 ? checks.shadowedIn.join(', ') : t('common.none') },
-              ],
-            }),
-        issues.length === 0
-          ? h(C.Notice, { tone: 'success' }, t('tools.noIssues'))
-          : h(C.Table, {
-              columns: [
-                { key: 'code', label: t('tools.issueCode'), render: (row) => h('span', { className: 'acc-mono' }, row.code) },
-                { key: 'message', label: t('tools.issueMessage') },
-              ],
-              rows: issues,
-              rowKey: 'code',
-            }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.statusTitle') },
-        h(C.KeyValues, {
-          items: [
-            { label: t('tools.registered'), value: statusBadge(detail.status.registered === 'yes' ? 'yes' : 'no', t) },
-            { label: t('tools.registeredWhere'), value: Array.isArray(detail.registeredWhere) && detail.registeredWhere.length > 0 ? detail.registeredWhere.join(', ') : '—' },
-            { label: t('tools.visible'), value: statusBadge(detail.status.visibleToCurrentAgent, t) },
-            { label: t('tools.called'), value: statusBadge(detail.status.called, t) },
-            { label: t('tools.source'), value: h(SourceBadge, { value: detail.source, t }) },
-            { label: t('tools.visibilityBasis'), value: String((detail.visibility && detail.visibility.basis) || '') },
-          ],
-        }),
-        detail.visibility && detail.visibility.currentAgent && detail.visibility.currentAgent.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.noAgent')} ${String(detail.visibility.currentAgent.reason || '')}`)
-          : null,
-      ),
-      h(
-        C.Card,
-        { title: t('tools.visibilityAgents') },
-        agents.length === 0
-          ? h(C.Empty, { title: t('tools.noAgents'), hint: t('tools.noAgentsHint') })
-          : h(C.Table, {
-              columns: [
-                { key: 'id', label: t('tools.agent'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
-                { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
-                { key: 'conditional', label: t('tools.conditional'), render: (row) => (row.visible === true ? (row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')) : '—') },
-                { key: 'basis', label: t('common.detail'), render: (row) => String(row.basis || '') },
-              ],
-              rows: agents,
-              rowKey: 'id',
-            }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.visibilityPresets') },
-        presets.length === 0
-          ? h(C.Empty, { title: t('tools.noPresets') })
-          : h(C.Table, {
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionStatus')),
+      h(C.KeyValues, {
+        items: [
+          { label: t('tools.registeredWhere'), value: Array.isArray(detail.registeredWhere) && detail.registeredWhere.length > 0 ? detail.registeredWhere.join(', ') : '—' },
+          { label: t('tools.visibilityBasis'), value: String((detail.visibility && detail.visibility.basis) || '') },
+          { label: t('tools.conditional'), value: detail.conditional === true ? t('tools.conditionalTool') : detail.conditional === false ? t('tools.unconditionalTool') : t('common.unknown') },
+        ],
+      }),
+      detail.visibility && detail.visibility.currentAgent && detail.visibility.currentAgent.available === false
+        ? h(C.Notice, { tone: 'warn' }, `${t('tools.noAgent')} ${String(detail.visibility.currentAgent.reason || '')}`)
+        : null,
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionDefinition')),
+      definition.available === false
+        ? h(C.Notice, { tone: 'warn' }, String(definition.reason || ''))
+        : h(C.KeyValues, {
+            items: [
+              { label: t('tools.definitionComplete'), value: statusBadge(definition.definitionComplete === true ? 'yes' : 'no', t) },
+              { label: t('tools.schemaParsable'), value: statusBadge(definition.schemaParsable === true ? 'yes' : 'no', t) },
+              { label: t('tools.executablePresent'), value: statusBadge(definition.hasExecute === true ? 'yes' : 'no', t) },
+              { label: t('tools.nameUnique'), value: statusBadge(checks.nameUnique === true ? 'yes' : checks.nameUnique === false ? 'no' : 'unknown', t) },
+              { label: t('tools.parameterCount'), value: String(definition.parameterCount === undefined ? '—' : definition.parameterCount) },
+              { label: t('tools.definitionTimeout'), value: definition.timeoutMs === null || definition.timeoutMs === undefined ? '—' : msText(definition.timeoutMs) },
+              { label: t('tools.shadowedIn'), value: Array.isArray(checks.shadowedIn) && checks.shadowedIn.length > 0 ? checks.shadowedIn.join(', ') : t('common.none') },
+            ],
+          }),
+      issues.length === 0
+        ? h(C.Notice, { tone: 'success' }, t('tools.noIssues'))
+        : h(C.Table, {
+            columns: [
+              { key: 'code', label: t('tools.issueCode'), render: (row) => h('span', { className: 'acc-mono' }, row.code) },
+              { key: 'message', label: t('tools.issueMessage'), render: (row) => h('span', { title: String(row.message || '') }, String(row.message || '')) },
+            ],
+            rows: issues,
+            rowKey: 'code',
+          }),
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionVisibility')),
+      agents.length === 0
+        ? h(C.Empty, { title: t('tools.noAgents'), hint: t('tools.noAgentsHint') })
+        : h(C.Table, {
+            columns: [
+              {
+                key: 'id',
+                label: t('tools.agent'),
+                render: (row) =>
+                  h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                    h('span', { className: 'acc-mono' }, String(row.id)),
+                    h(
+                      'span',
+                      { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.basis || '') },
+                      row.visible === true
+                        ? row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')
+                        : String(row.basis || '—'),
+                    ),
+                  ),
+              },
+              { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
+            ],
+            rows: agents,
+            rowKey: 'id',
+          }),
+      presets.length === 0
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-muted' }, `${t('tools.visibilityPresets')} · ${presets.length}`),
+            h(C.Table, {
               columns: [
                 { key: 'id', label: t('tools.preset'), render: (row) => h('span', { className: 'acc-mono' }, String(row.id)) },
                 { key: 'visible', label: t('tools.visible'), render: (row) => (row.available === false ? h(C.Badge, { tone: 'warn', title: String(row.reason || '') }, t('common.unavailable')) : statusBadge(row.visible === true ? 'yes' : 'no', t)) },
@@ -6275,76 +8229,133 @@ ACC.addI18n({
               rows: presets,
               rowKey: 'id',
             }),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.history') },
-        history.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}`)
-          : h(
+          ),
+      h('h4', { className: 'acc-section-title' }, t('tools.sectionHistory')),
+      history.available === false
+        ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}`)
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h(C.KeyValues, {
+              items: [
+                { label: t('tools.calls'), value: String(history.calls) },
+                { label: t('tools.successes'), value: String(history.successes) },
+                { label: t('tools.failures'), value: String(history.failures) },
+                { label: t('tools.unpaired'), value: h('span', { title: t('tools.unpairedHint') }, String(history.unpaired)) },
+                { label: t('tools.successRate'), value: rateText(history.successRate, t) },
+                { label: t('tools.lastCall'), value: history.lastCallAt ? ACC.fmt.dateTime(history.lastCallAt) : '—' },
+                {
+                  label: t('tools.duration'),
+                  value: history.duration && history.duration.available === true ? `${t('tools.durationMedian')} ${msText(history.duration.medianMs)}` : String(t('common.unavailable')),
+                },
+              ],
+            }),
+            history.duration && history.duration.available === true
+              ? h(C.Notice, { tone: 'info' }, `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)} · ${String(history.duration.basis || '')}`)
+              : h(C.Notice, { tone: 'warn' }, String((history.duration && history.duration.reason) || t('tools.durationUnavailable'))),
+            history.errorState && history.errorState.available === false
+              ? h(C.Notice, { tone: 'info' }, `${t('tools.historyNoErrorState')} ${String(history.errorState.reason || '')}`)
+              : null,
+          ),
+      history.available === false
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-row', style: { justifyContent: 'space-between' } },
+              h('h4', { className: 'acc-section-title' }, t('tools.errorDistribution')),
+              h('span', { className: 'acc-muted' }, t('tools.errorsTotal', { count: failures })),
+            ),
+            clusters.length === 0
+              ? h(C.Notice, { tone: 'success' }, t('tools.noErrors'))
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '6px', fontSize: '11px' } },
+                    h('span', { className: 'acc-muted', style: { flex: '1 1 auto' } }, t('tools.cluster')),
+                    h('span', { className: 'acc-muted', style: { flex: '0 0 auto' } }, `${t('tools.clusterCount')} · ${t('tools.clusterShareLabel')}`),
+                  ),
+                  clusters.map((cluster) =>
+                    h(
+                      'div',
+                      {
+                        key: String(cluster.key),
+                        style: { display: 'flex', flexDirection: 'column', gap: '3px', padding: '6px 8px', border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))', borderRadius: 'var(--dsw-radius-sm, 8px)' },
+                      },
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'baseline', gap: '6px', minWidth: 0 } },
+                        h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, maxWidth: '150px' }, title: String(cluster.key) }, String(cluster.key)),
+                        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, String(cluster.kind)),
+                        h('span', { className: 'acc-grow' }),
+                        h('span', { style: { fontVariantNumeric: 'tabular-nums', fontSize: '12px' } }, ACC.fmt.num(Number(cluster.count) || 0)),
+                      ),
+                      h(RatioBar, { count: Number(cluster.count) || 0, total: Math.max(failures, clusterMax), t }),
+                      h(
+                        'div',
+                        { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+                        h('span', null, cluster.lastAt ? ACC.fmt.dateTime(cluster.lastAt) : '—'),
+                        cluster.example ? h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' }, title: String(cluster.example) }, String(cluster.example)) : null,
+                      ),
+                    ),
+                  ),
+                ),
+            h(
               'div',
-              { style: STACK_STYLE },
-              h(C.KeyValues, {
-                items: [
-                  { label: t('tools.calls'), value: String(history.calls) },
-                  { label: t('tools.successes'), value: String(history.successes) },
-                  { label: t('tools.failures'), value: String(history.failures) },
-                  { label: t('tools.unpaired'), value: String(history.unpaired), title: t('tools.unpairedHint') },
-                  { label: t('tools.successRate'), value: rateText(history.successRate, t) },
-                  { label: t('tools.lastCall'), value: history.lastCallAt ? ACC.fmt.dateTime(history.lastCallAt) : '—' },
-                  { label: t('tools.duration'), value: history.duration && history.duration.available === true ? `${t('tools.durationMedian')} ${msText(history.duration.medianMs)}` : String(t('common.unavailable')) },
-                ],
+              { className: 'acc-row', style: { justifyContent: 'space-between' } },
+              h('h4', { className: 'acc-section-title' }, t('tools.failureSamples')),
+              h(CopyButton, {
+                text: samples.map((sample) => `${sample.at ? new Date(Number(sample.at)).toISOString() : ''}\t${sample.tool}\t${sample.summary}`).join('\n'),
+                t,
+                label: t('tools.copySamples'),
               }),
-              history.duration && history.duration.available === true
-                ? h(C.Notice, { tone: 'info' }, `${t('tools.durationSamples')} ${history.duration.samples} · ${t('tools.durationAvg')} ${msText(history.duration.avgMs)} · ${t('tools.durationMax')} ${msText(history.duration.maxMs)} · ${String(history.duration.basis || '')}`)
-                : h(C.Notice, { tone: 'warn' }, String((history.duration && history.duration.reason) || t('tools.durationUnavailable'))),
-              history.errorState && history.errorState.available === false
-                ? h(C.Notice, { tone: 'warn' }, String(history.errorState.reason || ''))
-                : null,
-              h('h4', { className: 'acc-card-title' }, t('tools.errorDistribution')),
-              clusters.length === 0
-                ? h(C.Notice, { tone: 'success' }, t('tools.noErrors'))
-                : h(C.Table, {
-                    columns: [
-                      { key: 'key', label: t('tools.cluster'), render: (row) => h('span', { className: 'acc-mono' }, String(row.key)) },
-                      { key: 'kind', label: t('tools.clusterKind'), render: (row) => String(row.kind) },
-                      { key: 'count', label: t('tools.clusterCount'), align: 'right', render: (row) => String(row.count) },
-                      { key: 'lastAt', label: t('tools.clusterLast'), render: (row) => (row.lastAt ? ACC.fmt.dateTime(row.lastAt) : '—') },
-                      { key: 'example', label: t('tools.clusterExample') },
-                    ],
-                    rows: clusters,
-                    rowKey: 'key',
-                  }),
-              h('h4', { className: 'acc-card-title' }, t('tools.failureSamples')),
-              samples.length === 0
-                ? h(C.Notice, { tone: 'info' }, t('tools.noSamples'))
-                : h(C.Table, {
-                    columns: [
-                      { key: 'at', label: t('tools.sampleTime'), render: (row) => (row.at ? ACC.fmt.dateTime(row.at) : '—') },
-                      { key: 'tool', label: t('tools.sampleTool'), render: (row) => h('span', { className: 'acc-mono' }, String(row.tool)) },
-                      { key: 'summary', label: t('tools.sampleError') },
-                    ],
-                    rows: samples,
-                    rowKey: 'at',
-                  }),
             ),
-      ),
+            h(C.Notice, { tone: 'info' }, t('tools.redactionNote')),
+            samples.length === 0
+              ? h(C.Notice, { tone: 'info' }, t('tools.noSamples'))
+              : h(C.Table, {
+                  columns: [
+                    {
+                      key: 'at',
+                      label: t('tools.sampleTime'),
+                      render: (row) =>
+                        h(
+                          'div',
+                          { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                          h('span', { style: { fontSize: '11px' } }, row.at ? ACC.fmt.dateTime(row.at) : '—'),
+                          h('span', { className: 'acc-mono', style: { fontSize: '11px' } }, String(row.tool)),
+                        ),
+                    },
+                    {
+                      key: 'summary',
+                      label: t('tools.sampleError'),
+                      render: (row) => h('span', { style: { maxWidth: '190px', display: 'inline-block' }, title: String(row.summary || '') }, String(row.summary || '')),
+                    },
+                  ],
+                  rows: samples,
+                  rowKey: 'at',
+                }),
+          ),
       h(
-        C.Card,
-        { title: t('tools.schema') },
-        parameters === null || parameters === undefined
-          ? h(C.Notice, { tone: 'warn' }, t('tools.schemaUnavailable'))
-          : h(
-              'div',
-              { style: STACK_STYLE },
-              h('div', { className: 'acc-muted' }, `${t('tools.parameters')} · ${parameters.bytes === undefined ? '' : ACC.fmt.bytes(parameters.bytes)}`),
-              h(C.Code, { text: String(parameters.text || '') }),
-              parameters.truncated ? h(C.Notice, { tone: 'warn' }, t('tools.schemaTruncated')) : null,
-              outputSchema === null || outputSchema === undefined
-                ? null
-                : h('div', { style: STACK_STYLE }, h('div', { className: 'acc-muted' }, t('tools.outputSchema')), h(C.Code, { text: String(outputSchema.text || '') })),
-            ),
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h('h4', { className: 'acc-section-title' }, t('tools.schema')),
+        parameters === null || parameters === undefined ? null : h(CopyButton, { text: schemaText, t, label: t('tools.copySchema') }),
       ),
+      parameters === null || parameters === undefined
+        ? h(C.Notice, { tone: 'warn' }, t('tools.schemaUnavailable'))
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-muted' }, `${t('tools.parameters')} · ${parameters.bytes === undefined ? '' : ACC.fmt.bytes(parameters.bytes)}`),
+            h(C.Code, { text: schemaText }),
+            parameters.truncated ? h(C.Notice, { tone: 'warn' }, t('tools.schemaTruncated')) : null,
+            outputSchema === null || outputSchema === undefined
+              ? null
+              : h('div', { style: STACK_STYLE }, h('div', { className: 'acc-muted' }, t('tools.outputSchema')), h(C.Code, { text: String(outputSchema.text || '') })),
+          ),
     )
   }
 
@@ -6357,6 +8368,7 @@ ACC.addI18n({
     const [sourceFilter, setSourceFilter] = ACC.useState('all')
     const [onlyIssues, setOnlyIssues] = ACC.useState(false)
     const [selected, setSelected] = ACC.useState('')
+    const searchRef = ACC.useRef(null)
 
     const list = ACC.useAsync((context) => ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true }, context), [days, agentId])
     const detail = ACC.useAsync(
@@ -6364,26 +8376,47 @@ ACC.addI18n({
       [selected, days, agentId],
     )
 
+    useEscape(selected.length > 0, ACC.useCallback(() => setSelected(''), []))
+    ACC.useEffect(() => {
+      const onKey = (event) => {
+        if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+        const tag = event.target && event.target.tagName ? String(event.target.tagName).toLowerCase() : ''
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+        event.preventDefault()
+        if (searchRef.current) searchRef.current.focus()
+      }
+      document.addEventListener('keydown', onKey)
+      return () => document.removeEventListener('keydown', onKey)
+    }, [])
+
     if (list.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('tools.loadFailed') })
     const data = list.data
     if (data.available === false) {
-      return h(C.Empty, { title: t('tools.registryUnavailable'), hint: String(data.reason || '') })
+      return h(C.Empty, {
+        title: t('tools.registryUnavailable'),
+        hint: String(data.reason || ''),
+        action: h(C.Btn, { onClick: list.reload }, t('common.retry')),
+      })
     }
     const registry = data.registry || {}
     const history = data.history || {}
     const items = Array.isArray(data.items) ? data.items : []
     const liveAgents = Array.isArray(registry.liveAgents) ? registry.liveAgents : []
+    const hasFilters = search.length > 0 || sourceFilter !== 'all' || onlyIssues
     const filtered = items.filter((item) => {
       if (search.length > 0 && !String(item.name).toLowerCase().includes(search.toLowerCase())) return false
       if (sourceFilter !== 'all' && item.source && item.source.kind !== sourceFilter) return false
-      if (onlyIssues && item.checks && Array.isArray(item.checks.issues)) {
-        if (!item.checks.issues.some((issue) => issue.code !== 'description_missing')) return false
-      } else if (onlyIssues) {
-        return false
+      if (onlyIssues) {
+        const issues = item.checks && Array.isArray(item.checks.issues) ? item.checks.issues : []
+        if (!issues.some((issue) => issue.code !== 'description_missing')) return false
       }
       return true
     })
+    const registeredCount = items.filter((item) => item.status && item.status.registered === 'yes').length
+    const visibleCount = items.filter((item) => item.status && item.status.visibleToCurrentAgent === 'yes').length
+    const calledCount = items.filter((item) => item.status && item.status.called === 'yes').length
+    const currentAgent = data.currentAgent && data.currentAgent.available === true ? String(data.currentAgent.id) : String((data.currentAgent && data.currentAgent.reason) || t('common.unavailable'))
 
     return h(
       'div',
@@ -6391,39 +8424,38 @@ ACC.addI18n({
       h(
         C.Card,
         {
-          title: t('tools.title'),
+          title: t('tools.listTitle'),
           subtitle: t('tools.subtitle'),
-          actions: h(C.Btn, { onClick: () => { list.reload(); detail.reload() } }, t('common.refresh')),
+          actions: [h(C.Btn, { key: 'r', onClick: () => { list.reload(); if (selected.length > 0) detail.reload() } }, t('common.refresh'))],
         },
-        h(C.KeyValues, {
-          items: [
-            { label: t('tools.globalCount'), value: String(registry.globalCount === undefined ? '—' : registry.globalCount) },
-            { label: t('tools.liveAgents'), value: String(liveAgents.length) },
-            { label: t('tools.currentAgent'), value: data.currentAgent && data.currentAgent.available === true ? h('span', { className: 'acc-mono' }, String(data.currentAgent.id)) : String((data.currentAgent && data.currentAgent.reason) || t('common.unavailable')) },
-            { label: t('tools.historyWindow'), value: `${data.window ? String(data.window.days) : '—'} ${t('tools.daysUnit')} · ${t('tools.historyScanned')} ${history.available === true ? String(history.scannedSessions) : '—'}` },
-            { label: t('tools.historyStatus'), value: history.available === true ? t('tools.available') : String(history.reason || t('common.unavailable')) },
-          ],
-        }),
-        h(C.Notice, { tone: 'info' }, t('tools.statusLegend')),
-        history.available === false
-          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}${history.hint ? ` · ${history.hint}` : ''}`)
-          : history.empty === true
-            ? h(C.Notice, { tone: 'info' }, `${t('tools.historyEmpty')} · ${t('tools.scanned')} ${history.scannedSessions}`)
-            : h(C.Notice, { tone: 'info' }, `${t('tools.historyAvailable')} · ${t('tools.scanned')} ${history.scannedSessions} · ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} · ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` · ${t('tools.historyTruncated')}` : ''}`),
-      ),
-      h(
-        C.Card,
-        { title: t('tools.listTitle') },
+        h(
+          'div',
+          { className: 'acc-row', 'aria-label': t('tools.registrySummary') },
+          h(C.Badge, { tone: 'neutral' }, t('tools.registryBadge', { count: registry.globalCount === undefined ? '—' : registry.globalCount })),
+          h(C.Badge, { tone: 'neutral' }, t('tools.liveAgentBadge', { count: liveAgents.length })),
+          h(C.Badge, { tone: data.currentAgent && data.currentAgent.available === true ? 'info' : 'warn', title: String((data.currentAgent && data.currentAgent.reason) || '') }, `${t('tools.currentAgent')}: ${currentAgent}`),
+          h(C.Badge, { tone: 'neutral' }, `${data.window ? String(data.window.days) : '—'} ${t('tools.daysUnit')}`),
+          h(
+            C.Badge,
+            { tone: history.available === true ? (history.empty === true ? 'neutral' : 'success') : 'warn' },
+            history.available === true
+              ? `${t('tools.scanned')} ${history.scannedSessions}`
+              : String(history.reason || t('common.unavailable')),
+          ),
+        ),
         h(
           C.Toolbar,
-          null,
+          { className: 'acc-row' },
           h('input', {
+            ref: searchRef,
             className: 'acc-select',
             type: 'search',
             placeholder: t('tools.searchPlaceholder'),
             value: search,
             onChange: (event) => setSearch(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Escape') setSearch('') },
             'aria-label': t('tools.search'),
+            style: { minWidth: '180px' },
           }),
           h(
             'select',
@@ -6443,50 +8475,100 @@ ACC.addI18n({
           ),
           h(
             'select',
-            { className: 'acc-select', value: agentId, onChange: (event) => setAgentId(event.target.value), 'aria-label': t('tools.agent') },
+            { className: 'acc-select', value: agentId, onChange: (event) => setAgentId(event.target.value), 'aria-label': t('tools.agent'), title: t('tools.agent') },
             h('option', { value: '' }, t('tools.agentAuto')),
             liveAgents.map((agent) => h('option', { key: String(agent.id), value: String(agent.id) }, String(agent.id))),
           ),
           h(
             'label',
-            { className: 'acc-row' },
+            { className: 'acc-row', style: { cursor: 'pointer' } },
             h('input', { type: 'checkbox', checked: onlyIssues, onChange: (event) => setOnlyIssues(event.target.checked) }),
             h('span', { className: 'acc-muted' }, t('tools.onlyIssues')),
           ),
+          hasFilters
+            ? h(C.Btn, { tone: 'ghost', onClick: () => { setSearch(''); setSourceFilter('all'); setOnlyIssues(false) } }, t('tools.clearFilters'))
+            : null,
         ),
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'acc-muted' }, t('tools.resultsCount', { shown: filtered.length, total: items.length })),
+          h(
+            'span',
+            { className: 'acc-muted' },
+            t('tools.layersSummary', { registered: registeredCount, visible: visibleCount, called: calledCount }),
+          ),
+        ),
+        h(C.Notice, { tone: 'info' }, t('tools.statusLegend')),
+        history.available === false
+          ? h(C.Notice, { tone: 'warn' }, `${t('tools.historyUnavailable')} ${String(history.reason || '')}${history.hint ? ` · ${history.hint}` : ''}`)
+          : history.empty === true
+            ? h(C.Notice, { tone: 'info' }, `${t('tools.historyEmpty')} · ${t('tools.scanned')} ${history.scannedSessions}`)
+            : h(C.Notice, { tone: 'info' }, `${t('tools.historyAvailable')} · ${t('tools.scanned')} ${history.scannedSessions} · ${t('tools.calls')} ${history.totals ? history.totals.calls : 0} · ${t('tools.failures')} ${history.totals ? history.totals.failures : 0}${history.truncated ? ` · ${t('tools.historyTruncated')}` : ''}`),
         filtered.length === 0
-          ? h(C.Empty, { title: items.length === 0 ? t('tools.empty') : t('tools.filterEmpty'), hint: items.length === 0 ? t('tools.emptyHint') : t('tools.filterEmptyHint') })
-          : h(C.Table, {
-              columns: [
-                {
-                  key: 'name',
-                  label: t('tools.name'),
-                  render: (row) =>
-                    h(
-                      'button',
-                      { type: 'button', className: 'acc-btn acc-btn-ghost', onClick: () => setSelected(row.name === selected ? '' : row.name) },
-                      h('span', { className: 'acc-mono' }, String(row.name)),
-                    ),
-                },
-                { key: 'source', label: t('tools.source'), render: (row) => h(SourceBadge, { value: row.source, t }) },
-                { key: 'registered', label: t('tools.registered'), render: (row) => statusBadge(row.status.registered, t) },
-                { key: 'visible', label: t('tools.visible'), render: (row) => statusBadge(row.status.visibleToCurrentAgent, t) },
-                { key: 'called', label: t('tools.called'), render: (row) => statusBadge(row.status.called, t) },
-                { key: 'calls', label: t('tools.calls'), align: 'right', render: (row) => (row.history && row.history.available === true ? String(row.history.calls) : String(t('common.unavailable'))) },
-                { key: 'rate', label: t('tools.successRate'), align: 'right', render: (row) => rateText(row.history ? row.history.successRate : null, t) },
-                {
-                  key: 'issues',
-                  label: t('tools.issueCount'),
-                  align: 'right',
-                  render: (row) => {
-                    const issues = row.checks && Array.isArray(row.checks.issues) ? row.checks.issues.filter((issue) => issue.code !== 'description_missing') : []
-                    return issues.length === 0 ? '—' : String(issues.length)
+          ? h(C.Empty, {
+              title: items.length === 0 ? t('tools.empty') : t('tools.filterEmpty'),
+              hint: items.length === 0 ? t('tools.emptyHint') : t('tools.filterEmptyHint'),
+              action: items.length === 0
+                ? h(C.Btn, { onClick: list.reload }, t('common.retry'))
+                : h(C.Btn, { onClick: () => { setSearch(''); setSourceFilter('all'); setOnlyIssues(false) } }, t('tools.clearFilters')),
+            })
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column' } },
+              filtered.map((row) => {
+                const isOpen = row.name === selected
+                const issues = row.checks && Array.isArray(row.checks.issues) ? row.checks.issues.filter((issue) => issue.code !== 'description_missing') : []
+                return h(
+                  'button',
+                  {
+                    key: row.name,
+                    type: 'button',
+                    'aria-expanded': isOpen,
+                    'aria-label': `${isOpen ? t('tools.collapseDetail') : t('tools.expandDetail')}: ${row.name}`,
+                    title: isOpen ? t('tools.collapseDetail') : t('tools.expandDetail'),
+                    onClick: () => setSelected(isOpen ? '' : row.name),
+                    style: {
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'stretch',
+                      gap: '4px',
+                      padding: '8px 10px',
+                      border: 0,
+                      borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+                      background: isOpen ? 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' : 'transparent',
+                      color: 'inherit',
+                      font: 'inherit',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    },
                   },
-                },
-              ],
-              rows: filtered,
-              rowKey: 'name',
-            }),
+                  h(
+                    'span',
+                    { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                    h('span', { 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'),
+                    h('span', { className: 'acc-mono', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(row.name)),
+                    h('span', { className: 'acc-grow' }),
+                    issues.length > 0 ? h(C.Badge, { tone: 'warn', title: t('tools.issueCount') }, `${t('tools.issueCount')} ${issues.length}`) : null,
+                    row.source ? h(SourceBadge, { value: row.source, t }) : null,
+                  ),
+                  h(
+                    'span',
+                    { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', paddingLeft: '18px' } },
+                    h(layerBadge, { label: t('tools.registeredShort'), value: row.status.registered, t }),
+                    h(layerBadge, { label: t('tools.visibleShort'), value: row.status.visibleToCurrentAgent, t }),
+                    h(layerBadge, { label: t('tools.calledShort'), value: row.status.called, t }),
+                    h(
+                      'span',
+                      { className: 'acc-muted', style: { fontSize: '11px' } },
+                      row.history && row.history.available === true
+                        ? `${t('tools.calls')} ${ACC.fmt.num(row.history.calls)} · ${t('tools.successRate')} ${rateText(row.history.successRate, t)}`
+                        : t('tools.historyUnavailableShort'),
+                    ),
+                  ),
+                )
+              }),
+            ),
         h(C.Truncated, { truncated: data.truncated === true, label: `${t('tools.truncatedList')} · ${t('tools.registryCount')} ${registry.globalCount === undefined ? '' : registry.globalCount}` }),
         h('div', { className: 'acc-muted' }, t('tools.selectHint')),
         Array.isArray(data.notes) && data.notes.length > 0 ? h('ul', { className: 'acc-muted' }, data.notes.map((note, index) => h('li', { key: String(index) }, String(note)))) : null,
@@ -6495,14 +8577,14 @@ ACC.addI18n({
         ? null
         : h(
             C.Card,
-            { title: `${t('tools.detailTitle')} · ${selected}`, actions: h(C.Btn, { tone: 'ghost', onClick: () => setSelected('') }, t('common.close')) },
+            { title: `${t('tools.detailTitle')} · ${selected}`, actions: h(C.Btn, { tone: 'ghost', onClick: () => setSelected(''), title: t('tools.closeDetailHint') }, t('tools.closeDetail')) },
             detail.status === 'loading'
               ? h(C.Loading, { label: t('common.loading') })
               : detail.status === 'error'
                 ? h(C.ErrorBox, { error: detail.error, onRetry: detail.reload, label: t('tools.detailFailed') })
                 : detail.data === null
                   ? h(C.Empty, { title: t('tools.detailEmpty') })
-                  : h(DetailBody, { detail: detail.data, t }),
+                  : h(DetailBody, { detail: detail.data, t, onClose: () => setSelected('') }),
           ),
     )
   }
@@ -6518,10 +8600,17 @@ ACC.addI18n({
 
 /* ---- pages/usage.js ---- */
 /* Usage page — real token accounting (module D).
- * Six headline cells for the selected local day, a pure-CSS provider/model bar
- * chart for the trend window, the accounting definition, and three explicit
- * states: loading, empty, error (a missing host method is labelled differently
- * from a real failure). Auto-refresh only runs while collection is enabled. */
+ *
+ * Page order: controls (date stepper + collection switch) → six headline cells
+ * for the selected local day → 30-day provider chart (name, tokens, calls and a
+ * share bar per row, plus a per-day strip with a text equivalent for empty
+ * days) → per-model breakdown → collapsible accounting definition.
+ *
+ * Rules that stay visible in the UI:
+ *   - A day without records says "该日没有用量记录" instead of rendering zeroes
+ *     as data; the statistics start point is shown when replay is unavailable.
+ *   - Auto-refresh runs only while collection is enabled and the tab is visible.
+ *   - Colours are host alias tokens only; there is no dark-mode branch here. */
 (function usagePage() {
   const POLL_INTERVAL_MS = 60_000
   const TREND_DAYS = 30
@@ -6566,11 +8655,17 @@ ACC.addI18n({
     return ACC.fmt.num(typeof value === 'number' ? value : 0)
   }
 
-  /** @param {{ label: unknown, value: unknown, hint?: unknown, tone?: string }} props */
+  /** @param {number} value @returns {string} `42.3%` for a 0..1 share */
+  function percent(value) {
+    const share = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+    return `${(share * 100).toFixed(share >= 0.995 || share <= 0.005 ? 0 : 1)}%`
+  }
+
+  /** @param {{ label: unknown, value: unknown, hint?: unknown, tone?: string, title?: string }} props */
   function StatCell(props) {
     return h(
       'div',
-      { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' } },
+      { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }, title: props.title },
       h('span', { className: 'acc-stat-label' }, props.label),
       h(
         'span',
@@ -6603,6 +8698,37 @@ ACC.addI18n({
     )
   }
 
+  /** Collapsible block with a real button header. */
+  function Disclosure(props) {
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: props.onToggle,
+          'aria-expanded': props.open,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
+        h('strong', null, props.label),
+      ),
+      props.open ? props.children : null,
+    )
+  }
+
   /**
    * One provider bar with model segments. The row is keyboard focusable and
    * carries a full text equivalent (aria-label + title); the model breakdown is
@@ -6614,7 +8740,7 @@ ACC.addI18n({
     const row = props.row
     const providerName = row.unknown ? props.t('usage.unknownProvider') : String(row.provider)
     const modelText = row.models
-      .map((model) => `${model.unknown ? props.t('usage.unknownProvider') : model.model} ${num(model.totals.totalTokens)} tokens · ${num(model.totals.calls)} ${props.t('usage.calls')}`)
+      .map((model) => `${model.unknown ? props.t('usage.unknownProvider') : model.model} ${num(model.totals.totalTokens)} tokens · ${num(model.totals.calls)} ${props.t('usage.calls')} · ${percent(model.share)}`)
       .join('；')
     const text = props.t('usage.chartAria', {
       provider: providerName,
@@ -6630,7 +8756,7 @@ ACC.addI18n({
         className: 'acc-usage-row',
         'aria-label': text,
         title: text,
-        style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '4px 0' },
+        style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '4px 0', borderRadius: TOKENS.radius },
       },
       h(
         'div',
@@ -6670,25 +8796,82 @@ ACC.addI18n({
           { style: { flex: '0 0 auto', display: 'flex', gap: '6px', alignItems: 'baseline', color: TOKENS.weak } },
           h('strong', { style: { color: TOKENS.text } }, num(row.totals.totalTokens)),
           h('span', null, `tokens · ${num(row.totals.calls)} ${props.t('usage.calls')}`),
+          h('span', { style: { color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, percent(row.share)),
         ),
       ),
       h('div', { className: 'acc-muted', style: { fontSize: '11px', paddingLeft: '140px', color: TOKENS.faint } }, modelText),
     )
   }
 
-  /** @param {{ trend: any, t: Function }} props */
+  /**
+   * One slim bar per day of the window. Empty days are still rendered (with a
+   * tooltip that says the day has no records) so gaps are visible instead of
+   * silently collapsed.
+   * @param {{ series: any[], t: Function }} props
+   */
+  function DailyStrip(props) {
+    const series = Array.isArray(props.series) ? props.series : []
+    if (series.length === 0) return null
+    const max = series.reduce((value, entry) => Math.max(value, Number(entry.totals && entry.totals.totalTokens) || 0), 0)
+    return h(
+      'div',
+      { role: 'img', 'aria-label': props.t('usage.dailyAria', { days: series.length }), style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: '2px', height: '36px' } },
+        series.map((entry) =>
+          h(
+            'div',
+            {
+              key: String(entry.day || entry.date),
+              title: entry.totals && entry.totals.totalTokens > 0
+                ? props.t('usage.dailyPoint', { date: String(entry.day || entry.date), tokens: num(entry.totals.totalTokens), calls: num(entry.totals.calls) })
+                : props.t('usage.dailyEmpty', { date: String(entry.day || entry.date) }),
+              style: {
+                flex: '1 1 0',
+                minWidth: '3px',
+                height: max > 0 && entry.totals && entry.totals.totalTokens > 0 ? `${Math.max(6, Math.round((entry.totals.totalTokens / max) * 100))}%` : '2px',
+                background: entry.totals && entry.totals.totalTokens > 0 ? TOKENS.bar : TOKENS.border,
+                borderRadius: '2px 2px 0 0',
+              },
+            },
+          ),
+        ),
+      ),
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: TOKENS.faint } },
+        h('span', null, monthDay(series[0].day || series[0].date)),
+        h('span', null, monthDay(series[series.length - 1].day || series[series.length - 1].date)),
+      ),
+    )
+  }
+
+  /** @param {{ trend: any, t: Function, tz: string }} props */
   function TrendChart(props) {
     const trend = props.trend || {}
     const rows = Array.isArray(trend.providers) ? trend.providers : []
+    const series = Array.isArray(trend.series) ? trend.series : []
+    const days = String(trend.days ?? TREND_DAYS)
     const summary = props.t('usage.chartSummary', {
-      days: String(trend.days ?? TREND_DAYS),
+      days,
       tokens: num(trend.totals && trend.totals.totalTokens),
       calls: num(trend.totals && trend.totals.calls),
       providers: String(trend.totalProviders ?? rows.length),
     })
     return h(
       C.Card,
-      { title: props.t('usage.trendTitle', { days: String(trend.days ?? TREND_DAYS) }), subtitle: props.t('usage.trendHint') },
+      {
+        title: props.t('usage.trendTitle', { days }),
+        subtitle: props.t('usage.trendHint'),
+      },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, props.t('usage.windowTotals', {
+          tokens: num(trend.totals && trend.totals.totalTokens),
+          calls: num(trend.totals && trend.totals.calls),
+          days: String(trend.daysWithData ?? 0),
+        })),
+        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, props.t('usage.tzNote', { tz: props.tz })),
+      ),
+      h(DailyStrip, { series, t: props.t }),
       h(
         'div',
         { role: 'img', 'aria-label': summary, style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
@@ -6721,6 +8904,7 @@ ACC.addI18n({
           model: model.unknown ? props.t('usage.unknownProvider') : model.model,
           tokens: model.totals.totalTokens,
           calls: model.totals.calls,
+          share: model.share,
         })
       }
     }
@@ -6733,6 +8917,22 @@ ACC.addI18n({
           { key: 'model', label: props.t('usage.model') },
           { key: 'tokens', label: props.t('usage.tokens'), align: 'right', render: (row) => num(row.tokens) },
           { key: 'calls', label: props.t('usage.calls'), align: 'right', render: (row) => num(row.calls) },
+          {
+            key: 'share',
+            label: props.t('usage.share'),
+            align: 'right',
+            render: (row) =>
+              h(
+                'span',
+                { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: '90px' } },
+                h(
+                  'span',
+                  { 'aria-hidden': 'true', style: { flex: '1 1 auto', height: '6px', background: TOKENS.hover, borderRadius: '999px', overflow: 'hidden', minWidth: '48px' } },
+                  h('span', { style: { display: 'block', width: width(row.share), height: '100%', background: TOKENS.bar } }),
+                ),
+                h('span', { style: { color: TOKENS.weak, fontVariantNumeric: 'tabular-nums' } }, percent(row.share)),
+              ),
+          },
         ],
         rows,
         rowKey: 'key',
@@ -6741,26 +8941,73 @@ ACC.addI18n({
     )
   }
 
-  /** @param {{ data: any, t: Function }} props */
+  /** @param {{ data: any, open: boolean, onToggle: Function, t: Function }} props */
   function Caliber(props) {
     const data = props.data
     const calibration = data.calibration || {}
     const days = String(data.retentionDays ?? calibration.retentionDays ?? '')
-    const timezone = String(calibration.timezone ?? 'local')
+    const timezone = String(calibration.timezone ?? props.tz)
     return h(
       C.Card,
-      { title: props.t('usage.caliberTitle') },
-      h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
-        h('li', { key: 'total' }, props.t('usage.caliberTotal')),
-        h('li', { key: 'input' }, props.t('usage.caliberBilledInput')),
-        h('li', { key: 'calls' }, props.t('usage.caliberCalls')),
-        h('li', { key: 'day' }, props.t('usage.caliberDay', { timezone })),
-        h('li', { key: 'unknown' }, props.t('usage.caliberUnknown')),
-        h('li', { key: 'reasoning' }, props.t('usage.caliberReasoning')),
-        h('li', { key: 'deleted' }, props.t('usage.caliberDeleted')),
-        h('li', { key: 'cost' }, props.t('usage.caliberCost')),
-        h('li', { key: 'retention' }, props.t('usage.caliberRetention', { days })),
-      ]),
+      { title: props.t('usage.caliberTitle'), subtitle: props.t('usage.caliberSummary') },
+      h(
+        Disclosure,
+        { open: props.open, onToggle: props.onToggle, label: props.t('usage.caliberToggle') },
+        h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
+          h('li', { key: 'total' }, props.t('usage.caliberTotal')),
+          h('li', { key: 'input' }, props.t('usage.caliberBilledInput')),
+          h('li', { key: 'calls' }, props.t('usage.caliberCalls')),
+          h('li', { key: 'day' }, props.t('usage.caliberDay', { timezone })),
+          h('li', { key: 'unknown' }, props.t('usage.caliberUnknown')),
+          h('li', { key: 'reasoning' }, props.t('usage.caliberReasoning')),
+          h('li', { key: 'deleted' }, props.t('usage.caliberDeleted')),
+          h('li', { key: 'cost' }, props.t('usage.caliberCost')),
+          h('li', { key: 'retention' }, props.t('usage.caliberRetention', { days })),
+        ]),
+      ),
+    )
+  }
+
+  /**
+   * Compact day picker: previous/next buttons around a select grouped by month,
+   * plus a "today" shortcut. The list can hold one entry per recorded day
+   * (months), so grouping keeps the dropdown usable instead of a 180-row list.
+   * @param {{ dates: string[], today: string, selected: string, onPick: Function, t: Function }} props
+   */
+  function DatePicker(props) {
+    const dates = props.dates
+    const selectedIndex = dates.indexOf(props.selected)
+    const previous = selectedIndex > 0 ? dates[selectedIndex - 1] : null
+    const next = selectedIndex >= 0 && selectedIndex < dates.length - 1 ? dates[selectedIndex + 1] : null
+    const byMonth = new Map()
+    for (const key of dates) {
+      const month = key.slice(0, 7)
+      if (!byMonth.has(month)) byMonth.set(month, [])
+      byMonth.get(month).push(key)
+    }
+    return h(
+      'div',
+      { className: 'acc-row', style: { gap: '6px' } },
+      h(C.Btn, { tone: 'ghost', disabled: previous === null, onClick: () => props.onPick(previous), title: previous ? monthDay(previous) : props.t('usage.dateEdge'), 'aria-label': props.t('usage.datePrev') }, '◀'),
+      h(
+        'select',
+        {
+          className: 'acc-select',
+          value: props.selected,
+          'aria-label': props.t('usage.dateLabel'),
+          title: props.t('usage.dateHint'),
+          onChange: (event) => props.onPick(event.target.value),
+        },
+        [...byMonth.entries()].map(([month, keys]) =>
+          h(
+            'optgroup',
+            { key: month, label: month },
+            keys.map((key) => h('option', { key, value: key }, key === props.today ? `${props.t('usage.today')} · ${key.slice(5)}` : key.slice(5))),
+          ),
+        ),
+      ),
+      h(C.Btn, { tone: 'ghost', disabled: next === null, onClick: () => props.onPick(next), title: next ? monthDay(next) : props.t('usage.dateEdge'), 'aria-label': props.t('usage.dateNext') }, '▶'),
+      props.selected === props.today ? null : h(C.Btn, { tone: 'ghost', onClick: () => props.onPick(props.today), title: props.today }, props.t('usage.dateToday')),
     )
   }
 
@@ -6813,13 +9060,17 @@ ACC.addI18n({
     const t = props.t
     const [date, setDate] = useState('')
     const [switching, setSwitching] = useState(false)
+    const [openCaliber, setOpenCaliber] = useState(false)
+    const [toggleError, setToggleError] = useState(null)
     const state = useOverview({ date, enabled: true })
     const data = state.status === 'ready' ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
     const reloadRef = useRef(state.reload)
     reloadRef.current = state.reload
+    const tz = String((data && data.calibration && data.calibration.timezone) || 'local')
 
-    // Auto-refresh only while collection is enabled (spec D2-4 / acceptance 5).
+    // Auto-refresh only while collection is enabled (spec D2-4 / acceptance 5):
+    // a disabled ledger has nothing new to show, so the interval is torn down.
     useEffect(() => {
       if (!enabled) return undefined
       const timer = setInterval(() => {
@@ -6843,26 +9094,30 @@ ACC.addI18n({
     const day = overview.day || {}
     const totals = day.totals || {}
     const source = overview.source || {}
+    const consistency = overview.consistency || {}
     const availableDays = Array.isArray(overview.availableDays) ? overview.availableDays : []
     const today = overview.today && overview.today.date ? overview.today.date : ''
-    const options = []
-    if (today.length > 0) options.push({ value: today, label: t('usage.today') })
-    for (const key of availableDays) if (key !== today) options.push({ value: key, label: monthDay(key) })
-    const selected = date.length > 0 ? date : today
+    const dates = [...new Set([...availableDays, today].filter((key) => typeof key === 'string' && key.length === 10))].sort()
+    const selected = date.length > 0 && dates.includes(date) ? date : today
     const updatedAt = overview.updatedAt ? ACC.fmt.dateTime(overview.updatedAt) : t('usage.never')
-    const empty = day.hasData !== true && Array.isArray(overview.trend && overview.trend.providers) && overview.trend.providers.length === 0
+    const hasDayData = day.hasData === true
+    const trendProviders = Array.isArray(overview.trend && overview.trend.providers) ? overview.trend.providers : []
+    const empty = hasDayData !== true && trendProviders.length === 0
 
     const toggle = async () => {
       setSwitching(true)
+      setToggleError(null)
       try {
         await ACC.api('usage.setEnabled', { enabled: !enabled })
         state.reload(true)
       } catch (error) {
+        setToggleError(error)
+      } finally {
         setSwitching(false)
-        return
       }
-      setSwitching(false)
     }
+
+    const cellValue = (value) => (hasDayData ? num(value) : '—')
 
     return pageRoot([
       h(
@@ -6883,21 +9138,12 @@ ACC.addI18n({
         },
         h(
           'div',
-          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'flex-end' } },
           h(
             'label',
             { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
             h('span', { style: { color: TOKENS.weak } }, t('usage.dateLabel')),
-            h(
-              'select',
-              {
-                className: 'acc-select',
-                value: selected,
-                'aria-label': t('usage.dateLabel'),
-                onChange: (event) => setDate(event.target.value === today ? '' : event.target.value),
-              },
-              options.map((option) => h('option', { key: option.value, value: option.value }, `${option.label} ${monthDay(option.value)}`)),
-            ),
+            h(DatePicker, { dates: dates.length > 0 ? dates : [today], today, selected, onPick: (key) => setDate(key === today ? '' : key), t }),
           ),
           h(
             'div',
@@ -6908,6 +9154,7 @@ ACC.addI18n({
         ),
         h('p', { style: { margin: 0, fontSize: '11px', color: TOKENS.faint } }, t('usage.switchHint')),
         enabled ? null : h(C.Notice, { tone: 'warn' }, `${t('usage.disabledTitle')} — ${t('usage.disabledHint')}`),
+        toggleError ? h(C.ErrorBox, { error: toggleError, label: t('usage.toggleFailed'), onRetry: toggle }) : null,
         source.historyReplay === false
           ? h(
               C.Notice,
@@ -6916,6 +9163,17 @@ ACC.addI18n({
               h('div', null, t('usage.sinceReason', { reason: String(source.sinceReason || t('usage.replayUnavailable')) })),
             )
           : null,
+        Number(consistency.invalidDayKeyCount) > 0
+          ? h(C.Notice, { tone: 'warn' }, t('usage.consistencyWarn', { count: num(consistency.invalidDayKeyCount) }))
+          : null,
+        hasDayData || empty
+          ? null
+          : h(
+              C.Notice,
+              { tone: 'info' },
+              h('div', null, t('usage.dayNoData', { date: selected })),
+              h('div', { style: { color: TOKENS.weak } }, t('usage.dayNoDataHint')),
+            ),
       ),
 
       empty
@@ -6930,25 +9188,25 @@ ACC.addI18n({
         : h(
             'div',
             { className: 'acc-stat-grid' },
-            h(StatCell, { label: t('usage.statTotal'), value: num(totals.totalTokens) }),
+            h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
             h(StatCell, {
               label: t('usage.statInput'),
-              value: num(totals.billedInputTokens),
+              value: cellValue(totals.billedInputTokens),
               hint: t('usage.inputHint', {
                 uncached: num(totals.uncachedInputTokens),
                 read: num(totals.cacheReadTokens),
                 write: num(totals.cacheWriteTokens),
               }),
             }),
-            h(StatCell, { label: t('usage.statOutput'), value: num(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
-            h(StatCell, { label: t('usage.statCacheRead'), value: num(totals.cacheReadTokens) }),
-            h(StatCell, { label: t('usage.statCacheWrite'), value: num(totals.cacheWriteTokens) }),
-            h(StatCell, { label: t('usage.statCalls'), value: num(totals.calls), hint: t('usage.callsHint') }),
+            h(StatCell, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
+            h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
+            h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
+            h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
-      empty ? null : h(TrendChart, { trend: overview.trend, t }),
+      empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(DayTable, { day, t }),
-      h(Caliber, { data: overview, t }),
+      h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
     ])
   }
 
@@ -6969,121 +9227,507 @@ ACC.addI18n({
  * ------------------------------------------------------------------------- */
 
 ACC.CSS = `
-/* Every colour, radius and font comes from the host theme; the fallbacks are the
- * host's light values so a missing variable still renders sanely. No dark-mode
- * branch is needed: the host overrides the same --dsw-alias-* names on <body>. */
-.acc-root {
+/* Every colour, radius, font and easing comes from the host theme; the
+ * fallbacks are the host's light values so a missing variable still renders
+ * sanely. No dark-mode branch is needed: the host overrides the same
+ * --dsw-alias-* names on <body>.
+ *
+ * Scale: 11 caption / 12 label+table / 13 body / 14 card title / 20 page title.
+ * Line height: 20 for 13px body, 22 for 14px titles, 28 for the page title.
+ * Spacing rhythm is written in px (4/8/12/16/24): the host has no spacing
+ * tokens by design.
+ */
+/* The palette is also declared on <body>: host dialogs portal their children
+ * outside .acc-root, and the shared form/button/table classes must keep their
+ * theme values there. The values are identical; .acc-root only wins by
+ * specificity. Alias tokens resolve on <body> itself, where the host overrides
+ * them, so both the light and the dark theme stay correct. */
+body, .acc-root {
   --acc-fg: var(--dsw-alias-label-primary, #0f1115);
   --acc-fg-weak: var(--dsw-alias-label-secondary, #61666b);
   --acc-fg-faint: var(--dsw-alias-label-tertiary, #81858c);
+  --acc-fg-caption: var(--dsw-alias-label-caption, #adb2b8);
   --acc-card: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, #fff));
   --acc-card-stroke: var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(0, 0, 0, .1)));
   --acc-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, .06));
+  --acc-active: var(--dsw-alias-interactive-bg-active, rgba(38, 49, 72, .1));
   --acc-border: var(--dsw-alias-border-l2, rgba(0, 0, 0, .1));
+  --acc-border-strong: var(--dsw-alias-border-l4, rgba(0, 0, 0, .16));
+  --acc-selected: var(--dsw-alias-border-selected, #adb2b8);
   --acc-accent: var(--dsw-alias-state-business-primary, #4176e6);
   --acc-danger: var(--dsw-alias-state-error-primary, #ec1313);
   --acc-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
   --acc-success: var(--dsw-alias-state-success-primary, #22c55e);
   --acc-mask: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, .35));
+  --acc-elev: var(--dsw-elevation-panel, 0 0 0 .5px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .03));
   --acc-radius: var(--dsw-radius-md, 12px);
   --acc-radius-sm: var(--dsw-radius-sm, 8px);
+  --acc-radius-xs: var(--dsw-radius-xs, 4px);
+  --acc-ease: var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1));
+  --acc-fast: var(--ds-transition-duration-fast, .12s);
   --acc-mono: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   --acc-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+}
+.acc-root {
   color: var(--acc-fg);
-  font: var(--dsw-font-xs-13, 13px/22px var(--acc-font));
+  font: var(--dsw-font-xs-13, 13px/20px var(--acc-font));
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
   /* The host settings panel already scrolls and pads its content column;
    * only vertical rhythm belongs here (no height/overflow takeover). */
   padding: 8px 0;
+  /* Safety net: a stray wide child must not create a page-level x-scroll.
+   * clip (unlike hidden) does not become a scroll container, so the sticky
+   * navigation still resolves against the settings column. */
+  overflow-x: clip;
 }
-.acc-root * { box-sizing: border-box; }
-.acc-root :focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: 1px; }
-.acc-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.acc-title { margin: 0; font: var(--dsw-font-base-strong-16, 600 16px/24px var(--acc-font)); }
-.acc-subtitle { margin: 2px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xs-13, 13px/20px var(--acc-font)); }
-.acc-header-meta { display: flex; align-items: center; gap: 8px; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-body { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 16px; align-items: start; }
-.acc-body-narrow { display: flex; flex-direction: column; gap: 12px; }
-.acc-select { padding: 6px 8px; border: 1px solid var(--acc-border); border-radius: var(--acc-radius-sm); background: var(--acc-card); color: var(--acc-fg); font: inherit; }
-.acc-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; max-height: calc(100vh - 180px); overflow: auto; padding-right: 4px; }
-.acc-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--acc-radius-sm); background: transparent; color: var(--acc-fg); font: inherit; text-align: left; cursor: pointer; }
-.acc-nav-item:hover { background: var(--acc-hover); }
-.acc-nav-item.is-active { background: var(--acc-hover); color: var(--acc-accent); font-weight: 600; }
-.acc-nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-nav-state { flex: none; font: var(--dsw-font-xxs-12, 12px/16px var(--acc-font)); opacity: .8; }
+/* The host does not set a global border-box, and portaled dialog content is
+ * outside .acc-root — match every element that carries one of our classes. */
+.acc-root *, [class^="acc-"], [class*=" acc-"] { box-sizing: border-box; }
+/* The colour comes from the host token so the host's pointer-modality rule
+ * (it sets --dsw-focus-ring-color: transparent) keeps suppressing mouse rings;
+ * the width/style/offset are ours because dense controls need a tight ring. */
+.acc-root :focus-visible {
+  outline-style: solid;
+  outline-width: var(--dsw-focus-ring-width, 2px);
+  outline-color: var(--dsw-focus-ring-color, var(--acc-accent));
+  outline-offset: 1px;
+}
+
+/* ---- header ------------------------------------------------------------- */
+.acc-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.acc-header-text { min-width: 0; flex: 1 1 260px; }
+.acc-title { margin: 0; color: var(--acc-fg); font: 600 20px/28px var(--acc-font); letter-spacing: -.01em; }
+.acc-subtitle { margin: 4px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 60ch; }
+.acc-header-meta { display: flex; align-items: center; gap: 8px; flex: none; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-version { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid var(--acc-card-stroke); border-radius: 999px; background: var(--acc-card); color: var(--acc-fg-faint); font: 500 11px/1 var(--acc-font); letter-spacing: .02em; }
+.acc-header .acc-btn-ghost { height: 24px; padding: 0 8px; font-size: 12px; color: var(--acc-fg-weak); }
+.acc-header .acc-btn-ghost .acc-icon { width: 14px; height: 14px; }
+
+/* ---- layout ------------------------------------------------------------- */
+.acc-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.acc-body-narrow { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.acc-root[data-acc-layout="wide"] .acc-body { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px; align-items: start; }
+
+/* ---- navigation: rail (wide) ------------------------------------------- */
+.acc-nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acc-root[data-acc-layout="wide"] .acc-nav {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: min(560px, calc(100vh - 200px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 2px 4px 2px 0;
+}
+.acc-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  min-width: 0;
+  padding: 6px 8px 6px 10px;
+  border: 0;
+  border-radius: var(--acc-radius-sm);
+  background: transparent;
+  color: var(--acc-fg-weak);
+  font: 500 13px/20px var(--acc-font);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease);
+}
+.acc-nav-item:hover { background: var(--acc-hover); color: var(--acc-fg); }
+.acc-nav-item:active { background: var(--acc-active); }
+.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent); font-weight: 600; }
+.acc-root[data-acc-layout="wide"] .acc-nav-item.is-active::before { content: ''; position: absolute; inset-block: 7px; inset-inline-start: 0; width: 2px; border-radius: 2px; background: var(--acc-accent); }
+.acc-nav-icon { flex: none; color: var(--acc-fg-faint); transition: color var(--acc-fast) var(--acc-ease); }
+.acc-nav-item:hover .acc-nav-icon { color: var(--acc-fg-weak); }
+.acc-nav-item.is-active .acc-nav-icon { color: var(--acc-accent); }
+.acc-nav-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Module health as a dot in the navigation (never a pill): the state text stays
+ * in the accessible name and the tooltip, the paint is a 6px coloured dot.
+ * The .acc-nav ancestor raises specificity above the shared .acc-badge. */
+.acc-nav .acc-nav-state {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--acc-fg-caption);
+  font: 0/0 var(--acc-font);
+  letter-spacing: 0;
+  overflow: hidden;
+}
+.acc-nav .acc-nav-state.acc-badge-neutral { color: var(--acc-fg-caption); }
+.acc-nav .acc-nav-state.acc-badge-info { color: var(--acc-accent); }
+.acc-nav .acc-nav-state.acc-badge-success { color: var(--acc-success); }
+.acc-nav .acc-nav-state.acc-badge-warn { color: var(--acc-warn); }
+.acc-nav .acc-nav-state.acc-badge-danger { color: var(--acc-danger); }
+
+/* ---- navigation: wrapped bar (mid) ------------------------------------- */
+.acc-nav-horizontal {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: .5px solid var(--acc-card-stroke);
+  border-radius: var(--acc-radius);
+  background: var(--acc-card);
+}
+.acc-nav-horizontal .acc-nav-item { width: auto; min-height: 28px; padding: 3px 9px; font: 500 12px/18px var(--acc-font); }
+.acc-nav-horizontal .acc-nav-item.is-active { font-weight: 600; }
+.acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
+.acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
+.acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 4px; }
+
+/* ---- navigation: dropdown (narrow) ------------------------------------- */
+.acc-narrowbar { position: relative; display: flex; align-items: center; min-width: 0; }
+.acc-narrowbar-icon { position: absolute; inset-inline-start: 10px; color: var(--acc-fg-faint); pointer-events: none; }
+.acc-narrowbar .acc-select { width: 100%; padding-inline-start: 32px; }
+
+/* ---- content ------------------------------------------------------------ */
 .acc-content { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.acc-content-inner { display: flex; flex-direction: column; gap: 16px; }
-.acc-card { border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
-.acc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
-.acc-card-title { margin: 0; font: var(--dsw-font-xs-strong-13, 600 13px/20px var(--acc-font)); }
-.acc-card-subtitle { margin: 2px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-card-actions { display: flex; gap: 8px; flex: none; }
-.acc-card-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.acc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.acc-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 1px solid var(--acc-border); border-radius: var(--acc-radius-sm); background: var(--acc-card); color: var(--acc-fg); font: var(--dsw-font-xxs-12, 12px/20px var(--acc-font)); cursor: pointer; }
-.acc-btn:hover:not(:disabled) { background: var(--acc-hover); }
-.acc-btn:disabled { opacity: .5; cursor: not-allowed; }
-.acc-btn-primary { background: var(--acc-accent); border-color: var(--acc-accent); color: #fff; }
-.acc-btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
-.acc-btn-danger { border-color: var(--acc-danger); color: var(--acc-danger); }
+.acc-content-inner { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* ---- cards -------------------------------------------------------------- */
+.acc-card { display: flex; flex-direction: column; min-width: 0; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
+.acc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
+.acc-card-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 280px; min-width: 0; }
+.acc-card-title { margin: 0; color: var(--acc-fg); font: 600 14px/22px var(--acc-font); letter-spacing: -.005em; }
+.acc-card-subtitle { margin: 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; margin-inline-start: auto; }
+.acc-card-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
+
+/* ---- toolbar & buttons -------------------------------------------------- */
+.acc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.acc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--acc-border);
+  border-radius: var(--acc-radius-sm);
+  background: var(--acc-card);
+  color: var(--acc-fg);
+  font: 500 13px/20px var(--acc-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--acc-fast) var(--acc-ease), border-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease);
+}
+.acc-btn:hover:not(:disabled) { background: var(--acc-hover); border-color: var(--acc-border-strong); }
+.acc-btn:active:not(:disabled) { background: var(--acc-active); }
+.acc-btn:disabled { opacity: .45; cursor: not-allowed; }
+.acc-btn-icon { flex: none; }
+.acc-btn-primary { border-color: transparent; background: var(--acc-accent); color: #fff; }
+.acc-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-accent) 88%, #000); border-color: transparent; }
+.acc-btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--acc-accent) 78%, #000); }
+.acc-btn-danger { border-color: color-mix(in srgb, var(--acc-danger) 40%, transparent); background: transparent; color: var(--acc-danger); }
+.acc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-danger) 8%, transparent); border-color: var(--acc-danger); }
+.acc-btn-danger:active:not(:disabled) { background: color-mix(in srgb, var(--acc-danger) 14%, transparent); }
 .acc-btn-ghost { border-color: transparent; background: transparent; color: var(--acc-fg-weak); }
-.acc-badge { display: inline-flex; align-items: center; padding: 0 8px; border: .5px solid var(--acc-border); border-radius: 999px; font: var(--dsw-font-xxs-12, 12px/20px var(--acc-font)); white-space: nowrap; }
-.acc-badge-neutral { color: var(--acc-fg-weak); }
-.acc-badge-success { color: var(--acc-success); border-color: var(--acc-success); }
-.acc-badge-warn { color: var(--acc-warn); border-color: var(--acc-warn); }
-.acc-badge-danger { color: var(--acc-danger); border-color: var(--acc-danger); }
-.acc-badge-info { color: var(--acc-accent); border-color: var(--acc-accent); }
-.acc-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 16px; text-align: center; border: 1px dashed var(--acc-border); border-radius: var(--acc-radius); }
-.acc-state-loading { flex-direction: row; justify-content: center; border-style: solid; padding: 16px; color: var(--acc-fg-weak); }
-.acc-state-title { font-weight: 600; }
-.acc-state-hint, .acc-state-message { color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 560px; }
-.acc-state-code { font-family: var(--acc-mono); font-size: 11px; color: var(--acc-danger); }
-.acc-state-error { border-color: var(--acc-danger); border-style: solid; }
-.acc-state-action { margin-top: 4px; }
-.acc-spinner { width: 12px; height: 12px; border: 2px solid var(--acc-border); border-top-color: var(--acc-accent); border-radius: 50%; animation: acc-spin .8s linear infinite; }
+.acc-btn-ghost:hover:not(:disabled) { background: var(--acc-hover); border-color: transparent; color: var(--acc-fg); }
+
+/* ---- badges ------------------------------------------------------------- */
+.acc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: .5px solid transparent;
+  border-radius: 999px;
+  background: var(--acc-hover);
+  color: var(--acc-fg-weak);
+  font: 500 11px/1 var(--acc-font);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.acc-badge-neutral { background: var(--acc-hover); color: var(--acc-fg-weak); }
+.acc-badge-info { background: color-mix(in srgb, var(--acc-accent) 11%, transparent); border-color: color-mix(in srgb, var(--acc-accent) 26%, transparent); color: var(--acc-accent); }
+.acc-badge-success { background: color-mix(in srgb, var(--acc-success) 12%, transparent); border-color: color-mix(in srgb, var(--acc-success) 30%, transparent); color: var(--acc-success); }
+.acc-badge-warn { background: color-mix(in srgb, var(--acc-warn) 14%, transparent); border-color: color-mix(in srgb, var(--acc-warn) 34%, transparent); color: color-mix(in srgb, var(--acc-warn) 78%, var(--acc-fg)); }
+.acc-badge-danger { background: color-mix(in srgb, var(--acc-danger) 10%, transparent); border-color: color-mix(in srgb, var(--acc-danger) 28%, transparent); color: var(--acc-danger); }
+
+/* ---- empty / loading / error states ------------------------------------ */
+.acc-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 40px 24px;
+  border: 1px dashed var(--acc-border);
+  border-radius: var(--acc-radius);
+  background: color-mix(in srgb, var(--acc-hover) 32%, transparent);
+  text-align: center;
+}
+.acc-state-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: 2px; border-radius: 50%; background: var(--acc-hover); color: var(--acc-fg-faint); }
+.acc-state-title { color: var(--acc-fg); font: 600 14px/22px var(--acc-font); }
+.acc-state-hint, .acc-state-message { max-width: 56ch; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-state-message { word-break: break-word; }
+.acc-state-code { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid color-mix(in srgb, var(--acc-danger) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--acc-danger) 8%, transparent); color: var(--acc-danger); font-family: var(--acc-mono); font-size: 11px; letter-spacing: .02em; }
+.acc-state-action { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+/* error: solid danger frame, left-aligned so long messages stay readable */
+.acc-state-error {
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--acc-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--acc-danger) 5%, transparent);
+}
+.acc-state-error .acc-state-icon { width: 32px; height: 32px; background: color-mix(in srgb, var(--acc-danger) 12%, transparent); color: var(--acc-danger); }
+.acc-state-error .acc-state-action { justify-content: flex-start; }
+/* loading: no frame; a label plus skeleton rows reads as "content is coming" */
+.acc-state-loading {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 0 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.acc-loading-head { display: flex; align-items: center; gap: 8px; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-loading-label { min-width: 0; }
+.acc-skeleton-stack { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+.acc-skeleton {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--acc-hover) 25%, color-mix(in srgb, var(--acc-fg) 7%, transparent) 37%, var(--acc-hover) 63%);
+  background-size: 220% 100%;
+  animation: acc-shimmer 1.4s linear infinite;
+}
+.acc-spinner { flex: none; width: 14px; height: 14px; border: 2px solid var(--acc-border); border-top-color: var(--acc-accent); border-radius: 50%; animation: acc-spin .8s linear infinite; }
 @keyframes acc-spin { to { transform: rotate(360deg); } }
-.acc-notice { padding: 8px 12px; border-radius: var(--acc-radius-sm); border: .5px solid var(--acc-border); background: var(--acc-hover); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-notice-info { border-color: var(--acc-accent); }
-.acc-notice-warn { border-color: var(--acc-warn); color: var(--acc-warn); }
-.acc-notice-danger { border-color: var(--acc-danger); color: var(--acc-danger); }
-.acc-notice-success { border-color: var(--acc-success); color: var(--acc-success); }
-.acc-table-wrap { overflow: auto; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius-sm); }
-.acc-table { width: 100%; border-collapse: collapse; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-table th, .acc-table td { padding: 6px 8px; border-bottom: .5px solid var(--acc-card-stroke); text-align: left; vertical-align: top; }
-.acc-table th { position: sticky; top: 0; background: var(--acc-card); color: var(--acc-fg-weak); font-weight: 600; white-space: nowrap; }
-.acc-table tr:last-child td { border-bottom: 0; }
-.acc-align-right { text-align: right; }
-.acc-align-center { text-align: center; }
-.acc-kv { display: grid; grid-template-columns: minmax(96px, 168px) minmax(0, 1fr); gap: 4px 16px; margin: 0; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-kv-row { display: contents; }
+@keyframes acc-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* ---- notices ------------------------------------------------------------ */
+.acc-notice {
+  position: relative;
+  padding: 8px 12px 8px 14px;
+  overflow: hidden;
+  border: .5px solid color-mix(in srgb, var(--acc-accent) 22%, transparent);
+  border-radius: var(--acc-radius-sm);
+  background: color-mix(in srgb, var(--acc-accent) 6%, transparent);
+  color: var(--acc-fg);
+  font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font));
+  overflow-wrap: anywhere;
+}
+.acc-notice::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--acc-accent); }
+.acc-notice-info { border-color: color-mix(in srgb, var(--acc-accent) 22%, transparent); background: color-mix(in srgb, var(--acc-accent) 6%, transparent); }
+.acc-notice-warn { border-color: color-mix(in srgb, var(--acc-warn) 26%, transparent); background: color-mix(in srgb, var(--acc-warn) 9%, transparent); }
+.acc-notice-warn::before { background: var(--acc-warn); }
+.acc-notice-danger { border-color: color-mix(in srgb, var(--acc-danger) 30%, transparent); background: color-mix(in srgb, var(--acc-danger) 6%, transparent); }
+.acc-notice-danger::before { background: var(--acc-danger); }
+.acc-notice-success { border-color: color-mix(in srgb, var(--acc-success) 28%, transparent); background: color-mix(in srgb, var(--acc-success) 8%, transparent); }
+.acc-notice-success::before { background: var(--acc-success); }
+
+/* ---- tables ------------------------------------------------------------- */
+.acc-table-wrap { max-width: 100%; overflow: auto; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius-sm); background: var(--acc-card); }
+/* Long tables get their own scroll frame so the sticky header keeps the
+ * column meaning visible; short tables keep flowing with the page. */
+.acc-table-wrap.is-tall { max-height: min(60vh, 520px); }
+.acc-table-wrap:focus-within { border-color: var(--acc-border-strong); }
+.acc-table { width: 100%; border-collapse: separate; border-spacing: 0; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-table th, .acc-table td { padding: 8px 10px; border-bottom: .5px solid var(--acc-border); text-align: left; vertical-align: top; }
+.acc-table th { position: sticky; top: 0; z-index: 2; background: var(--acc-card); box-shadow: inset 0 -1px 0 var(--acc-card-stroke); color: var(--acc-fg-weak); font: 600 12px/18px var(--acc-font); white-space: nowrap; }
+.acc-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--acc-hover) 50%, transparent); }
+.acc-table tbody tr:hover { background: var(--acc-hover); }
+.acc-table tbody tr:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: -2px; }
+.acc-table tbody tr:last-child td { border-bottom: 0; }
+/* Table cells inherit the .acc-table td default alignment, so the helpers
+ * are re-stated at cell specificity. */
+.acc-align-right, .acc-table th.acc-align-right, .acc-table td.acc-align-right { text-align: right; font-variant-numeric: tabular-nums; }
+.acc-align-center, .acc-table th.acc-align-center, .acc-table td.acc-align-center { text-align: center; }
+.acc-cell-text { display: inline; }
+.acc-cell-text.is-long { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.acc-cell-empty { color: var(--acc-fg-caption); }
+
+/* ---- key/value list ----------------------------------------------------- */
+.acc-kv { display: flex; flex-direction: column; margin: 0; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
+.acc-kv-row { display: grid; grid-template-columns: minmax(96px, 40%) minmax(0, 1fr); gap: 4px 16px; padding: 6px 0; border-bottom: .5px solid var(--acc-border); }
+.acc-kv-row:first-child { padding-top: 0; }
+.acc-kv-row:last-child { padding-bottom: 0; border-bottom: 0; }
 .acc-kv-key { color: var(--acc-fg-weak); }
-.acc-kv-value { margin: 0; word-break: break-word; }
-.acc-code { margin: 0; padding: 8px 12px; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius-sm); background: var(--acc-hover); font-family: var(--acc-mono); font-size: 11px; line-height: 1.45; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-.acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--acc-mask); }
-.acc-modal { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; border: 1px solid var(--acc-border); border-radius: var(--acc-radius); background: var(--acc-card); color: var(--acc-fg); box-shadow: var(--dsw-elevation-prominent, 0 12px 32px rgba(0, 0, 0, .28)); }
-.acc-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
-.acc-modal-title { margin: 0; font: var(--dsw-font-xs-strong-13, 600 13px/20px var(--acc-font)); }
-.acc-modal-body { padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
-.acc-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.acc-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
-.acc-stat:hover { border-color: var(--acc-accent); }
-.acc-stat-label { color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-stat-value { font: var(--dsw-font-base-strong-16, 600 16px/24px var(--acc-font)); }
-.acc-stat-reason { color: var(--acc-danger); font: var(--dsw-font-xxs-12, 12px/16px var(--acc-font)); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.acc-stat-unavailable .acc-stat-value { color: var(--acc-fg-weak); font-size: 13px; }
-.acc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.acc-kv-value { margin: 0; min-width: 0; color: var(--acc-fg); word-break: break-word; }
+
+/* ---- code --------------------------------------------------------------- */
+.acc-code {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow: auto;
+  border: .5px solid var(--acc-card-stroke);
+  border-radius: var(--acc-radius-sm);
+  background: color-mix(in srgb, var(--acc-hover) 55%, transparent);
+  font-family: var(--acc-mono);
+  font-size: 11px;
+  line-height: 18px;
+  tab-size: 2;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- statistics --------------------------------------------------------- */
+.acc-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; min-width: 0; }
+.acc-stat { align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color var(--acc-fast) var(--acc-ease), background-color var(--acc-fast) var(--acc-ease); }
+.acc-stat:hover { border-color: color-mix(in srgb, var(--acc-accent) 42%, transparent); background: color-mix(in srgb, var(--acc-accent) 4%, transparent); }
+.acc-stat:active { background: var(--acc-hover); }
+.acc-stat-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); letter-spacing: .01em; }
+.acc-stat-value { color: var(--acc-fg); font: 600 20px/28px var(--acc-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.acc-stat-reason { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--acc-danger); font: 11px/16px var(--acc-font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.acc-stat-unavailable .acc-stat-value { color: var(--acc-fg-faint); font-size: 14px; font-weight: 500; line-height: 22px; }
+
+/* ---- tabs --------------------------------------------------------------- */
+.acc-tabs { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px; overflow-x: auto; border: .5px solid var(--acc-border); border-radius: var(--acc-radius-sm); background: var(--acc-hover); }
+.acc-tab { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); white-space: nowrap; cursor: pointer; transition: background-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease); }
+.acc-tab:hover { color: var(--acc-fg); background: color-mix(in srgb, var(--acc-card) 65%, transparent); }
+.acc-tab.is-active, .acc-tab[aria-selected="true"], .acc-tab[aria-pressed="true"] { background: var(--acc-card); box-shadow: 0 0 0 .5px var(--acc-card-stroke); color: var(--acc-fg); }
+.acc-tab:disabled { opacity: .45; cursor: not-allowed; }
+
+/* ---- selectable list ---------------------------------------------------- */
+.acc-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acc-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--acc-radius-sm);
+  background: transparent;
+  color: var(--acc-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--acc-fast) var(--acc-ease), border-color var(--acc-fast) var(--acc-ease);
+}
+.acc-list-item:hover { background: var(--acc-hover); }
+.acc-list-item:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: -2px; }
+.acc-list-item.is-selected, .acc-list-item[aria-selected="true"], .acc-list-item[data-selected="true"] {
+  border-color: var(--acc-selected);
+  background: color-mix(in srgb, var(--acc-accent) 8%, transparent);
+}
+
+/* ---- proportion bar ----------------------------------------------------- */
+.acc-bar { display: flex; align-items: stretch; width: 100%; height: 6px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--acc-fg) 8%, transparent); }
+.acc-bar-fill { height: 100%; min-width: 2px; border-radius: 999px; background: var(--acc-accent); transition: width var(--ds-transition-duration, .2s) var(--acc-ease); }
+.acc-bar-fill.is-warn { background: var(--acc-warn); }
+.acc-bar-fill.is-danger { background: var(--acc-danger); }
+.acc-bar-fill.is-success { background: var(--acc-success); }
+.acc-bar-fill.is-muted { background: var(--acc-fg-caption); }
+
+/* ---- form fields -------------------------------------------------------- */
+.acc-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.acc-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); }
+.acc-select, .acc-input, .acc-textarea {
+  min-height: 32px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--acc-border);
+  border-radius: var(--acc-radius-sm);
+  background: var(--acc-card);
+  color: var(--acc-fg);
+  font: var(--dsw-font-xs-13, 13px/20px var(--acc-font));
+  transition: border-color var(--acc-fast) var(--acc-ease);
+}
+.acc-select:hover, .acc-input:hover, .acc-textarea:hover { border-color: var(--acc-border-strong); }
+.acc-select:focus-visible, .acc-input:focus-visible, .acc-textarea:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: 0; border-color: var(--acc-border-strong); }
+.acc-select:disabled, .acc-input:disabled, .acc-textarea:disabled { opacity: .5; cursor: not-allowed; }
+.acc-select[aria-invalid="true"], .acc-input[aria-invalid="true"], .acc-textarea[aria-invalid="true"] { border-color: var(--acc-danger); }
+.acc-input { height: 32px; }
+.acc-textarea { min-height: 96px; padding: 8px; resize: vertical; font-family: var(--acc-mono); font-size: 12px; line-height: 18px; }
+.acc-input::placeholder, .acc-textarea::placeholder { color: var(--acc-fg-caption); }
+.acc-select option { background: var(--acc-card); color: var(--acc-fg); }
+
+/* ---- grids & utilities -------------------------------------------------- */
+.acc-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; min-width: 0; }
+.acc-grid-fit { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; min-width: 0; }
+.acc-section-title { margin: 0; color: var(--acc-fg-faint); font: 600 11px/16px var(--acc-font); letter-spacing: .06em; text-transform: uppercase; }
+.acc-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.acc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .acc-muted { color: var(--acc-fg-weak); }
-.acc-mono { font-family: var(--acc-mono); font-size: 11px; }
+.acc-mono { font-family: var(--acc-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .acc-grow { flex: 1 1 auto; min-width: 0; }
 .acc-hidden { display: none; }
+
+/* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
+.acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
+.acc-modal { display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: hidden; border: .5px solid var(--acc-card-stroke); border-radius: var(--dsw-radius-lg, 16px); background: var(--acc-card); color: var(--acc-fg); box-shadow: var(--acc-elev); animation: acc-rise-in .16s var(--acc-ease); }
+.acc-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
+.acc-modal-title { margin: 0; font: 600 15px/22px var(--acc-font); }
+.acc-modal-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; }
+.acc-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: .5px solid var(--acc-card-stroke); }
+@keyframes acc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes acc-rise-in { from { opacity: 0; transform: translateY(6px) scale(.99); } to { opacity: 1; transform: none; } }
+
+/* ---- responsive backstops (the layout attribute is measured in JS; these
+ *      keep the section usable if a host build never fires a resize) ------ */
+@media (max-width: 720px) {
+  .acc-title { font-size: 18px; line-height: 26px; }
+  .acc-state { padding: 32px 16px; }
+  .acc-table th, .acc-table td { padding: 7px 8px; }
+}
+/* Narrow: the head stacks and its actions become a full-width row, so long
+ * action sets do not squeeze the title into three lines. */
+[data-acc-layout="narrow"] .acc-card-heading { flex-basis: 100%; }
+[data-acc-layout="narrow"] .acc-card-actions { width: 100%; justify-content: flex-start; margin-inline-start: 0; }
+@media (max-width: 520px) {
+  .acc-header-meta { width: 100%; }
+  .acc-stat-value { font-size: 18px; line-height: 26px; }
+  .acc-kv-row { grid-template-columns: minmax(84px, 38%) minmax(0, 1fr); }
+  .acc-modal-head, .acc-modal-body, .acc-modal-footer { padding-inline: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .acc-root *, .acc-root *::before, .acc-root *::after { animation: none !important; transition: none !important; }
+  .acc-modal, .acc-modal-backdrop { animation: none; }
 }
 `
 
 const ACC_PAGE_STORAGE_KEY = 'dsh-acc:page'
+
+/** Page id → icon name for hosts that registered pages without `icon`. */
+const ACC_PAGE_ICONS = {
+  overview: 'overview',
+  agents: 'agents',
+  tools: 'tools',
+  sessions: 'sessions',
+  meta: 'meta',
+  usage: 'usage',
+  diagnostics: 'diagnostics',
+  templates: 'templates',
+  recovery: 'recovery',
+}
+
+/** Rail needs room for a 176px column; below that the navigation becomes a bar. */
+const ACC_LAYOUT_RAIL_MIN = 640
+/** Below this the navigation becomes a dropdown. */
+const ACC_LAYOUT_BAR_MIN = 460
+
+/** @param {{ id: string, icon?: string, state?: string }} page @returns {string} */
+function pageIcon(page) {
+  if (page && typeof page.icon === 'string' && ACC.icons[page.icon]) return page.icon
+  if (page && ACC_PAGE_ICONS[page.id]) return ACC_PAGE_ICONS[page.id]
+  return 'dot'
+}
 
 /** @param {string} state @returns {string} badge tone for a module state */
 function stateTone(state) {
@@ -7091,6 +9735,13 @@ function stateTone(state) {
   if (state === 'PARTIAL' || state === 'ALTERNATIVE') return 'warn'
   if (state === 'BLOCKED') return 'danger'
   return 'neutral'
+}
+
+/** @param {number} width @returns {'wide' | 'mid' | 'narrow'} */
+function layoutForWidth(width) {
+  if (width >= ACC_LAYOUT_RAIL_MIN) return 'wide'
+  if (width >= ACC_LAYOUT_BAR_MIN) return 'mid'
+  return 'narrow'
 }
 
 /**
@@ -7101,6 +9752,7 @@ function stateTone(state) {
 function AccSection(props) {
   const t = props.t
   const pages = ACC.pagesSorted()
+  const rootRef = useRef(null)
   const [activeId, setActiveId] = useState(() => {
     try {
       const stored = localStorage.getItem(ACC_PAGE_STORAGE_KEY)
@@ -7110,12 +9762,25 @@ function AccSection(props) {
     }
     return pages.length > 0 ? pages[0].id : ''
   })
-  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 720)
+  // The settings panel is ~560px wide even on a 1440px viewport, so the
+  // navigation mode follows the measured section width, not the viewport.
+  const [layout, setLayout] = useState(() => {
+    if (typeof window === 'undefined') return 'mid'
+    return window.innerWidth >= 720 ? 'mid' : 'narrow'
+  })
 
   useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < 720)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    const node = rootRef.current
+    if (!node) return undefined
+    const apply = (width) => setLayout(layoutForWidth(width))
+    apply(node.getBoundingClientRect().width)
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (entry) apply(entry.contentRect.width)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
   }, [])
 
   useEffect(() => {
@@ -7140,65 +9805,79 @@ function AccSection(props) {
   }, [health.status, health.data])
 
   const active = pages.find((page) => page.id === activeId) || pages[0]
+  const wide = layout === 'wide'
+
+  /** @param {object} page @returns {unknown} */
+  function renderNavItem(page) {
+    const isActive = page.id === activeId
+    const label = t(page.titleKey)
+    const moduleState = moduleStates[page.id]
+    const showState = moduleState !== undefined && moduleState.state !== 'FULL'
+    return h(
+      'button',
+      {
+        key: page.id,
+        type: 'button',
+        className: `acc-nav-item${isActive ? ' is-active' : ''}`,
+        'aria-current': isActive ? 'page' : undefined,
+        title: label,
+        onClick: () => setActiveId(page.id),
+      },
+      h(C.Icon, { name: pageIcon(page), className: 'acc-nav-icon' }),
+      h('span', { className: 'acc-nav-label' }, label),
+      showState
+        ? h(
+            'span',
+            {
+              className: `acc-nav-state acc-badge acc-badge-${stateTone(moduleState.state)}`,
+              title: String(moduleState.detail || moduleState.state),
+              'aria-label': String(moduleState.state),
+            },
+            moduleState.state,
+          )
+        : null,
+    )
+  }
 
   return h(
     'div',
-    { className: 'acc-root' },
+    { className: 'acc-root', 'data-acc-layout': layout, 'data-acc-page': active ? active.id : '', ref: rootRef },
     h(
       'header',
       { className: 'acc-header' },
-      h('div', null, h('h2', { className: 'acc-title' }, t('nav.title')), h('p', { className: 'acc-subtitle' }, t('nav.description'))),
+      h('div', { className: 'acc-header-text' }, h('h2', { className: 'acc-title' }, t('nav.title')), h('p', { className: 'acc-subtitle' }, t('nav.description'))),
       h(
         'div',
         { className: 'acc-header-meta' },
         health.status === 'error' ? h(C.Badge, { tone: 'danger', title: String(health.error && health.error.message) }, t('common.hostUnavailable')) : null,
-        health.status === 'ready' && health.data ? h('span', { title: String(health.data.storageRoot || '') }, `v${health.data.version}`) : null,
-        h(C.Btn, { tone: 'ghost', onClick: health.reload, title: t('common.refresh') }, t('common.refresh')),
+        health.status === 'ready' && health.data ? h('span', { className: 'acc-version', title: String(health.data.storageRoot || '') }, `v${health.data.version}`) : null,
+        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('common.refresh') }, t('common.refresh')),
       ),
     ),
     pages.length === 0
       ? h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') })
       : h(
           'div',
-          { className: narrow ? 'acc-body acc-body-narrow' : 'acc-body' },
-          narrow
-            ? h(
-                'select',
-                {
-                  className: 'acc-select',
-                  value: active ? active.id : '',
-                  'aria-label': t('nav.ariaLabel'),
-                  onChange: (event) => setActiveId(event.target.value),
-                },
-                pages.map((page) => h('option', { key: page.id, value: page.id }, t(page.titleKey))),
-              )
-            : h(
-                'nav',
-                { className: 'acc-nav', 'aria-label': t('nav.ariaLabel') },
-                pages.map((page) =>
+          { className: wide ? 'acc-body' : 'acc-body acc-body-narrow' },
+          wide
+            ? h('nav', { className: 'acc-nav', 'aria-label': t('nav.ariaLabel') }, pages.map(renderNavItem))
+            : layout === 'mid'
+              ? h('nav', { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') }, pages.map(renderNavItem))
+              : h(
+                  'div',
+                  { className: 'acc-narrowbar' },
+                  h(C.Icon, { name: pageIcon(active), className: 'acc-narrowbar-icon' }),
                   h(
-                    'button',
+                    'select',
                     {
-                      key: page.id,
-                      type: 'button',
-                      className: `acc-nav-item${page.id === activeId ? ' is-active' : ''}`,
-                      'aria-current': page.id === activeId ? 'page' : undefined,
-                      onClick: () => setActiveId(page.id),
+                      className: 'acc-select',
+                      value: active ? active.id : '',
+                      'aria-label': t('nav.ariaLabel'),
+                      onChange: (event) => setActiveId(event.target.value),
                     },
-                    h('span', { className: 'acc-nav-label' }, t(page.titleKey)),
-                    moduleStates[page.id] && moduleStates[page.id].state !== 'FULL'
-                      ? h(
-                          'span',
-                          {
-                            className: `acc-nav-state acc-badge acc-badge-${stateTone(moduleStates[page.id].state)}`,
-                            title: String(moduleStates[page.id].detail || moduleStates[page.id].state),
-                          },
-                          moduleStates[page.id].state,
-                        )
-                      : null,
+                    pages.map((page) => h('option', { key: page.id, value: page.id }, t(page.titleKey))),
                   ),
                 ),
-              ),
           h(
             'div',
             { className: 'acc-content' },

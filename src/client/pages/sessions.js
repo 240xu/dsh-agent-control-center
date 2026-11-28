@@ -1,10 +1,16 @@
-/* Sessions page — the archive-first session manager. It lists host sessions
- * through `sessions.list`, filters/groups them locally per page, archives or
- * unarchives the selection through `sessions.archive` / `sessions.unarchive`,
- * and expands a row into a bounded `sessions.detail` panel with a Details and
- * an Activity view. There is deliberately no delete action: the host exposes
- * no public session deletion capability, so the page states that instead of
- * inventing one. */
+/* Sessions page — the archive-first session manager.
+ *
+ * It lists host sessions through `sessions.list`, filters/groups them locally
+ * per page, archives or unarchives the selection through `sessions.archive` /
+ * `sessions.unarchive`, and expands a row into a bounded `sessions.detail`
+ * panel with a Details and an Activity view. There is deliberately no delete
+ * action: the host exposes no public session deletion capability, so the page
+ * states that instead of inventing one.
+ *
+ * Layout: the settings column is ~360px wide, so the session list is a record
+ * list (each row is a stacked block with an inline detail panel) rather than a
+ * wide table, and the toolbar keeps a fixed row order so switching tabs,
+ * views or typing a query never reflows the page. */
 (function sessionsPage() {
   const PAGE_SIZE = 50
   const SEARCH_DEBOUNCE_MS = 250
@@ -16,43 +22,32 @@
     section: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0', fontSize: 13, lineHeight: '22px', color: 'var(--dsw-alias-label-primary, #0f1115)' },
     row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
     muted: { color: 'var(--dsw-alias-label-secondary, #61666b)', fontSize: 12 },
-    faint: { color: 'var(--dsw-alias-label-tertiary, #81858c)', fontSize: 12 },
+    faint: { color: 'var(--dsw-alias-label-tertiary, #81858c)', fontSize: 11 },
     mono: { fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)', fontSize: 11, wordBreak: 'break-all' },
-    input: {
-      flex: '1 1 260px',
-      minWidth: 180,
-      padding: '5px 8px',
-      font: 'inherit',
-      color: 'inherit',
-      background: 'var(--dsw-alias-settings-card-fill, transparent)',
-      border: '1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .16))',
-      borderRadius: 'var(--dsw-radius-sm, 8px)',
-    },
-    tabs: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-    tab: (active) => ({
-      padding: '4px 10px',
-      font: 'inherit',
-      fontSize: 12,
-      cursor: 'pointer',
-      color: active ? 'var(--dsw-alias-label-primary, #0f1115)' : 'var(--dsw-alias-label-secondary, #61666b)',
-      background: active ? 'var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, .06))' : 'transparent',
-      border: `1px solid ${active ? 'var(--dsw-alias-border-l2, rgba(0, 0, 0, .16))' : 'transparent'}`,
-      borderRadius: 'var(--dsw-radius-sm, 8px)',
-      fontWeight: active ? 600 : 400,
-    }),
     column: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
-    titleCell: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
-    titleButton: { padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '42ch' },
-    rowMeta: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
     badges: { display: 'flex', flexWrap: 'wrap', gap: 4 },
-    toolbarSpacer: { flex: '1 1 auto' },
     panelBody: { display: 'flex', flexDirection: 'column', gap: 12 },
     list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 },
     listItem: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '4px 0', borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, .04))' },
-    bar: { height: 4, borderRadius: 2, background: 'var(--dsw-alias-state-business-primary, #4176e6)' },
-    barTrack: { flex: '1 1 80px', maxWidth: 200, height: 4, borderRadius: 2, background: 'var(--dsw-alias-border-l1, rgba(0, 0, 0, .06))' },
+    barTrack: { flex: '1 1 80px', maxWidth: 180, height: 6, borderRadius: 999, background: 'var(--dsw-alias-border-l2, rgba(0,0,0,.1))', overflow: 'hidden' },
+    bar: { height: '100%', borderRadius: 999, background: 'var(--dsw-alias-state-business-primary, #4176e6)' },
     noticeList: { margin: '4px 0 0', paddingLeft: 18, fontSize: 12 },
-    identity: { display: 'flex', flexDirection: 'column', gap: 2 },
+    sessionRow: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 3,
+      padding: '8px 10px',
+      borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .1))',
+    },
+    statCell: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 2,
+      padding: '8px 10px',
+      border: '.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .1))',
+      borderRadius: 'var(--dsw-radius-sm, 8px)',
+    },
+    clamp: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
   }
 
   /** The host does not hand plugins a current-session id; accept one when a
@@ -167,18 +162,27 @@
     const archive = props.mode === 'archive'
     return h(
       C.Modal,
-      { title: props.t(archive ? 'sessions.archiveConfirmTitle' : 'sessions.unarchiveConfirmTitle'), onClose: props.onCancel },
+      {
+        title: props.t(archive ? 'sessions.archiveConfirmTitle' : 'sessions.unarchiveConfirmTitle'),
+        tone: 'warning',
+        onClose: props.onCancel,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { tone: 'ghost', onClick: props.onCancel, disabled: props.busy }, props.t('common.cancel')),
+          h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t(archive ? 'sessions.archiveCta' : 'sessions.unarchiveCta', { count: props.ids.length })),
+        ),
+      },
       h('p', { style: { margin: 0 } }, props.t(archive ? 'sessions.archiveConfirm' : 'sessions.unarchiveConfirm', { count: props.ids.length })),
-      h(
-        C.Toolbar,
-        null,
-        h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t('common.confirm')),
-        h(C.Btn, { tone: 'ghost', onClick: props.onCancel, disabled: props.busy }, props.t('common.cancel')),
-      ),
+      h(C.Notice, { tone: 'info' }, props.t(archive ? 'sessions.archiveScope' : 'sessions.unarchiveScope')),
     )
   }
 
-  /** @param {{ outcome: any, t: Function, busy: boolean, onRetry: Function }} props */
+  /**
+   * Batch result: one line per affected session plus a retry that only resends
+   * the failed ids. Nothing is hidden behind a single aggregate number.
+   * @param {{ outcome: any, t: Function, busy: boolean, onRetry: Function, onDismiss: Function }} props
+   */
   function BatchOutcome(props) {
     const outcome = props.outcome
     if (outcome === null || outcome === undefined) return null
@@ -192,29 +196,41 @@
     const result = outcome.result || {}
     const ok = typeof result.ok === 'number' ? result.ok : 0
     const failed = typeof result.failed === 'number' ? result.failed : 0
-    const failures = Array.isArray(result.results) ? result.results.filter((entry) => entry.ok !== true) : []
+    const results = Array.isArray(result.results) ? result.results : []
+    const failures = results.filter((entry) => entry.ok !== true)
+    const successes = results.filter((entry) => entry.ok === true)
     return h(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+      { style: { display: 'flex', flexDirection: 'column', gap: 6 }, role: 'status', 'aria-live': 'polite' },
       h(C.Notice, { tone: failed > 0 ? 'warn' : 'success' }, failed > 0 ? props.t('sessions.resultMixed', { ok, failed }) : props.t('sessions.resultAllOk', { ok })),
-      failures.length > 0
+      results.length > 0
         ? h(
             'ul',
             { style: style.noticeList },
+            successes.slice(0, FAILURE_LIST_LIMIT).map((entry) =>
+              h('li', { key: `ok-${String(entry.id)}` }, h('span', { style: { color: 'var(--dsw-alias-state-success-primary, #22c55e)' } }, '✓ '), h('span', { style: style.mono }, String(entry.id)), ` · ${props.t('sessions.resultItemOk')}`),
+            ),
             failures.slice(0, FAILURE_LIST_LIMIT).map((entry) =>
               h(
                 'li',
-                { key: String(entry.id) },
+                { key: `fail-${String(entry.id)}` },
+                h('span', { style: { color: 'var(--dsw-alias-state-error-primary, #ec1313)' } }, '✗ '),
                 h('span', { style: style.mono }, String(entry.id)),
                 ` · ${String(entry.code || 'error')} · ${String(entry.message || '')}`,
                 Array.isArray(entry.activity) && entry.activity.length > 0 ? ` · ${entry.activity.join(', ')}` : '',
               ),
             ),
+            results.length > FAILURE_LIST_LIMIT * 2 ? h('li', null, props.t('sessions.resultClipped', { shown: Math.min(results.length, FAILURE_LIST_LIMIT * 2), total: results.length })) : null,
           )
         : null,
       failures.length > 0
-        ? h(C.Btn, { onClick: props.onRetry, disabled: props.busy }, props.t('sessions.retryFailed'))
-        : null,
+        ? h(
+            'div',
+            { className: 'acc-row', style: { gap: 6 } },
+            h(C.Btn, { onClick: props.onRetry, disabled: props.busy }, props.busy ? props.t('sessions.batchRunning') : props.t('sessions.retryFailedOnly', { count: failures.length })),
+            h(C.Btn, { tone: 'ghost', onClick: props.onDismiss }, props.t('sessions.dismissResult')),
+          )
+        : h(C.Btn, { tone: 'ghost', onClick: props.onDismiss }, props.t('sessions.dismissResult')),
     )
   }
 
@@ -234,95 +250,76 @@
   }
 
   /**
-   * One session table. `C.Table` owns the grid; the expanded detail panel is
-   * rendered directly under the table because the shared table cannot host a
-   * per-row panel.
-   * @param {{ rows: any[], t: Function, selected: Set<string>, expandedId: string | null, onToggle: Function, onToggleAll: Function, onExpand: Function, expandedRow: any }} props
+   * One session row: checkbox + expandable title + facts. The detail panel is
+   * rendered directly under its own row, so an expanded session never jumps to
+   * the bottom of the list.
+   * @param {{ row: any, t: Function, selected: boolean, expanded: boolean, onToggle: Function, onExpand: Function, selectedIds: string[] }} props
    */
-  function SessionTable(props) {
+  function SessionRow(props) {
+    const row = props.row
     const t = props.t
-    const allSelected = props.rows.length > 0 && props.rows.every((row) => props.selected.has(row.id))
-    const columns = [
-      {
-        key: 'select',
-        align: 'center',
-        label: h('input', {
-          type: 'checkbox',
-          checked: allSelected,
-          onChange: props.onToggleAll,
-          'aria-label': allSelected ? t('sessions.selectNone') : t('sessions.selectAll'),
-        }),
-        render: (row) =>
-          h('input', {
-            type: 'checkbox',
-            checked: props.selected.has(row.id),
-            onChange: () => props.onToggle(row.id),
-            'aria-label': `${t('sessions.colSelect')} ${row.id}`,
-          }),
-      },
-      {
-        key: 'title',
-        label: t('sessions.colTitle'),
-        render: (row) =>
-          h(
-            'div',
-            { style: style.titleCell },
-            h(
-              'button',
-              {
-                type: 'button',
-                style: style.titleButton,
-                onClick: () => props.onExpand(row.id),
-                title: row.id,
-                'aria-expanded': props.expandedId === row.id,
-              },
-              row.titleAvailable === true && typeof row.title === 'string' ? row.title : t('sessions.untitled'),
-            ),
-            h('div', { style: style.rowMeta }, h('span', { style: style.mono }, String(row.id))),
-            h(StatusBadges, { row, t }),
-          ),
-      },
-      {
-        key: 'workspace',
-        label: t('sessions.colWorkspace'),
-        render: (row) => (row.workspace !== null && row.workspace !== undefined ? String(row.workspace.title) : t('sessions.ungrouped')),
-      },
-      {
-        key: 'updated',
-        label: t('sessions.colUpdated'),
-        render: (row) =>
-          h(
-            'span',
-            { title: `${ACC.fmt.dateTime(row.updatedAt)} · ${updatedSourceLabel(row.updatedAtSource, t)}` },
-            ACC.fmt.relTime(row.updatedAt),
-          ),
-      },
-      { key: 'size', label: t('sessions.colSize'), align: 'right', render: (row) => sizeText(row.sizeBytes, t) },
-      {
-        key: 'detail',
-        label: t('sessions.colDetail'),
-        align: 'right',
-        render: (row) =>
-          h(
-            C.Btn,
-            { tone: 'ghost', onClick: () => props.onExpand(row.id), title: props.expandedId === row.id ? t('sessions.collapse') : t('sessions.expand') },
-            props.expandedId === row.id ? '▾' : '▸',
-          ),
-      },
-    ]
     return h(
       'div',
-      { style: style.column },
-      h(C.Table, { columns, rows: props.rows, rowKey: 'id', empty: null }),
-      props.expandedRow === null || props.expandedRow === undefined
-        ? null
-        : h(DetailPanel, { row: props.expandedRow, t, onClose: () => props.onExpand(props.expandedRow.id) }),
+      { style: style.sessionRow, 'data-selected': props.selected ? 'true' : 'false' },
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: '6px', alignItems: 'flex-start' } },
+        h('input', {
+          type: 'checkbox',
+          checked: props.selected,
+          onChange: () => props.onToggle(row.id),
+          'aria-label': `${t('sessions.colSelect')} ${row.titleAvailable === true && typeof row.title === 'string' ? row.title : row.id}`,
+          style: { marginTop: '3px', flex: '0 0 auto' },
+        }),
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => props.onExpand(row.id),
+            'aria-expanded': props.expanded,
+            title: row.id,
+            style: {
+              flex: '1 1 auto',
+              minWidth: 0,
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: '6px',
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              color: 'inherit',
+              font: 'inherit',
+              fontWeight: 600,
+              textAlign: 'left',
+              cursor: 'pointer',
+            },
+          },
+          h('span', { 'aria-hidden': 'true' }, props.expanded ? '▾' : '▸'),
+          h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.titleAvailable === true && typeof row.title === 'string' ? row.title : t('sessions.untitled')),
+        ),
+      ),
+      h(
+        'div',
+        { style: { ...style.row, gap: '6px', paddingLeft: '24px' } },
+        h(StatusBadges, { row, t }),
+        row.origin && row.origin !== 'user' ? h(KindBadge, { kind: row.origin, t }) : null,
+      ),
+      h(
+        'div',
+        { style: { ...style.row, gap: '8px', paddingLeft: '24px' } },
+        h('span', { style: { ...style.mono, ...style.clamp, maxWidth: '150px' }, title: String(row.id) }, String(row.id)),
+        h('span', { style: style.faint }, row.workspace !== null && row.workspace !== undefined ? String(row.workspace.title) : t('sessions.ungrouped')),
+        h('span', { style: style.faint, title: `${ACC.fmt.dateTime(row.updatedAt)} · ${updatedSourceLabel(row.updatedAtSource, t)}` }, ACC.fmt.relTime(row.updatedAt)),
+        h('span', { style: style.faint }, sizeText(row.sizeBytes, t)),
+      ),
+      props.expanded ? h(DetailPanel, { row, t, onClose: () => props.onExpand(row.id) }) : null,
     )
   }
 
   /**
    * Inline detail panel: lazy `sessions.detail` read with Details and Activity
-   * views. Every block either shows real numbers or its unavailable reason.
+   * views. Activity statistics are two-column cards; every block either shows
+   * real numbers or its unavailable reason.
    * @param {{ row: any, t: Function, onClose: Function }} props
    */
   function DetailPanel(props) {
@@ -330,24 +327,13 @@
     const [view, setView] = useState('detail')
     const detailState = ACC.useAsync((context) => ACC.api('sessions.detail', { sessionId: props.row.id }, context), [props.row.id])
 
-    /** @param {{ block: any, title: string, children?: any }} options */
-    function sectionTitle(block, title) {
-      return h('div', { style: { fontWeight: 600, marginTop: 4 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null)
-    }
-
-    /** @param {any} block @param {string} title @returns {any} */
+    /** @param {any} block @param {string} title */
     function unavailableNotice(block, title) {
-      return h(
-        C.Notice,
-        { tone: 'warn' },
-        `${title}：${t('common.unavailable')} · ${t('sessions.noteReason', { reason: String(block.reason || '') })}`,
-      )
+      return h(C.Notice, { tone: 'warn' }, `${title}：${t('common.unavailable')} · ${t('sessions.noteReason', { reason: String(block.reason || '') })}`)
     }
 
     if (detailState.status === 'loading') return h(C.Loading, { label: t('sessions.detailLoading') })
-    if (detailState.status === 'error') {
-      return h(C.ErrorBox, { error: detailState.error, onRetry: detailState.reload, label: t('sessions.detailFailed') })
-    }
+    if (detailState.status === 'error') return h(C.ErrorBox, { error: detailState.error, onRetry: detailState.reload, label: t('sessions.detailFailed') })
     const detail = detailState.data
     if (detail === null || typeof detail !== 'object' || detail.available !== true) {
       return h(C.Notice, { tone: 'warn' }, t('sessions.detailUnavailable', { reason: String(detail && detail.reason ? detail.reason : t('common.unknown')) }))
@@ -364,10 +350,7 @@
     const detailRows = [
       { label: t('sessions.detailId'), value: h('span', { style: style.mono }, String(session.id || props.row.id)) },
       { label: t('sessions.detailSize'), value: sizeText(session.sizeBytes, t) },
-      {
-        label: t('sessions.detailEventCount'),
-        value: typeof session.eventCount === 'number' ? String(session.eventCount) : t('sessions.detailEventUnknown'),
-      },
+      { label: t('sessions.detailEventCount'), value: typeof session.eventCount === 'number' ? String(session.eventCount) : t('sessions.detailEventUnknown') },
       { label: t('sessions.detailCreated'), value: ACC.fmt.dateTime(session.createdAt) },
       { label: t('sessions.detailUpdated'), value: `${ACC.fmt.dateTime(session.updatedAt)}（${updatedSourceLabel(session.updatedAtSource, t)}）` },
       { label: t('sessions.detailWorkspace'), value: session.workspace ? String(session.workspace.title) : t('sessions.ungrouped') },
@@ -377,7 +360,8 @@
       { label: t('sessions.detailFormat'), value: session.formatStatus ? String(session.formatStatus) : '—' },
     ]
 
-    const statsRows = []
+    /** Two-column stat cards for the activity view. */
+    const statCards = []
     if (stats.available === true) {
       const numeric = [
         ['sessions.statsTurns', stats.turns],
@@ -391,20 +375,31 @@
         ['sessions.statsToolErrors', stats.toolErrors],
       ]
       for (const [key, value] of numeric) {
-        if (typeof value === 'number') statsRows.push({ label: t(key), value: ACC.fmt.num(value) })
+        if (typeof value !== 'number') continue
+        statCards.push(h('div', { key, style: style.statCell }, h('span', { style: style.faint }, t(key)), h('strong', null, ACC.fmt.num(value))))
       }
       const attachments = stats.attachments
-      if (attachments !== null && typeof attachments === 'object' && attachments.available === true) {
-        statsRows.push({ label: t('sessions.statsAttachments'), value: t('sessions.statsAttachmentsValue', { images: attachments.images, files: attachments.files }) })
-      } else {
-        statsRows.push({ label: t('sessions.statsAttachments'), value: `${t('common.unavailable')}（${String((attachments && attachments.reason) || '')}）` })
-      }
+      statCards.push(
+        h(
+          'div',
+          { key: 'attachments', style: style.statCell },
+          h('span', { style: style.faint }, t('sessions.statsAttachments')),
+          attachments !== null && typeof attachments === 'object' && attachments.available === true
+            ? h('strong', null, t('sessions.statsAttachmentsValue', { images: attachments.images, files: attachments.files }))
+            : h('span', { style: style.faint }, `${t('common.unavailable')}（${String((attachments && attachments.reason) || '')}）`),
+        ),
+      )
     }
 
     /** @param {any} block @param {string} title @param {any} body */
     function renderBlock(block, title, body) {
       if (block.available !== true) return unavailableNotice(block, title)
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(block, title), body)
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        h('div', { style: { fontWeight: 600, fontSize: 12 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null),
+        body,
+      )
     }
 
     const lineageBody = h(
@@ -429,7 +424,7 @@
                   'li',
                   { key: `p-${node.id}`, style: style.listItem },
                   h(KindBadge, { kind: node.kind, t }),
-                  h('span', null, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
+                  h('span', { style: { minWidth: 0, ...style.clamp } }, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
                   h('span', { style: style.mono }, String(node.id)),
                   h(C.Badge, { tone: node.archived === true ? 'warn' : 'neutral' }, node.archived === true ? t('sessions.badgeArchived') : node.running === 'running' ? t('sessions.badgeRunning') : t('sessions.badgeNotLive')),
                 ),
@@ -450,7 +445,7 @@
                   'li',
                   { key: `c-${node.id}`, style: style.listItem },
                   h(KindBadge, { kind: node.kind, t }),
-                  h('span', null, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
+                  h('span', { style: { minWidth: 0, ...style.clamp } }, node.titleAvailable === true ? String(node.title) : t('sessions.untitled')),
                   h('span', { style: style.mono }, String(node.id)),
                 ),
               ),
@@ -473,16 +468,22 @@
               ? t('sessions.eventScanTruncated', { scanned: scan.scanned, total: scan.eventCount, bound: scan.bound })
               : t('sessions.eventScan', { scanned: scan.scanned, total: scan.eventCount }),
           )
-        : h(C.Notice, { tone: 'warn' }, `${t('common.unavailable')}：${String(scan.reason || '')}`),
-      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(lineage, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
+        : h(C.Notice, { tone: 'warn' }, `${t('common.unavailable')}: ${String(scan.reason || '')}`),
+      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
       references.available === true ? null : unavailableNotice(references, t('sessions.referencesTitle')),
     )
 
+    const toolMax = (toolUsage.items || []).reduce((max, item) => (item.count > max ? item.count : max), 1)
     const activityView = h(
       'div',
       { style: style.panelBody },
       stats.available === true
-        ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, sectionTitle(stats, t('sessions.statsTitle')), h(C.KeyValues, { items: statsRows }))
+        ? h(
+            'div',
+            { style: style.column },
+            h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.statsTitle'), h('span', { style: style.faint }, ` · ${t('sessions.statsCardsHint')}`)),
+            h('div', { className: 'acc-grid-2' }, statCards),
+          )
         : unavailableNotice(stats, t('sessions.statsTitle')),
       stats.source === 'listEvents' ? h(C.Notice, { tone: 'info' }, t('sessions.statsSourceListEvents')) : null,
       stats.source === 'projection' ? h(C.Notice, { tone: 'info' }, t('sessions.statsSourceProjection')) : null,
@@ -495,16 +496,15 @@
           : h(
               'ul',
               { style: style.list },
-              (toolUsage.items || []).map((entry) => {
-                const maxCount = (toolUsage.items || []).reduce((max, item) => (item.count > max ? item.count : max), 1)
-                return h(
+              (toolUsage.items || []).map((entry) =>
+                h(
                   'li',
                   { key: String(entry.name), style: style.listItem },
-                  h('span', { style: { ...style.mono, flex: '0 0 auto' } }, String(entry.name)),
-                  h('span', { style: style.barTrack }, h('span', { style: { ...style.bar, display: 'block', width: `${Math.max(4, Math.round((entry.count / maxCount) * 100))}%` } })),
+                  h('span', { style: { ...style.mono, flex: '0 0 auto', maxWidth: '120px', ...style.clamp } }, String(entry.name)),
+                  h('span', { style: style.barTrack, role: 'img', 'aria-label': `${String(entry.name)}: ${ACC.fmt.num(entry.count)}` }, h('span', { style: { ...style.bar, display: 'block', width: `${Math.max(4, Math.round((entry.count / toolMax) * 100))}%` } })),
                   h('span', { style: { flex: '0 0 auto' } }, ACC.fmt.num(entry.count)),
-                )
-              }),
+                ),
+              ),
               toolUsage.truncated === true ? h('div', { style: style.faint }, t('sessions.capTools', { max: 100 })) : null,
             ),
       ),
@@ -554,18 +554,39 @@
     )
 
     return h(
-      C.Card,
-      {
-        title: `${t('sessions.detailTitle')} · ${typeof session.title === 'string' ? session.title : t('sessions.untitled')}`,
-        className: 'acc-session-detail',
-        actions: h(
-          C.Toolbar,
-          null,
-          h('button', { type: 'button', style: style.tab(view === 'detail'), onClick: () => setView('detail'), 'aria-pressed': view === 'detail' }, t('sessions.viewDetail')),
-          h('button', { type: 'button', style: style.tab(view === 'activity'), onClick: () => setView('activity'), 'aria-pressed': view === 'activity' }, t('sessions.viewActivity')),
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 10, marginTop: 6, padding: '10px', border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))', borderRadius: 'var(--dsw-radius-sm, 8px)', background: 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between' } },
+        h(
+          'strong',
+          { style: { minWidth: 0, ...style.clamp } },
+          `${t('sessions.detailTitle')} · ${typeof session.title === 'string' ? session.title : t('sessions.untitled')}`,
         ),
-      },
+        h(C.Btn, { tone: 'ghost', onClick: props.onClose, title: t('sessions.collapse') }, t('common.close')),
+      ),
+      h(
+        'div',
+        { className: 'acc-tabs', role: 'tablist', 'aria-label': t('sessions.detailViewAria') },
+        [
+          { id: 'detail', label: t('sessions.viewDetail') },
+          { id: 'activity', label: t('sessions.viewActivity') },
+        ].map((entry) =>
+          h(
+            'button',
+            {
+              key: entry.id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': view === entry.id,
+              className: `acc-tab${view === entry.id ? ' is-active' : ''}`,
+              onClick: () => setView(entry.id),
+            },
+            entry.label,
+          ),
+        ),
+      ),
       view === 'detail' ? detailView : activityView,
     )
   }
@@ -579,7 +600,6 @@
     const [expandedGroup, setExpandedGroup] = useState(false)
     const group = props.group
     const shown = expandedGroup ? group.items : group.items.slice(0, GROUP_RENDER_LIMIT)
-    const expandedRow = props.expandedId === null ? null : group.items.find((row) => row.id === props.expandedId) || null
     return h(
       C.Card,
       {
@@ -591,21 +611,22 @@
         : h(
             'div',
             { style: style.column },
-            h(SessionTable, {
-              rows: shown,
-              t: props.t,
-              selected: props.selected,
-              expandedId: props.expandedId,
-              onToggle: props.onToggle,
-              onToggleAll: () => props.onToggleAll(shown.map((row) => row.id)),
-              onExpand: props.onExpand,
-              expandedRow: expandedRow !== null && shown.some((row) => row.id === expandedRow.id) ? expandedRow : null,
-            }),
+            shown.map((row) =>
+              h(SessionRow, {
+                key: row.id,
+                row,
+                t: props.t,
+                selected: props.selected.has(row.id),
+                expanded: props.expandedId === row.id,
+                onToggle: props.onToggle,
+                onExpand: props.onExpand,
+              }),
+            ),
             group.items.length > GROUP_RENDER_LIMIT
               ? h(
                   C.Btn,
                   { tone: 'ghost', onClick: () => setExpandedGroup((value) => !value) },
-                  expandedGroup ? props.t('sessions.collapse') : `${props.t('sessions.groupLoaded', { loaded: shown.length, total: group.items.length })} · ${props.t('sessions.colDetail')}`,
+                  expandedGroup ? props.t('sessions.collapse') : props.t('sessions.showMoreRows', { shown: shown.length, total: group.items.length }),
                 )
               : null,
           ),
@@ -626,6 +647,7 @@
     const [busy, setBusy] = useState(false)
     const [outcome, setOutcome] = useState(null)
     const [, setTick] = useState(0)
+    const [openGroups, setOpenGroups] = useState({})
 
     useEffect(() => {
       const timer = setTimeout(() => setQuery(input.trim()), SEARCH_DEBOUNCE_MS)
@@ -643,6 +665,7 @@
     useEffect(() => {
       setSelected(new Set())
       setExpandedId(null)
+      setOutcome(null)
     }, [query, tab])
 
     const items = feed.items
@@ -680,6 +703,7 @@
         if (ids.length === 0) return
         setBusy(true)
         setConfirm(null)
+        setOutcome(null)
         try {
           const result = await ACC.api(mode === 'archive' ? 'sessions.archive' : 'sessions.unarchive', { ids })
           setOutcome({ mode, result })
@@ -716,141 +740,183 @@
       return [...map.values()].sort((left, right) => right.total - left.total)
     }, [items, feed.meta])
 
-    const expandedRow = expandedId === null ? null : items.find((row) => row.id === expandedId) || null
-    const manualRetryIds = outcome !== null && outcome.result !== undefined ? outcome.result.failedIds : null
     const remaining = Math.max(0, feed.total - items.length)
-
-    const toolbar = h(
-      'div',
-      { style: style.column },
-      h(
-        'div',
-        { style: style.row },
-        h(
-          'div',
-          { style: style.tabs, role: 'tablist', 'aria-label': t('sessions.tabAria') },
-          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'all', style: style.tab(tab === 'all'), onClick: () => setTab('all') }, t('sessions.tabAll')),
-          h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'archived', style: style.tab(tab === 'archived'), onClick: () => setTab('archived') }, t('sessions.tabArchived')),
-        ),
-        h(
-          'div',
-          { style: style.tabs, 'aria-label': t('sessions.viewAria') },
-          h('button', { type: 'button', style: style.tab(view === 'flat'), onClick: () => setView('flat'), 'aria-pressed': view === 'flat' }, t('sessions.viewFlat')),
-          h('button', { type: 'button', style: style.tab(view === 'workspace'), onClick: () => setView('workspace'), 'aria-pressed': view === 'workspace' }, t('sessions.viewWorkspace')),
-        ),
-        h('span', { style: style.toolbarSpacer }),
-        h('span', { style: style.muted }, t('sessions.selected', { count: selectedIds.length })),
-        h(C.Btn, { onClick: () => runBatch(tab === 'archived' ? 'unarchive' : 'archive', selectedIds), disabled: busy || selectedIds.length === 0 || (feed.meta && feed.meta.archive && feed.meta.archive.available === false) }, tab === 'archived' ? t('sessions.unarchiveAction') : t('sessions.archiveAction')),
-        h(C.Btn, { tone: 'ghost', onClick: feed.reload, disabled: feed.status === 'loading' }, t('common.refresh')),
-      ),
-      h(
-        'div',
-        { style: style.row },
-        h('input', {
-          type: 'search',
-          style: style.input,
-          value: input,
-          placeholder: t('sessions.searchPlaceholder'),
-          'aria-label': t('sessions.searchAria'),
-          onChange: (event) => setInput(event.target.value),
-        }),
-        input.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
-        items.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => toggleAll(), disabled: items.length === 0 }, allSelected ? t('sessions.selectNone') : t('sessions.selectAll')) : null,
-      ),
-      h(
-        'div',
-        { style: style.row },
-        h(
-          'span',
-          { style: style.faint },
-          feed.status === 'ready' ? `${t('sessions.loadedCount', { loaded: items.length, total: feed.total })} · ${feed.meta && feed.meta.search && feed.meta.search.mode === 'fulltext' ? t('sessions.searchModeFulltext') : t('sessions.searchModeTitleId')}` : '',
-        ),
-        feed.meta && feed.meta.search && feed.meta.search.fulltext && feed.meta.search.fulltext.available === false ? h('span', { style: style.faint }, t('sessions.searchFulltextDisabled')) : null,
-        feed.meta && feed.meta.search && feed.meta.search.titleIndex && feed.meta.search.titleIndex.complete === false && query.length > 0
-          ? h('span', { style: style.faint }, t('sessions.searchCoverage', { covered: feed.meta.search.titleIndex.covered, total: feed.meta.search.titleIndex.total }))
-          : null,
-        currentSessionId.length === 0 ? h('span', { style: style.faint }, t('sessions.currentHint')) : null,
-      ),
-    )
-
+    const archiveUnavailable = (feed.meta && feed.meta.archive && feed.meta.archive.available === false)
+      || (summary.status === 'ready' && summary.data && summary.data.archive && summary.data.archive.available === false)
     // The module never offers deletion, so the explanation must appear even
     // while the summary request is still loading or has failed.
     const deleteUnavailable = !(summary.status === 'ready' && summary.data && summary.data.delete && summary.data.delete.available === true)
-    const banner = h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-      deleteUnavailable ? h(C.Notice, { tone: 'info' }, t('sessions.deleteNotice')) : null,
-      feed.meta && feed.meta.archive && feed.meta.archive.available === false
-        ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String(feed.meta.archive.reason || '') }))
-        : null,
-      summary.status === 'ready' && summary.data && summary.data.archive && summary.data.archive.available === false
-        ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String(summary.data.archive.reason || '') }))
-        : null,
-      h(BatchOutcome, { outcome, t, busy, onRetry: () => { if (manualRetryIds !== null) runBatch(outcome.mode, manualRetryIds) } }),
-    )
-
-    if (feed.status === 'loading') return h('div', { style: style.section }, banner, toolbar, h(C.Loading, { label: t('sessions.loading') }))
-    if (feed.status === 'error') {
-      return h('div', { style: style.section }, banner, toolbar, h(C.ErrorBox, { error: feed.error, onRetry: feed.reload, label: t('sessions.loadFailed') }))
-    }
-
-    if (items.length === 0) {
-      const emptyTitle = query.length > 0 ? t('sessions.emptySearch', { query }) : tab === 'archived' ? t('sessions.emptyArchived') : t('sessions.emptyAll')
-      const emptyHint = query.length > 0 ? t('sessions.emptySearchHint') : tab === 'archived' ? t('sessions.emptyArchivedHint') : t('sessions.emptyAllHint')
-      return h('div', { style: style.section }, banner, toolbar, h(C.Empty, { title: emptyTitle, hint: emptyHint }))
-    }
-
-    const body =
-      view === 'workspace'
-        ? h(
-            'div',
-            { style: style.column },
-            groups.map((group) =>
-              h(WorkspaceGroup, {
-                key: group.id,
-                group,
-                t,
-                selected,
-                expandedId,
-                onToggle: toggleOne,
-                onToggleAll: toggleAll,
-                onExpand: toggleExpand,
-              }),
-            ),
-            feed.hasMore
-              ? h('div', { style: style.row }, h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })))
-              : h('div', { style: style.faint }, t('sessions.allLoaded', { total: feed.total })),
-          )
-        : h(
-            'div',
-            { style: style.column },
-            h(SessionTable, {
-              rows: items,
-              t,
-              selected,
-              expandedId,
-              onToggle: toggleOne,
-              onToggleAll: () => toggleAll(),
-              onExpand: toggleExpand,
-              expandedRow,
-            }),
-            feed.hasMore
-              ? h('div', { style: style.row }, h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })))
-              : h('div', { style: style.faint }, t('sessions.allLoaded', { total: feed.total })),
-          )
+    const searchMode = feed.status === 'ready' && feed.meta && feed.meta.search && feed.meta.search.mode === 'fulltext' ? t('sessions.searchModeFulltext') : t('sessions.searchModeTitleId')
 
     return h(
       'div',
       { style: style.section },
-      banner,
-      toolbar,
       h(
-        'div',
-        { style: style.column },
-        h('div', { style: style.row }, h('h3', { style: { margin: 0, fontSize: 13 } }, t('sessions.title')), h('span', { style: style.faint }, t('sessions.description'))),
-        h('span', { style: style.faint }, t('sessions.sizeGenerationNote')),
+        C.Card,
+        { title: t('sessions.title'), subtitle: t('sessions.description') },
+        /* Fixed row order: switching tab/view or typing never reflows this block. */
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between' } },
+          h(
+            'div',
+            { className: 'acc-tabs', role: 'tablist', 'aria-label': t('sessions.tabAria') },
+            [
+              { id: 'all', label: t('sessions.tabAll') },
+              { id: 'archived', label: t('sessions.tabArchived') },
+            ].map((entry) =>
+              h(
+                'button',
+                {
+                  key: entry.id,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': tab === entry.id,
+                  className: `acc-tab${tab === entry.id ? ' is-active' : ''}`,
+                  onClick: () => setTab(entry.id),
+                },
+                entry.label,
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'acc-tabs', role: 'group', 'aria-label': t('sessions.viewAria') },
+            [
+              { id: 'flat', label: t('sessions.viewFlat') },
+              { id: 'workspace', label: t('sessions.viewWorkspace') },
+            ].map((entry) =>
+              h(
+                'button',
+                {
+                  key: entry.id,
+                  type: 'button',
+                  'aria-pressed': view === entry.id,
+                  className: `acc-tab${view === entry.id ? ' is-active' : ''}`,
+                  onClick: () => setView(entry.id),
+                },
+                entry.label,
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h('input', {
+            type: 'search',
+            className: 'acc-input acc-grow',
+            value: input,
+            placeholder: t('sessions.searchPlaceholder'),
+            'aria-label': t('sessions.searchAria'),
+            onChange: (event) => setInput(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Escape') setInput('') },
+          }),
+          input.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between', minHeight: '20px' } },
+          h(
+            'span',
+            { style: style.faint },
+            feed.status === 'ready' ? `${t('sessions.loadedCount', { loaded: items.length, total: feed.total })} · ${searchMode}` : t('common.loading'),
+          ),
+          h('span', { style: style.muted }, t('sessions.selected', { count: selectedIds.length })),
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px' } },
+          items.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => toggleAll(), disabled: items.length === 0 }, allSelected ? t('sessions.selectNone') : t('sessions.selectAll')) : null,
+          selectedIds.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setSelected(new Set()) }, t('sessions.clearSelection')) : null,
+          h(C.Btn, {
+            tone: 'primary',
+            onClick: () => setConfirm({ mode: tab === 'archived' ? 'unarchive' : 'archive', ids: selectedIds }),
+            disabled: busy || selectedIds.length === 0 || archiveUnavailable,
+            title: archiveUnavailable ? t('sessions.archiveUnavailableShort') : t('sessions.batchActionHint', { count: selectedIds.length }),
+          }, tab === 'archived' ? t('sessions.unarchiveAction') : t('sessions.archiveAction')),
+          h(C.Btn, { tone: 'ghost', onClick: feed.reload, disabled: feed.status === 'loading', icon: 'retry', ariaLabel: t('common.refresh') }, t('common.refresh')),
+        ),
+        deleteUnavailable ? h(C.Notice, { tone: 'info' }, t('sessions.deleteNotice')) : null,
+        archiveUnavailable ? h(C.Notice, { tone: 'warn' }, t('sessions.archiveUnavailable', { reason: String((feed.meta && feed.meta.archive && feed.meta.archive.reason) || (summary.data && summary.data.archive && summary.data.archive.reason) || '') })) : null,
+        feed.meta && feed.meta.search && feed.meta.search.fulltext && feed.meta.search.fulltext.available === false
+          ? h(C.Notice, { tone: 'info' }, t('sessions.searchFulltextDisabled'))
+          : null,
+        feed.meta && feed.meta.search && feed.meta.search.titleIndex && feed.meta.search.titleIndex.complete === false && query.length > 0
+          ? h(C.Notice, { tone: 'warn' }, t('sessions.searchCoverage', { covered: feed.meta.search.titleIndex.covered, total: feed.meta.search.titleIndex.total }))
+          : null,
+        currentSessionId.length === 0 ? h(C.Notice, { tone: 'info' }, t('sessions.currentHint')) : null,
+        h(BatchOutcome, {
+          outcome,
+          t,
+          busy,
+          onRetry: () => { if (outcome && outcome.result && Array.isArray(outcome.result.failedIds)) runBatch(outcome.mode, outcome.result.failedIds) },
+          onDismiss: () => setOutcome(null),
+        }),
+        h('div', { style: style.faint }, t('sessions.sizeGenerationNote')),
       ),
-      body,
+      feed.status === 'loading'
+        ? h(C.Loading, { label: t('sessions.loading') })
+        : feed.status === 'error'
+          ? h(C.ErrorBox, { error: feed.error, onRetry: feed.reload, label: t('sessions.loadFailed') })
+          : items.length === 0
+            ? (() => {
+                const emptyTitle = query.length > 0 ? t('sessions.emptySearch', { query }) : tab === 'archived' ? t('sessions.emptyArchived') : t('sessions.emptyAll')
+                const emptyHint = query.length > 0 ? t('sessions.emptySearchHint') : tab === 'archived' ? t('sessions.emptyArchivedHint') : t('sessions.emptyAllHint')
+                return h(C.Empty, {
+                  title: emptyTitle,
+                  hint: emptyHint,
+                  icon: 'inbox',
+                  action: h(
+                    'div',
+                    { className: 'acc-row' },
+                    h(C.Btn, { onClick: feed.reload, icon: 'retry' }, t('common.refresh')),
+                    tab === 'archived' ? h(C.Btn, { tone: 'ghost', onClick: () => setTab('all') }, t('sessions.emptyBackToAll')) : null,
+                    query.length > 0 ? h(C.Btn, { tone: 'ghost', onClick: () => setInput('') }, t('sessions.searchClear')) : null,
+                  ),
+                })
+              })()
+            : view === 'workspace'
+              ? h(
+                  'div',
+                  { style: style.column },
+                  groups.map((group) =>
+                    h(WorkspaceGroup, {
+                      key: group.id,
+                      group,
+                      t,
+                      selected,
+                      expandedId,
+                      onToggle: toggleOne,
+                      onToggleAll: toggleAll,
+                      onExpand: toggleExpand,
+                    }),
+                  ),
+                )
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column' } },
+                  items.map((row) =>
+                    h(SessionRow, {
+                      key: row.id,
+                      row,
+                      t,
+                      selected: selected.has(row.id),
+                      expanded: expandedId === row.id,
+                      onToggle: toggleOne,
+                      onExpand: toggleExpand,
+                    }),
+                  ),
+                ),
+      feed.status === 'ready' && items.length > 0
+        ? feed.hasMore
+          ? h(
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'center' } },
+              h(C.Btn, { onClick: feed.loadMore, disabled: feed.moreBusy }, feed.moreBusy ? t('sessions.loadingMore') : t('sessions.loadMore', { remaining })),
+            )
+          : h('div', { style: { ...style.faint, textAlign: 'center' } }, t('sessions.allLoaded', { total: feed.total }))
+        : null,
       confirm === null
         ? null
         : h(BatchConfirm, {
