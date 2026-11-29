@@ -567,3 +567,76 @@ test('tools.summary: registry counts plus bounded history', async (t) => {
   assert.equal(summary.history.failures, 1)
   assert.equal(summary.probes.executed, false)
 })
+
+test('tools.detail: a scoped-only tool reads its definition from the scoped view', async (t) => {
+  const home = await makeTempHome(t)
+  // The global registry has one tool; a second one exists only inside an agent
+  // view, which is exactly how `when`-gated tools appear.
+  const globalTool = { name: 'read', description: 'read a file', parameters: { type: 'object' }, execute() {} }
+  const scopedTool = { name: 'bash', description: 'run a command', parameters: { type: 'object', properties: { cmd: { type: 'string' } } }, execute() {} }
+  const tools = {
+    definitions(scope) {
+      if (scope === undefined) return [globalTool]
+      return [globalTool, scopedTool]
+    },
+  }
+  const ctx = fakeCtx({
+    services: {
+      tools,
+      agents: { list: async () => [{ id: 'main', status: 'live' }] },
+      sessionQuery: { listSessions: async () => ({ sessions: [] }) },
+    },
+  })
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') }))
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  core.registry = { list: () => [], dispatch: async () => ({}) }
+  const { default: createTools } = await import('../lib/modules/b-tools.js')
+  const module = createTools(core)
+  const detail = await module.methods['tools.detail']({ name: 'bash' })
+  assert.equal(detail.schemaSource, 'scoped', 'a scoped definition is read from the agent view')
+  assert.equal(detail.definitionAvailable, true)
+  assert.equal(detail.schema.parameters.text.includes('cmd'), true)
+  const globalDetail = await module.methods['tools.detail']({ name: 'read' })
+  assert.equal(globalDetail.schemaSource, 'global')
+})
+
+test('tools.list: a repeated read reuses the history fold instead of rescanning', async (t) => {
+  const home = await makeTempHome(t)
+  let reads = 0
+  const ctx = fakeCtx({
+    services: {
+      tools: { definitions: () => [{ name: 'read', description: 'read', execute() {} }] },
+      sessionQuery: {
+        listSessions: async () => [{ header: { id: 'sess-a', createdAt: NOW - 1000, isSeeded: false }, live: false, persisted: true }],
+        readSession: async () => {
+          reads += 1
+          return {
+            events: [
+              { seq: 1, time: NOW, type: 'tool/call', data: { callId: 'c1', name: 'read', arguments: { path: 'a' } } },
+              { seq: 2, time: NOW + 1, type: 'tool/result', data: { toolCallId: 'c1', message: { isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+            ],
+          }
+        },
+      },
+    },
+  })
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') }))
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  core.registry = { list: () => [], dispatch: async () => ({}) }
+  const { default: createTools } = await import('../lib/modules/b-tools.js')
+  const module = createTools(core)
+  const first = await module.methods['tools.list']({})
+  const firstReads = reads
+  const second = await module.methods['tools.list']({})
+  assert.equal(reads, firstReads, 'the second read must not re-scan sessions')
+  assert.equal(second.history.totals.calls, first.history.totals.calls)
+  // The inventory cache serves the whole response, so the history memo only shows
+  // up on a differing request key; both layers must agree on the numbers.
+  assert.equal(typeof second.cached, 'boolean')
+  // `refresh: true` is the documented way to force a re-read.
+  assert.equal(typeof second.history.cached, 'boolean')
+  const readsBeforeRefresh = reads
+  const listAfterRefresh = await module.methods['tools.list']({ refresh: true })
+  assert.equal(reads > readsBeforeRefresh, true, 'refresh must re-read sessions')
+  assert.equal(listAfterRefresh.history.cached, false)
+})

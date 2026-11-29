@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.1 — 2026-11-29
+
+Compatibility release: DSH moved to `0.2.3-alpha.3` and renamed two host APIs the
+plugin reads. Both are adapted, and that version is now a measured baseline.
+
+### Fixed
+
+- **Tools registry rename**: 0.2.3 replaced `tools.definitions(scope)` /
+  `tools.schemas(scope)` with `getAll(scope)` / `get(name, scope)`. Module B (Tools)
+  and module E (Agent info) read the registry through `lib/core/tools-view.js`, and
+  the capability table accepts either complete method family, so `tools` is FULL on
+  both hosts instead of BLOCKED on the new one. `schemas()` disappearing now only
+  degrades the model-projection diagnostic.
+- **Connection admission rename**: 0.2.2 exposed `connection.requestRejection()`;
+  0.2.3 exposes `connection.admit()`, answering `{ rejection }` or `{ peer }`.
+  `lib/core/http.js` reads both, and `connection` counts as present under either.
+- **`tools.detail` on scoped tools**: a name registered only in an Agent or preset
+  view used to report "the registry has no such name" while the same row said
+  registered + visible. The definition is now read from the scoped view and
+  `schemaSource`/`definitionAvailable` state where it came from.
+- **Escape closed the Settings dialog**: pressing Escape while a tool row was
+  expanded (or while the search box held focus) closed the whole panel. The page
+  now consumes the Escape gesture in a window-capture listener, collapses the row
+  or clears the query, and leaves the dialog open.
+- `MAX_TESTED` compared versions before the version parser was initialised; it now
+  computes after `compareVersions`, which the second `TESTED` entry exposed.
+
+### Changed
+
+- `TESTED` now lists `0.2.2-rc.5` and `0.2.3-alpha.3`; `evaluate()` reports
+  `level: full`, `tested: true` on the new host (21/21 capabilities present,
+  12 modules: 11 FULL + `recovery` PARTIAL by design).
+- Tools history folds are shared between `summary` / `list` / `detail` with a
+  60-second memo (`refresh: true` forces a re-read, `history.cached` reports
+  freshness). Repeat reads of the Tools page drop from ~5.4 s to milliseconds.
+
+### Tests
+
+- 365 behaviour tests (361 → 365); live acceptance on `0.2.3-alpha.3`: 19/19
+  browser checks, 0 console errors, 12 pages.
+
 ## 0.4.0 — 2026-11-29
 
 Verified against DSH `0.2.2-rc.5` on an isolated profile. This release makes the

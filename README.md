@@ -25,7 +25,7 @@ Screenshots live in `docs/assets/` and are excluded from the npm tarball.*
 ## Pages and status
 
 Runtime state comes from `GET /__agent-control-center/health`; the table records
-what the 0.4.0 acceptance run actually proved (details and evidence levels in
+what the 0.4.1 acceptance run actually proved (details and evidence levels in
 [docs/05-ACCEPTANCE-EVIDENCE.md](docs/05-ACCEPTANCE-EVIDENCE.md)).
 
 | Page | What it gives you | State | Why / data source |
@@ -60,7 +60,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) from a packed tarball
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.4.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.4.1.tgz
 
 # 3) from a local checkout
 dsh plugin --profile web add /absolute/path/to/dsh-agent-control-center
@@ -71,7 +71,7 @@ Then restart the Web GUI (the Host half mounts its HTTP route at boot) and open
 
 ```bash
 curl -s http://127.0.0.1:<gui-port>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.4.0", …, "modules":[ … 12 entries … ]}}
+# → {"ok":true,"value":{"version":"0.4.1", …, "modules":[ … 12 entries … ]}}
 ```
 
 Uninstall with `dsh plugin --profile web remove dsh-agent-control-center`.
@@ -230,7 +230,7 @@ version cannot land.
 
 | Item | Value |
 |---|---|
-| Plugin version | `0.4.0` |
+| Plugin version | `0.4.1` |
 | DSH range | `>=0.2.1-rc.1 <0.3.0` (`engines.dsh` and `dsh.compatibility.dsh`) |
 | Verified against | DSH `0.2.2-rc.5` (web profile), Node `v24.22.2`, Linux x86_64 |
 | Node | `>=22.19` (CI: 22 and 24) |

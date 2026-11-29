@@ -365,7 +365,8 @@ test('caps: present means at least one usable method, detail names the rest', as
   const unusable = caps.get('tools')
   assert.equal(unusable.present, false, 'a service without any required method is not present')
   assert.deepEqual(unusable.methods, [])
-  assert.match(unusable.detail, /definitions/)
+  // 0.2.3 renamed the tools surface; the detail names the current family it checked.
+  assert.match(unusable.detail, /getAll|definitions/)
 
   // A capability with no required methods is present as soon as the service exists.
   assert.deepEqual(caps.get('systemPrompt').methods, [])
@@ -489,4 +490,23 @@ test('matrix/registry: a capability arriving after boot un-blocks a module that 
   assert.equal(probeState.state, 'FULL')
   assert.equal(after.state, 'FULL', `refresh kept state=${after.state}, probe says ${probeState.state}, dispatch=${dispatchStatus}`)
   assert.equal(dispatchStatus, 200)
+})
+
+test('caps/tools: the 0.2.3 registry surface (getAll + get) is accepted as one family', async (t) => {
+  const home = await makeTempHome(t)
+  const { core } = await freshCore(home, {
+    services: {
+      tools: { getAll: () => [], get: () => undefined, names: () => [] },
+      sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+    },
+  })
+  const caps = createCaps({ ctx: core.ctx })
+  assert.deepEqual(caps.get('tools'), { present: true, methods: ['getAll', 'get'], detail: '' })
+  // The modules that read the registry report FULL against that surface too.
+  const { default: createTools } = await import('../lib/modules/b-tools.js')
+  core.registry = { list: () => [], dispatch: async () => ({}) }
+  const module = createTools(core)
+  assert.equal(module.probe().state, 'FULL')
+  const list = await module.methods['tools.list']({})
+  assert.equal(list.available, true)
 })

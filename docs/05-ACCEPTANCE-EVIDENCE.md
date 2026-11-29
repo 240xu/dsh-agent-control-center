@@ -324,3 +324,42 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - 「声明未装 / 装了未启用」两类异常仍由 `readOnlyReason` 与 profile patch 行间接推断，未读取插件运行态。
 - 逐页交互回归：12 页首屏全部 0 错误态，但完整交互清单未跑完（子代理进程在环境重启后中断）。已采集的部分与问题清单见 `docs/13-PAGE-REGRESSION-0.4.0.md`；其中最实的问题是 **Tools 首屏 5.7 s**（`tools.list` 实测 5,407 ms / `tools.summary` 2,366 ms，357 个会话冷启动）。
 - 「配置漂移」（profile 的 cordis.patch.yml 行 vs 运行时挂载）**未实现**：读取 `$DSH_HOME/profiles/<p>/cordis.patch.yml` 被路径围栏按设计拒绝（该文件可含插件密钥），本轮只放行了 `profiles/<p>/node_modules/**` 与目录遍历。要做这个功能必须先决定是否接受读取该文件，或改由 `configEditor` 提供等价信息。
+
+---
+
+# 附：0.4.1 验收补充（2026-11-29，宿主 0.2.3-alpha.3）
+
+0.4.1 是一次兼容性发布：宿主从 `0.2.2-rc.5` 换成了 `0.2.3-alpha.3`（`/opt/dsh-0233`），两处被本插件读取的 API 改了名。
+
+## 漂移与适配
+
+| 能力 | 0.2.2 | 0.2.3 | 适配 |
+|---|---|---|---|
+| tools | `definitions()` / `schemas()` | `getAll()` / `get()`（`schemas()` 不再公开） | `lib/core/tools-view.js` + `caps.js` 的 `ALTERNATES` |
+| connection | `requestRejection()` | `admit()` → `{rejection}` / `{peer}` | `lib/core/http.js` |
+
+未适配时的实测症状：`tools` 能力缺失 → 模块 Tools **BLOCKED**、`tools.list` 404；`connection` 缺失 → 21 项能力只剩 20 项。
+
+## 真机（隔离 profile `accverify`，12 模块）
+
+| 项 | 结果 |
+|---|---|
+| `/health` | `version 0.4.1`；宿主 `0.2.3-alpha.3`；`compat {level:'full', tested:true, readOnly:false, reasons:[]}`；能力 **21/21**；12 模块 **11 FULL + recovery PARTIAL** |
+| `tools` 能力 | `{present:true, methods:['getAll','get']}` |
+| `connection` 能力 | `{present:true, methods:['admit']}` |
+| `tools.list` 冷 / 热 | 3,873 ms / **11 ms**（共享历史折叠 + 60 s memo；`refresh:true` 强制重扫） |
+| `tools.detail`（scoped） | `schemaSource:'scoped'`、`definitionAvailable:true` —— 修复了「行说已注册、详情说注册表没有该名称」 |
+| `instruction.trend` | 写入成功（`totalSamples:4`），证明写入路径在新宿主上仍可用 |
+| `instruction.preview` | 136 ms，76,631 B，`exact:true` |
+
+## 浏览器（真实 Chrome headless，v0.4.1）
+
+**19/19 通过**，0 console error、0 pageerror：
+
+- 12 页全部渲染且 0 错误态；首屏：Overview 4 ms、Usage 30 ms、Restart 3 ms、Agent info 508 ms、Sessions 510 ms、Export 510 ms、Instruction 1,018 ms、Diagnostics 1,013 ms、AGENTS.md 1,190 ms、Health 1,561 ms、Tools 5,570 ms（冷历史扫描，见下「已知」）
+- 展开一个真实工具行后按 Esc：**收起该行且 Settings 保持打开**；搜索框有内容时按 Esc：清空输入且 Settings 保持打开
+
+## 已知 / 未解决
+
+- **Tools 首屏仍 5.5 s（冷）**：历史折叠默认扫 25 个会话、5 s 时间预算；热读 11 ms。下一步计划把历史统计拆成首屏后加载（页面先出注册表，历史徽标随后填充），而不是降低默认扫描上限。
+- `tools.schemas()` 在 0.2.3 不再公开，因此 `schemaProjection` 诊断项在新宿主上恒为 `available:false`（已标注原因，不影响工具清单与 schema 详情）。

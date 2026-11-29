@@ -1,7 +1,7 @@
 # 兼容性与降级（DSH 版本 / 能力矩阵）
 
 > 实现：`lib/core/compat.js`（纯函数 + 一次版本探测）；测试：`tests/compat.test.mjs`。
-> 目标宿主：DSH `0.2.2-rc.5`（`/opt/dsh-0222`）。本文件描述**已经发生的事实**与**可复算的判定规则**，不描述期望。
+> 目标宿主：DSH `0.2.2-rc.5`（`/opt/dsh-0222`）与 `0.2.3-alpha.3`（`/opt/dsh-0233`，v0.4.1 起）。本文件描述**已经发生的事实**与**可复算的判定规则**，不描述期望。
 > 证据标签沿用 `docs/01-CONTRACT.md` §5：`VERIFIED`（本机实测观察）、`SOURCE-CONFIRMED`（读到宿主源码/类型）、`INFERRED`（由源码推定未实测）、`UNKNOWN`。
 
 ---
@@ -58,8 +58,8 @@
 |---|---|---|
 | `MIN_SUPPORTED` | `0.2.0` | 兼容层愿意推理的最低版本。**低于** `DECLARED_MIN`（`0.2.1-rc.1`）是有意的：宿主自身会用 `engines.dsh` 拦掉，但版本豁免/源码运行仍要让插件给出结论而不是假设 |
 | `DECLARED_MIN` | `0.2.1-rc.1` | `package.json` 的 `engines.dsh` / `dsh.compatibility.dsh` 下限（与 `package.json` 的一致性有测试） |
-| `TESTED` | `['0.2.2-rc.5']` | 真正跑过/推导过能力矩阵的版本 |
-| `MAX_TESTED` | `0.2.2-rc.5` | 由 `TESTED` 推导（最大值），`full` 只可能出现在这段区间 |
+| `TESTED` | `['0.2.2-rc.5', '0.2.3-alpha.3']` | 真正跑过/推导过能力矩阵的版本 |
+| `MAX_TESTED` | `0.2.3-alpha.3` | 由 `TESTED` 推导（最大值），`full` 只可能出现在这段区间 |
 | `DECLARED_MAX` | `0.3.0`（**不含**） | `package.json` 声明的上限；`>= 0.3.0` 属于新一代 API，未测 |
 
 ### 已测/未测矩阵
@@ -69,7 +69,8 @@
 | `0.1.x` | INFERRED | `unsupported` | true | 低于 `MIN_SUPPORTED`，`version-below-minimum` |
 | `0.2.0` | INFERRED（无实测） | `degraded` | false | `version-below-declared` + `version-untested`；只在宿主版本豁免时可出现 |
 | `0.2.1-rc.1` ~ `0.2.1-rc.x` | 声明下限，**未实测** | `degraded` | false | `version-untested`；能力矩阵推定与 0.2.2 同构（INFERRED） |
-| `0.2.2-rc.5` | **VERIFIED**（本机 `/opt/dsh-0222`） | `full`（21/21 能力齐全时） | false | 唯一 `full` 区间 |
+| `0.2.2-rc.5` | **VERIFIED**（`/opt/dsh-0222`） | `full`（21/21 能力齐全时） | false | v0.1.0–v0.4.0 的验收基线 |
+| `0.2.3-alpha.3` | **VERIFIED**（`/opt/dsh-0233`，v0.4.1） | `full`（21/21 能力齐全，12 模块 11 FULL + recovery PARTIAL） | false | 见 §7 的 API 漂移表 |
 | `0.2.2`（正式）/`0.2.3-alpha.1` | 未实测，在声明范围内 | `degraded` | false | `version-above-tested`：可能含新 API，写入仍允许 |
 | `0.3.0+` | **UNKNOWN** | `degraded` | **true** | `version-above-declared`：跨代，默认只读 |
 
@@ -200,3 +201,21 @@
 | `0.3.0` 只读策略可能过于保守 | 跨代默认只读 | 实测 0.3.x 后按 §7.4 抬 `MAX_TESTED`/`DECLARED_MAX`，只读自动解除 |
 | 版本来源依赖 `profileContext` 形状 | 宿主改字段名→退回 `argv`；两者皆失→只读 | 新增来源只需在 `detectVersion` 候选中加一项并补测试 |
 | `DSH_INSTALL_DIR` 在本机不存在 | 现有 `f-diagnostics`/`h-overview` 显示版本未知 | 接线时优先用 `createCompatibility`（内部首选 `profileContext`），并考虑把两个模块改为读兼容层结论 |
+
+---
+
+## 7. `0.2.3-alpha.3` 的 API 漂移与适配（v0.4.1）
+
+0.2.3 改了两处本插件实际读取的宿主 API。两处都不是破坏性的语义变化，只是**改名**；适配后 `evaluate()` 在 `0.2.3-alpha.3` 上给出 `level:'full'、tested:true、readOnly:false`。
+
+| 能力 | 0.2.2 | 0.2.3 | 适配位置 |
+|---|---|---|---|
+| `tools` | `definitions(scope)` + `schemas(scope)` | `getAll(scope)` + `get(name, scope)`（`schemas()` 不再公开） | `lib/core/tools-view.js`（`readDefinitions` / `readSchemaProjection` / `isExecutable`）；`caps.js` 的 `ALTERNATES` 接受任一完整方法族 |
+| `connection` | `requestRejection(request)` → `401 \| 403 \| undefined` | `admit(request)` → `{ rejection } \| { peer }` | `lib/core/http.js`（`rejectionOf()` 两条分支，`{peer}` 视为放行）；`caps.js` 的 `ALTERNATES` 同样接受两族 |
+
+规则与取舍：
+
+1. **只有整族齐全才算 present**。半套（例如只有 `getAll` 没有 `get`）判为缺失并把两族名字都写进 `detail`，避免“看起来能用、实际半坏”。
+2. **`schemas()` 缺失是降级而非阻断**。它只用于“模型面投影核对”这一诊断项；`tools.schemaProjection` 会标 `available:false` 并给出原因，工具清单照常工作。
+3. **`executable()` → `get()` 的语义差**。`executable(name, scope)` 表示“带 `when` 条件的工具不算可执行”；`get(name, scope)` 只表示“该作用域能看到”。因此 `isExecutable()` 优先用 `executable()`，没有时才退回 `get()`，且 `get()` 抛错（同名多定义）时返回 `null`（未知），不猜。
+4. **`admit()` 的放行分支**。`{ peer }` 表示通过；`{ rejection: 401 | 403 }` 转成对应状态码；其它异常值按 `403`。`admit()` 抛错时退回本插件的兜底判定（Host 头白名单 + 回环）。

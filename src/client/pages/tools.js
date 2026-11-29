@@ -146,20 +146,6 @@
     return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, 'aria-live': 'polite' }, label)
   }
 
-  /** Esc collapses the open detail panel while it is open. */
-  function useEscape(active, onEscape) {
-    ACC.useEffect(() => {
-      if (!active) return undefined
-      const handler = (event) => {
-        if (event.key !== 'Escape') return
-        event.stopPropagation()
-        onEscape()
-      }
-      document.addEventListener('keydown', handler)
-      return () => document.removeEventListener('keydown', handler)
-    }, [active, onEscape])
-  }
-
   /** @param {{ value: unknown, onOpen: Function, t: Function }} props */
   function SourceBadge(props) {
     const source = props.value || {}
@@ -474,7 +460,42 @@
       [selected, days, agentId],
     )
 
-    useEscape(selected.length > 0, ACC.useCallback(() => setSelected(''), []))
+    // Escape closes the host Settings dialog. Local state (an open detail row or a
+    // non-empty search) must consume the key first: a capture-phase listener runs
+    // before the host's document-level handler, and stopPropagation keeps it from
+    // reaching the dialog.
+    ACC.useEffect(() => {
+      // The host may close the Settings dialog from any of the three key events
+      // at any level, so the whole Escape gesture is consumed here: keydown
+      // decides whether the page owns it, keypress/keyup follow for the same
+      // gesture so a later phase cannot reopen the dialog's close path.
+      let ownedByPage = false
+      const handler = (event) => {
+        if (event.key !== 'Escape') return
+        const input = searchRef.current
+        if (event.type === 'keydown') {
+          ownedByPage = selected !== '' || search !== '' || (input !== null && document.activeElement === input)
+        }
+        if (!ownedByPage) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.type !== 'keydown') return
+        if (selected !== '') {
+          setSelected('')
+          return
+        }
+        if (search !== '') {
+          setSearch('')
+          return
+        }
+        if (input !== null) input.blur()
+      }
+      const types = ['keydown', 'keypress', 'keyup']
+      for (const type of types) window.addEventListener(type, handler, true)
+      return () => {
+        for (const type of types) window.removeEventListener(type, handler, true)
+      }
+    }, [selected, search])
     ACC.useEffect(() => {
       const onKey = (event) => {
         if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
@@ -560,7 +581,12 @@
             placeholder: t('tools.searchPlaceholder'),
             value: search,
             onChange: (event) => setSearch(event.target.value),
-            onKeyDown: (event) => { if (event.key === 'Escape') setSearch('') },
+            onKeyDown: (event) => {
+              if (event.key !== 'Escape') return
+              // The page-level capture handler already clears the query; keep the
+              // dialog open if it ever arrives here first.
+              event.preventDefault()
+            },
             'aria-label': t('tools.search'),
             style: { minWidth: '180px' },
           }),

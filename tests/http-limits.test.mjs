@@ -533,3 +533,34 @@ test('http: health is produced per request and the prefix tolerates a trailing s
   assert.equal(slashed.apiPath, '/acc/api')
   assert.equal(slashed.healthPath, '/acc/health')
 })
+
+test('http: a 0.2.3 connection service answers through admit() instead of requestRejection', async (t) => {
+  /** Decide admission from the request headers, the way the host service does. */
+  let admissions = 0
+  const connection = {
+    admit(request) {
+      admissions += 1
+      return request.headers?.authorization === undefined ? { rejection: 401 } : { peer: { id: 'p1' } }
+    },
+  }
+  const logs = []
+  const channel = createHttp({
+    prefix: '/acc',
+    version: '0.0.0-test',
+    log: (message) => logs.push(message),
+    getConnection: () => connection,
+    dispatch: async () => ({ ok: true }),
+    health: () => ({ ok: true }),
+  })
+  const server = await startServer(t, channel.handler)
+  const denied = await rawRequest(server.port, { method: 'POST' })
+  assert.equal(denied.status, 401, 'a rejection object becomes a 401')
+  const allowed = await rawRequest(server.port, {
+    method: 'POST',
+    headers: { authorization: 'Bearer x', 'content-type': 'application/json' },
+    body: JSON.stringify({ method: 'echo', params: {} }),
+  })
+  assert.equal(allowed.status, 200, 'an admission without a rejection is allowed through')
+  assert.equal(admissions, 2)
+  assert.equal(logs.some((line) => line.includes('connection.admit failed')), false)
+})

@@ -431,6 +431,8 @@ test('compat: a version below the minimum is unsupported and read-only', () => {
 })
 
 test('compat: an untested but declared-range version is degraded, not read-only', () => {
+  // `0.2.3-alpha.1` is still unmeasured: only the exact alpha.3 build was
+  // exercised end to end.
   for (const version of ['0.2.0', '0.2.1-rc.1', '0.2.2', '0.2.3-alpha.1']) {
     const verdict = evaluate({ version, capabilities: capabilitySnapshot() })
     assert.equal(verdict.level, 'degraded', `${version} degrades`)
@@ -439,8 +441,12 @@ test('compat: an untested but declared-range version is degraded, not read-only'
     assert.equal(verdict.modules.every((module) => module.state === 'full'), true)
   }
   assert.equal(reasonCodes(evaluate({ version: '0.2.0', capabilities: capabilitySnapshot() })).includes('version-below-declared'), true)
-  assert.equal(reasonCodes(evaluate({ version: '0.2.2', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
-  assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.1', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
+  assert.equal(reasonCodes(evaluate({ version: '0.2.2', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
+  // Above the measured ceiling but still inside the declared range.
+  assert.equal(reasonCodes(evaluate({ version: '0.2.9', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
+  assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.1', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
+  assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.3', capabilities: capabilitySnapshot() })).includes('version-untested'), false)
+  assert.equal(evaluate({ version: '0.2.3-alpha.3', capabilities: capabilitySnapshot() }).tested, true)
 })
 
 test('compat: a version past the declared range is degraded and read-only', () => {
