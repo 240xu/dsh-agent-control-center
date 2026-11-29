@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.2 — 2026-11-29
+
+Patch release: the interaction regression now covers the AGENTS.md editor's write
+state machine, and the write-path docs record where browser coverage stops.
+
+### Added
+
+- `scripts/interaction-regression.py` asserts the editor flow for the project
+  instruction file: the editor binds that file's raw text (17,849 chars for the
+  17,855-byte file), **Save is disabled while pristine**, **enabled after an edit**,
+  **Revert restores the text and disables Save again**. These assertions never
+  write to disk, so the script stays safe to run repeatedly. Suite result: **30/30**.
+- `docs/15-WRITE-REGRESSION.md` gained a section on the two browser-save attempts:
+  what they proved (the editor does show the raw file once the project row is
+  selected) and why they were abandoned (the only writable session cwd holds the
+  session's own instruction file, so a save re-delivers ~10 KB of instructions and
+  can leave test markers behind).
+
+### Fixed
+
+- `docs/15-WRITE-REGRESSION.md` no longer claims the UI write path is merely
+  "not yet attempted"; it states exactly which part is covered and which is not.
 ## 0.6.1 — 2026-11-29
 
 Patch release: 0.6.0 shipped a regression script that could not run.

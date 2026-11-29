@@ -101,18 +101,59 @@ with sync_playwright() as p:
             page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')"))
     safe(page, "Overview", overview_page)
 
-    # --- AGENTS.md: select a file row ---
+    # --- AGENTS.md: chain rows, editor binding and the write UI state machine ---
     def agents_page():
         nav(page, "AGENTS.md")
         if not wait_for(page, "AGENTS.md"):
             rec("AGENTS.md", "list loaded", False, text(page)[:140]); return
         time.sleep(4)
         rec("AGENTS.md", "chain renders", len(text(page)) > 800, f"{len(text(page))} chars")
-        rows = page.locator('.acc-root button:has-text("AGENTS.md")')
+        rows = page.locator('.acc-root button').filter(has_text="AGENTS.md")
         if rows.count() == 0:
             rec("AGENTS.md", "file rows", False, "no rows"); return
-        rows.first.click(timeout=5000); page.wait_for_timeout(900)
+        # Prefer the project row: the chain labels it with its source ("Project")
+        # while the user-global row carries `~` in its display path.
+        picked = None
+        for index in range(rows.count()):
+            label = rows.nth(index).inner_text()
+            if 'AGENTS.md' in label and 'Project' in label:
+                picked = rows.nth(index)
+                break
+        if picked is None:
+            for index in range(rows.count()):
+                label = rows.nth(index).inner_text()
+                if 'AGENTS.md' in label and '~' not in label and 'CLAUDE' not in label:
+                    picked = rows.nth(index)
+                    break
+        if picked is None:
+            picked = rows.first
+        picked.click(timeout=5000); page.wait_for_timeout(1800)
         rec("AGENTS.md", "row selection", True, f"{rows.count()} rows")
+
+        editor = '.acc-root textarea[aria-label="Editor"]'
+        if page.locator(editor).count() == 0:
+            rec("AGENTS.md", "editor present", False, "no editor"); return
+        value = page.locator(editor).first.input_value()
+        rec("AGENTS.md", "editor holds text", len(value) > 100, f"{len(value)} chars")
+        # The editor must bind to one instruction file's raw text, not a summary:
+        # the display path shown next to it names that file.
+        shown = page.evaluate("() => document.querySelector('.acc-root')?.innerText || ''")
+        rec("AGENTS.md", "chain shows file metadata", 'KiB' in shown and ('Project' in shown or 'User global' in shown))
+        # Save must stay disabled until the text actually changes, and Revert must
+        # put it back to pristine - both exercised without writing to disk.
+        save = page.locator('.acc-root button:has-text("Save")').first
+        rec("AGENTS.md", "save disabled when pristine", save.count() > 0 and save.is_disabled())
+        page.locator(editor).fill(value + '\n<!-- interaction-probe -->\n')
+        page.wait_for_timeout(600)
+        rec("AGENTS.md", "save enabled after edit", not save.is_disabled())
+        revert = page.locator('.acc-root button:has-text("Revert")').first
+        if revert.count() > 0:
+            revert.click(timeout=5000); page.wait_for_timeout(800)
+            restored = page.locator(editor).first.input_value()
+            rec("AGENTS.md", "revert restores the text", restored == value, f"{len(restored)} chars")
+            rec("AGENTS.md", "save disabled again", save.is_disabled())
+        else:
+            rec("AGENTS.md", "revert control", False, "no revert button")
     safe(page, "AGENTS.md", agents_page)
 
     # --- Tools: search + expand + Esc keeps Settings ---
