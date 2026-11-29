@@ -103,3 +103,13 @@ The plugin collects nothing. It has no telemetry, makes no network requests, and
 stores only the local data listed in the README (settings, usage ledger, audit,
 backups, user templates). Uninstalling the plugin leaves that directory on disk;
 delete it manually if you want the data removed.
+
+## Opt-in outbound requests (subscription quotas)
+
+With `quotaProviders` empty the plugin makes **no** outbound request. When a provider
+is configured it sends exactly one `GET` to that provider's quota endpoint, using the
+credential read from the provider's own login file (Claude Code / Codex) or from the
+configuration. The credential is placed only in the `Authorization` header of that
+request; it is never written to the plugin storage, returned to the client, or logged.
+Failures are reported as status codes with hints, never as invented numbers. There is
+no token refresh and the plugin never writes a first-party credential file.

@@ -29,6 +29,7 @@ import createRecovery from '../lib/modules/i-recovery.js'
 import createInstruction from '../lib/modules/j-instruction.js'
 import createExport from '../lib/modules/k-export.js'
 import createHealth from '../lib/modules/l-health.js'
+import createQuota from '../lib/modules/m-quota.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** Module id → factory + file, in registry order. */
@@ -45,16 +46,18 @@ const MODULES = [
   ['instruction', createInstruction, '../lib/modules/j-instruction.js'],
   ['export', createExport, '../lib/modules/k-export.js'],
   ['health', createHealth, '../lib/modules/l-health.js'],
+  ['quota', createQuota, '../lib/modules/m-quota.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health', 'quota']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'diagnostics', 'health', 'templates', 'recovery', 'export']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'recovery', 'export']
 
 const EMPTY_STATES = {
   overview: 'FULL',
+  quota: 'FULL',
   agents: 'PARTIAL',
   tools: 'BLOCKED',
   sessions: 'BLOCKED',
@@ -70,6 +73,7 @@ const EMPTY_STATES = {
 
 const FULL_STATES = {
   overview: 'FULL',
+  quota: 'FULL',
   agents: 'FULL',
   tools: 'FULL',
   sessions: 'FULL',
@@ -290,7 +294,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 30, 40, 50, 50, 70, 75, 80, 90, 110],
+    [10, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 90, 110],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -384,7 +388,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 12 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 13 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -603,7 +607,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 12 })
+  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 13 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)

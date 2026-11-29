@@ -15,7 +15,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.7.1'
+export const VERSION = '0.8.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -59,6 +59,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'instruction', load: () => import('./lib/modules/j-instruction.js') },
   { id: 'export', load: () => import('./lib/modules/k-export.js') },
   { id: 'health', load: () => import('./lib/modules/l-health.js') },
+  { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
 ])
 
 /**

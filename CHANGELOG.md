@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.8.0 — 2026-11-30
+
+The Usage page could tell you how many tokens you burned, never how much of your
+subscription was left. That number only exists at the provider, so this release adds
+an opt-in probe for the three plans people actually run — and keeps the "offline by
+default" promise intact: with no provider configured, the plugin still sends nothing.
+
+### Added
+
+- **Subscription windows block on the Usage page** (module `quota`, `quota.list` /
+  `quota.summary`): the plan's own rolling windows with used %, reset countdown and
+  plan name, separate from the local token ledger.
+- **Three adapters, copied from first-party clients and maintained peers** (all
+  undocumented):
+  - Anthropic `GET /api/oauth/usage` — `five_hour` / `seven_day` / per-model buckets,
+    `utilization` + `resets_at`; token from `~/.claude/.credentials.json`.
+  - OpenAI Codex `GET {base}/wham/usage` (or `/api/codex/usage` for API-path bases) —
+    `plan_type`, `rate_limit.*_window.{used_percent,limit_window_seconds,reset_after_seconds}`,
+    `additional_rate_limits`; token from `~/.codex/auth.json`.
+  - Zhipu / Z.ai `GET /api/monitor/usage/quota/limit` — `data.limits[]` with
+    `percentage`/`currentValue`/`remaining`/`nextResetTime`, window code `unit=3,number=5`
+    → 5 h and `unit=6,number=1` → weekly; key from config or an env var.
+- Config: `quotaProviders` (validated entries), `quotaCacheSeconds` (0–3600, default
+  300), `quotaProxy`. Typos fail at load; unknown fields and flavours are rejected.
+- Caching with single-flight and **negative caching** honouring `Retry-After` (capped
+  at 300 s), so a 60-second dashboard refresh cannot hammer an endpoint the first-party
+  client also uses.
+- Honest failure states: `unauthenticated`, `rate_limited`, `not_found`,
+  `provider_error`, `invalid_response`, `unreachable` — rendered as status badges with
+  a reason, never as 0 %.
+- Tests: `tests/quota.test.mjs` (13 cases: mapping for all three providers, path-style
+  switch, 401/429/timeout/size limits, cache and negative cache, credential parsing,
+  config validation, token-never-leaks).
+
+### Changed
+
+- README and SECURITY now state the network posture precisely: one exception to "no
+  network", opt-in, one GET per configured provider, credential only in the request
+  header, never refreshed or written back.
+
+### Verified
+
+- 375 → **388 tests** green; `verify: ok` with 13 modules.
+- Live on `accverify` / DSH 0.2.3-alpha.3 against a local mock endpoint: `quota.list`
+  returned `five_hour 37 %`, `seven_day 67 %`, `seven_day_sonnet 21 %`, window
+  durations 18000 / 604800 s; the Codex provider without a credential file answered
+  `unauthenticated` **without sending a request**; the fake token never appeared in
+  the response; the browser rendered the block (title, providers, percentages,
+  countdown, "Not signed in", rate-limit footnote) with 0 console errors.
+
 ## 0.7.1 — 2026-11-29
 
 Patch release: the interaction regression assumed the editor holds a large file.

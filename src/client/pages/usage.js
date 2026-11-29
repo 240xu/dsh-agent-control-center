@@ -32,6 +32,107 @@
     ],
   }
 
+
+  /** Human duration for a window or a countdown, in the active locale's units. */
+  function span(seconds, t) {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null
+    const day = Math.floor(seconds / 86400)
+    const hour = Math.floor((seconds % 86400) / 3600)
+    const minute = Math.floor((seconds % 3600) / 60)
+    const unit = (key, value) => `${value}${t(key)}`
+    if (day > 0) return hour > 0 ? `${unit('usage.unitDay', day)} ${unit('usage.unitHour', hour)}` : unit('usage.unitDay', day)
+    if (hour > 0) return minute > 0 ? `${unit('usage.unitHour', hour)} ${unit('usage.unitMinute', minute)}` : unit('usage.unitHour', hour)
+    return unit('usage.unitMinute', Math.max(1, minute))
+  }
+
+  /** Window name: known keys are localized, anything else falls back to the server label. */
+  function windowLabel(window, t) {
+    const known = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet', 'primary', 'secondary']
+    return known.includes(window.key) ? t(`usage.quotaWindow.${window.key}`) : String(window.label || '')
+  }
+
+  /** One subscription window: name, bar, percent and reset countdown. */
+  function QuotaWindow(props) {
+    const t = props.t
+    const window = props.window
+    const used = typeof window.usedPercent === 'number' ? window.usedPercent : null
+    const percentText = used === null ? '—' : `${used}%`
+    const reset = typeof window.resetsInSeconds === 'number'
+      ? t('usage.quotaResetsIn', { span: span(window.resetsInSeconds, t) || String(window.resetsInSeconds) })
+      : (window.resetAt ? t('usage.quotaResetsAt', { time: ACC.l10n.dateTime(window.resetAt, t) }) : null)
+    const amounts = window.limit === null || window.limit === undefined
+      ? null
+      : t('usage.quotaAmounts', { used: num(window.used), limit: num(window.limit), remaining: num(window.remaining) })
+    const tone = used !== null && used >= 90 ? TOKENS.barAlt[2] : used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.bar
+    return h(
+      'div',
+      { className: 'acc-quota-window', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'baseline' } },
+        h('span', { style: { fontSize: '12px', color: TOKENS.text } },
+          window.windowSeconds ? `${windowLabel(window, t)} · ${span(window.windowSeconds, t)}` : windowLabel(window, t)),
+        h('span', { style: { fontSize: '12px', color: used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.weak } }, percentText),
+      ),
+      h(
+        'div',
+        { style: { height: '6px', borderRadius: '3px', background: TOKENS.border, overflow: 'hidden' } },
+        h('div', { style: { width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`, height: '100%', background: tone } }),
+      ),
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+        h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, [amounts, reset].filter(Boolean).join(' · ') || null),
+      ),
+    )
+  }
+
+  /** Subscription windows reported by the configured provider(s). */
+  function QuotaBlock(props) {
+    const t = props.t
+    const state = ACC.useAsync((context) => ACC.api('quota.list', {}, context), [props.nonce])
+    const data = state.status === 'ready' ? state.data : null
+    const refresh = () => {
+      props.onRefresh()
+      state.reload()
+    }
+    return h(
+      C.Card,
+      {
+        title: t('usage.quotaTitle'),
+        subtitle: t('usage.quotaSubtitle'),
+        actions: h(C.Btn, { onClick: refresh, disabled: state.refreshing === true, ariaLabel: t('usage.quotaRefresh') }, t('usage.quotaRefresh')),
+      },
+      state.status === 'loading' ? h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, t('usage.quotaLoading'))
+        : state.status === 'error'
+          ? h(C.ErrorBox, { error: state.error, label: t('usage.quotaFailed'), onRetry: refresh })
+          : data === null || data.available !== true
+            ? h(C.Notice, { tone: 'info' }, `${t('usage.quotaUnconfigured')} — ${String(data && data.reason ? data.reason : '')}`, h('span', { style: { fontSize: '11px', color: TOKENS.faint, display: 'block', marginTop: '4px' } }, t('usage.quotaUnconfiguredHint')))
+            : h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+                ...data.providers.map((provider) => h(
+                  'div',
+                  { key: provider.id, style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
+                    h('strong', { style: { fontSize: '13px', color: TOKENS.text } }, provider.label),
+                    provider.plan ? h(C.Badge, { tone: 'neutral' }, provider.plan) : null,
+                    provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, t(`usage.quotaStatus.${provider.status}`)),
+                  ),
+                  provider.status === 'ok'
+                    ? provider.windows.map((window, index) => h(QuotaWindow, { key: `${provider.id}-${index}`, window, t }))
+                    : h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, String(provider.detail || '')),
+                  Array.isArray(provider.notes) && provider.notes.length > 0
+                    ? h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, provider.notes.join('；'))
+                    : null,
+                )),
+                h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
+              ),
+    )
+  }
+
   /** Page root: the host content column already scrolls, so no height/overflow. */
   function pageRoot(children) {
     return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' } }, children)
@@ -461,6 +562,7 @@
     const [switching, setSwitching] = useState(false)
     const [openCaliber, setOpenCaliber] = useState(false)
     const [toggleError, setToggleError] = useState(null)
+    const [quotaNonce, setQuotaNonce] = useState(0)
     const state = useOverview({ date, enabled: true })
     const data = state.status === 'ready' ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
@@ -604,6 +706,7 @@
             h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
+      h(QuotaBlock, { t, nonce: quotaNonce, onRefresh: () => setQuotaNonce((value) => value + 1) }),
       empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(DayTable, { day, t }),
       h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),

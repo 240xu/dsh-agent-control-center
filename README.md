@@ -7,10 +7,12 @@
 tools, browse and archive sessions, read real token usage, export agent
 metadata, run diagnostics, apply templates, and detect interrupted sessions.
 
-The plugin uses only official host services, never fabricates data, never makes
-network requests or spawns subprocesses, and keeps all of its own state in one
-directory under `$DSH_HOME`. It is deliberately read-only where the host gives no
-safe write path.
+The plugin uses only official host services, never fabricates data, never spawns
+subprocesses, and keeps all of its own state in one directory under `$DSH_HOME`. It
+is deliberately read-only where the host gives no safe write path. The one exception
+to "no network" is **opt-in**: the subscription-window block calls the configured
+provider's quota endpoint, makes no request at all while `quotaProviders` is empty,
+and never logs or returns the credential.
 
 Targets DSH `>=0.2.1-rc.1 <0.3.0`; developed and verified against **DSH 0.2.2-rc.5**.
 
@@ -39,6 +41,7 @@ what the 0.6.0 acceptance run actually proved (details and evidence levels in
 | **Diagnostics** | 22 probes across ten groups with evidence/impact/action, Markdown and JSON export, safe repairs limited to the plugin's own storage, post-repair re-check | FULL | Baseline run: 19 ok / 2 warn / 1 unknown. Egress probing stays `unknown` permanently: the plugin never sends a network request to find out. |
 | **Instruction preview** | read-only view of what the model received: files-side reassembly (labelled approximate, per-chain budget) vs the session-side bytes the host recorded, plus a byte diff | FULL | Live instance: files side 76,621 B exact (both chains inside budget); session side returned 29 recorded blocks (verifying the exact path); a drift of −19,483 B between a June baseline and today's files is surfaced with an explanation. |
 | **Session export** | read-only Markdown/JSON export of one session inside a byte budget (256 KiB default, 1 MiB cap), cut at event boundaries with `truncated`/`omittedEvents` | FULL | Live instance: a 19,345-event session exported 262,069 B and reported 12,623 omitted events; no delete/archive/upload path exists. |
+| **Subscription windows** (Usage page) | the plan's own 5-hour / weekly windows from Claude `oauth/usage`, Codex `wham/usage` or Zhipu `monitor/usage/quota/limit`: used %, reset countdown, per-plan label; opt-in and offline by default | FULL | Verified end to end against a local mock endpoint on a real host: normalization, missing-credential degradation, 429 negative cache, and no-token-leak. Endpoints are undocumented provider internals. |
 | **Plugin health** | read-only audit of the plugin inventory, settings namespaces (secrets redacted), `settings.section` id conflicts (static scan of installed client bundles) and the live compatibility verdict | FULL | Live instance: 206 plugin rows (5 unaddressable build-ins), 22 settings namespaces with `redactionVerified` true, section inventory with 0 conflicts, compat `full` @ 0.2.2-rc.5. |
 | **Instruction trend** | size samples recorded whenever a files-side view is generated, grouped by local day (10-minute throttle per directory, 500-sample cap, 180-day retention) | FULL | Live instance: sampling persisted to the plugin state and the trend returned the recorded day. |
 | **Templates** | six bundled templates in five categories, source and rendered preview, variable fill, line-level diff, apply through the AGENTS.md save pipeline, user-template CRUD | FULL | Apply was verified end-to-end through the AGENTS.md pipeline (backup + read-back hash). Templates are data only; executable content is rejected. |
