@@ -43,6 +43,12 @@
 - **失败是状态，不是数字**：`unauthenticated`（没登录/过期，或只有 API key）、`rate_limited`、`not_found`、`provider_error`、`invalid_response`、`unreachable`（含代理配置）。页面按状态渲染徽标与原因，不显示 0%。
 - **不写任何东西**：只 GET；不刷新 token、不改第一方客户端的凭据文件（否则会与其自身写入冲突，见 claudeops 文档的加锁警告）。
 
+## 界面
+
+![Usage 页的订阅额度块](assets/usage-quota.png)
+
+*0.8.0 实测截图：Claude mock 三个窗口（37% / 67% / 21%）与倒计时；Codex mock 缺凭据文件时显示 `Not signed in` 与原因；底部是限流脚注。*
+
 ## 实测（隔离 profile `accverify`，0.8.0）
 
 用本地 mock 端点验证整条链路（真实 HTTP、真实凭据文件读取、真实浏览器）：
