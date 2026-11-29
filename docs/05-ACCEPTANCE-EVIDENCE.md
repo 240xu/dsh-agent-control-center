@@ -392,3 +392,45 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
   「声明」一侧来自 `pluginManager` 与 `configEditor` 的投影，无法覆盖「patch 里写了但
   Loader 从未见过」的行（两类服务都看不到它们）。
 - bundle 检查单次 6.6 s，因此默认关闭；页面用按钮显式触发。
+
+---
+
+# 附：0.6.0 验收补充（2026-11-29，宿主 0.2.3-alpha.3）
+
+0.6.0 处理 0.5.0 报告里挂着的两项：Tools 首屏 5.5 s，以及写路径的端到端证据。
+
+## 测试
+
+- `node --test tests/*.test.mjs` → **374 / 374 pass**（0.5.0 为 373）。
+- 新增 1 个契约用例：注册表视图（`includeHistory:false`）**完全不读会话**——
+  让 `listSessions` 直接抛错并断言 `readSession` 零调用。
+
+## Tools 首屏（真机，357 个会话）
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 首屏出现工具行 | 5,561 ms（接受脚本）/ 4,125 ms（轮询测量） | **90 ms**（MutationObserver） |
+| 历史块填充 | 阻塞首屏 | 3,970 ms，不阻塞 |
+
+浏览器侧 0 console error；历史未到达时显示「历史调用统计加载中」而不是整页 Loading。
+
+## 写路径 E2E（真机，脚本 `scripts/write-regression.py`）
+
+`11 / 11` 通过，目标为 17,855 字节的既有指令文件：
+
+- 保存接受 → 磁盘内容**逐字节**等于提交内容；备份 3 → 4 条；
+- 过期 `expectedHash` 再次保存被拒（`conflict`，提示「磁盘未被覆盖」）；
+- 从最新备份恢复 → 17,855 字节、sha256 回到 `4c5ad6e8…`；恢复自身也留下备份；
+- 结束后仓库 `git status` 干净、sha256 与测试前一致。
+
+## 交互回归脚本化
+
+`scripts/interaction-regression.py` 固化 12 页 24 条断言（`--token/--base/--out`），
+0.5.0 的成绩 24/24 可用该脚本复跑；它不进 `verify.mjs`（需要 Playwright + 运行中的宿主）。
+
+## 未验证 / 已知限制
+
+- **浏览器驱动的写路径尚未覆盖**：UI 编辑器展示的是组装后视图（实测 41,104 字符 ≠ 文件 17,855 字节），
+  按原文 hash 比对必然失败；这一轮只做到 API 级 E2E。详见 `docs/15-WRITE-REGRESSION.md`。
+- 写路径要求目标是**会话工作目录内的既有指令文件**；`/tmp` fixture 不是会话 cwd 时写入会被拒（既有边界）。
+- Tools 历史块仍需 3.9–5.4 s（冷）；本轮只解决了「不阻塞首屏」，没有降低扫描成本。

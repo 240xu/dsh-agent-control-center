@@ -640,3 +640,26 @@ test('tools.list: a repeated read reuses the history fold instead of rescanning'
   assert.equal(reads > readsBeforeRefresh, true, 'refresh must re-read sessions')
   assert.equal(listAfterRefresh.history.cached, false)
 })
+
+test('tools.list: the registry view answers without reading sessions at all', async (t) => {
+  const home = await makeTempHome(t)
+  const global = [toolDef('read', []), toolDef('bash', [])]
+  let sessionReads = 0
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed: [] }),
+      sessionQuery: {
+        listSessions: async () => { throw new Error('the registry view must not list sessions') },
+        readSession: async () => { sessionReads += 1; return { events: [] } },
+      },
+    },
+  })
+  const api = listMethod(core)
+  // The page paints from this call; it must not touch session history.
+  const result = await api.list({ includeHistory: false })
+  assert.equal(result.available, true)
+  assert.equal(sessionReads, 0)
+  assert.equal(result.history.available, false)
+  assert.deepEqual(result.items.map((item) => item.name).sort(), ['bash', 'read'])
+})

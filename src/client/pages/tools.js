@@ -444,11 +444,21 @@
     // One-shot bypass flags: the first load may use the cache, an explicit
     // Refresh must see fresh host state.
     const forceList = ACC.useRef(false)
+    const forceHistory = ACC.useRef(false)
     const forceDetail = ACC.useRef(false)
+    // The page paints from the registry view, which answers in well under a
+    // second; the history fold scans sessions and takes seconds, so it is a
+    // second request whose result swaps in when it arrives. Both start at once,
+    // so waiting for the history never delays the first paint.
     const list = ACC.useAsync((context) => {
       const refresh = forceList.current
       forceList.current = false
-      return ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true, ...(refresh ? { refresh: true } : {}) }, context)
+      return ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true, includeHistory: false, ...(refresh ? { refresh: true } : {}) }, context)
+    }, [days, agentId])
+    const historyLoad = ACC.useAsync((context) => {
+      const refresh = forceHistory.current
+      forceHistory.current = false
+      return ACC.api('tools.list', { days, agentId: agentId.length > 0 ? agentId : undefined, includePresets: true, includeHistory: true, ...(refresh ? { refresh: true } : {}) }, context)
     }, [days, agentId])
     const detail = ACC.useAsync(
       (context) => {
@@ -510,7 +520,9 @@
 
     if (list.status === 'loading') return h(C.Loading, { label: t('common.loading') })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('tools.loadFailed') })
-    const data = list.data
+    const data = historyLoad.status === 'ready' ? historyLoad.data : list.data
+    // A history failure keeps the registry view usable and says why.
+    const historyPending = historyLoad.status === 'loading'
     if (data.available === false) {
       return h(C.Empty, {
         title: t('tools.registryUnavailable'),
@@ -549,8 +561,10 @@
             key: 'r',
             onClick: () => {
               forceList.current = true
+              forceHistory.current = true
               if (selected.length > 0) forceDetail.current = true
               list.reload()
+              historyLoad.reload()
               if (selected.length > 0) detail.reload()
             },
             ariaLabel: t('tools.refreshList'),
@@ -633,7 +647,9 @@
           ),
         ),
         h(InfoPanel, { t, items: [t('tools.statusLegend'), t('tools.probeNotice'), t('tools.hostNotesFold')] }),
-        history.available === false
+        historyPending
+          ? h(C.Notice, { tone: 'info' }, t('tools.historyLoading'))
+          : history.available === false
           ? h(
               'div',
               { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' } },

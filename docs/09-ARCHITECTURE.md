@@ -42,7 +42,7 @@ DSH Web GUI (browser)
 
 ### 2.1 入口 `index.js`
 
-- 导出：`name`、`VERSION`（`0.5.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
+- 导出：`name`、`VERSION`（`0.6.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
 - `inject = []` 是硬约束：**任何宿主服务缺失都不阻止插件激活**，只让对应模块降级为 PARTIAL/BLOCKED。
 - 启动序列（`apply`）：
   1. `normalizeConfig(rawConfig)`：未知字段/类型错误/越界 → **加载期直接抛错**（fail loud，不做静默兜底）；

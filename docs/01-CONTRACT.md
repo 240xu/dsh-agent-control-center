@@ -39,7 +39,7 @@ dsh-agent-control-center/
 | HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.5.0` |
+| 版本 | `0.6.0` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（照抄，勿改语义）：

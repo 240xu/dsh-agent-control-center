@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.6.0 — 2026-11-29
+
+Two things the 0.5.0 report called out as still open: the Tools page first paint, and
+proof that the write path actually writes correctly.
+
+### Changed
+
+- **Tools first paint: 5.5 s → 90 ms.** The page now sends two parallel requests
+  instead of one: a registry-only `tools.list({includeHistory:false})` that paints
+  the list as soon as it arrives (~150 ms server-side), and the history-bearing
+  request whose result swaps in when it is ready (~4 s on 357 sessions). Until it
+  arrives the page says the call history is still loading instead of holding the
+  whole page. Measured with a MutationObserver (grid appeared 90 ms after the nav
+  click; history filled at 3,970 ms).
+- A registry-only read must not touch sessions at all: new unit test asserts `listSessions`
+  throws and `readSession` is never called on that path.
+
+### Added
+
+- `scripts/interaction-regression.py` — the 12-page interaction regression as a
+  repeatable script (`--token` / `--base` / `--out`), asserting one or two real
+  interactions per page (24 assertions).
+- `scripts/write-regression.py` — the write-path end-to-end regression: save →
+  on-disk bytes → backup → stale-hash refusal → restore → exact original bytes.
+  It refuses to run on a missing file, so it can never create an instruction file.
+- `docs/15-WRITE-REGRESSION.md` and `docs/16-TOOLS-FIRST-PAINT.md` record what was
+  measured, including the part that is **not** covered yet (browser-driven writes).
+
+### Verified
+
+- 374 behaviour tests green; `verify: ok`.
+- Write E2E **11/11** on `0.2.3-alpha.3`: 17,855-byte instruction file saved,
+  backed up, restored byte-identically (sha256 `4c5ad6e8…`), stale-hash write refused
+  with "disk not overwritten", repo left clean.
+- Tools first paint 90 ms (was 4–5.5 s), history fills without blocking, 0 console
+  errors.
+
 ## 0.5.0 — 2026-11-29
 
 Closes the last gap in the v0.4 objective: the health module can now compare what
