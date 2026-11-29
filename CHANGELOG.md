@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 — 2026-11-29
+
+Patch release: 0.6.0 shipped a regression script that could not run.
+
+### Fixed
+
+- `scripts/interaction-regression.py` was missing its `from playwright.sync_api import sync_playwright` line, so it failed with `NameError` before opening a browser. The script now runs end to end: **24/24 assertions** on 0.2.3-alpha.3 with the released client.
+
 ## 0.6.0 — 2026-11-29
 
 Two things the 0.5.0 report called out as still open: the Tools page first paint, and

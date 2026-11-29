@@ -14,6 +14,8 @@ result file lists them).
 """
 import argparse, json, os, sys, time
 
+from playwright.sync_api import sync_playwright
+
 
 def parse_args():
     parser = argparse.ArgumentParser()
