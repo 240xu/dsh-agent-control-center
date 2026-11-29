@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.3.0 — 2026-11-29
+
+Verified against DSH `0.2.2-rc.5` on an isolated profile. This release answers the
+question the 0.2.x pages could not: *what does the model actually receive?*
+
+### Added
+
+- **Instruction preview (module J, page 11)**: two read-only views.
+  *By files* reassembles the exact host format (`<system-reminder>` frame,
+  per-chain byte budget, `omitted`/`truncated` markers, compact-intro fallback)
+  and reports whether the result is byte-exact (`exact`). *By session* replays a
+  real session log and returns the `agent-instructions` blocks the host wrote,
+  verbatim, with `seq`/time/`baseline` flags — no reconstruction, no guessing.
+  A **compare** view shows the byte delta and explains it (files changed after the
+  baseline, truncation, or a different budget).
+- **Session export (module K, page 12)**: read-only Markdown or JSON export of one
+  session's timeline inside a byte budget (256 KiB default, 1 MiB hard cap).
+  Events are appended one at a time and the export stops *before* an event that
+  would overflow, so a truncated export never contains half an event
+  (`truncated` + `omittedEvents` state the cut). Tool results keep their error
+  flag and a bounded preview; usage comes from the host's own counters. Fences
+  inside message text are escaped. Nothing is deleted, archived, or uploaded.
+- **`agents.render`**: module A now exposes the host-format instruction text it
+  already knew how to compose, so the preview does not re-implement discovery or
+  budget logic.
+- **Navigation groups**: the settings nav is grouped into *Sessions & insights* →
+  *Editing & instructions* → *Maintenance* (insight first so the landing page
+  stays first). Wide layout shows group headings, the mid tab bar shows group
+  separators, and the narrow `<select>` uses `optgroup`. Every page declares its
+  group explicitly; order-based inference remains as a fallback.
+
+### Changed
+
+- Contract tests, the verify module table and the health payload now expect
+  **11 modules** instead of 9.
+- `probe()` for the two new modules returns an empty `detail` on FULL, matching
+  the documented rule that a healthy module carries no explanation.
+- Two page icons (`file-text`, `download`) were added to the icon table; unknown
+  names still fall back to the dot glyph.
+
+### Tests
+
+- 332 behaviour tests (309 → 332): 12 for instruction preview, 11 for session
+  export, plus the updated contract/registry expectations. All green.
+
 ## 0.2.0 — 2026-11-29
 
 Verified against DSH `0.2.2-rc.5`. Everything below was exercised on an isolated

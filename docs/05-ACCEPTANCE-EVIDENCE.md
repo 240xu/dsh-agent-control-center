@@ -245,3 +245,42 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
   `/tmp/acc/security.md`；其中 M2 是「查看历史会话指令链」这一功能的固有代价，
   现在由 `$DSH_HOME` 敏感路径拒绝清单兜底。
 - 安全审计 H1/H2/M1/M3/L1 已修复并有回归测试。
+
+---
+
+# 附：0.3.0 验收补充（2026-11-29）
+
+0.1.0 / 0.2.0 的结论仍然有效。0.3.0 新增两个只读模块（指令预览 J、会话导出 K）与导航分组；本节只记录新增证据。
+
+## 测试
+
+- `node --test tests/*.test.mjs` → **332 / 332 pass**（0.2.0 为 309）。
+- 新增：`tests/instruction.test.mjs`（12）、`tests/export.test.mjs`（11）；
+  `tests/contract.test.mjs` 的模块清单、order 序列与 `overview.summary.short` 计数同步到 11 模块。
+- `scripts/verify.mjs` 的模块表扩充到 11 项（`instruction` / `export` 就绪才显示 ready）。
+
+## 真机（隔离 profile `accverify`，重启后 11 模块实测）
+
+| 项 | 结果 |
+|---|---|
+| `/health` | `version 0.3.0`；11 模块：`instruction=FULL(5)`、`export=FULL(4)`，其余与 0.2.0 一致（`recovery=PARTIAL`） |
+| `agents.render` | 346 ms，`exact=true`，76,621 B；两条链均在预算内（用户全局 58,423 B / 项目 17,855 B，maxBytes 65,536） |
+| `instruction.chain` | 581 ms，3 个候选文件；`CLAUDE.md` 与 `AGENTS.md` 内容相同被去重（`dedupedBy` 指向 `AGENTS.md`） |
+| `instruction.preview` | 572 ms，`mode=files`，`exact=true`，76,621 B（与 `agents.render` 逐字节一致） |
+| `instruction.session` | 真实会话取出 **29** 个 `agent-instructions` 块，`exact=true`；首块 31,472 B 且 `baseline=true` |
+| `instruction.compare` | 同一会话：files 76,621 B vs session 57,138 B → `deltaBytes=-19,483`，`sameText=false`，并给出「基线写入后文件变大」等解释 |
+| `export.summary` | 19,345 事件 / 443 用户消息 / 2,470 助手消息 / 2,674 工具调用 / 14 错误；估算 markdown 3,351,935 B、json 5,399,348 B |
+| `export.session` | 6.2 s，输出 262,069 B（默认 256 KiB 上限），`truncated=true`，`omittedEvents=12,623`（按事件边界截断） |
+
+## 浏览器（真实 Chrome headless）
+
+- 导航 **11 项**、mid 布局 **2 个组分隔符**、顺序 `Overview, Tools, Sessions, Usage, Agent info, Export | AGENTS.md, Instruction preview, Templates | Diagnostics, Restart & Resume`。
+- `Instruction preview` 页渲染真实数据（57.4 KiB / 64 KiB 预算条、指令链表、`In effect` 徽标），42,427 字符；`Export` 页进入空态（未选会话），340 字符。
+- 两页均 **0 个错误态块**、**0 console/pageerror**。
+- 截图：`/tmp/ux/v3-instruction.png`、`/tmp/ux/v3-overview.png`。
+
+## 未验证 / 已知限制（0.3.0 新增部分）
+
+- `instruction.compare` 的 `sameText` 只对「同一 cwd 且两侧都未被截断」有意义；跨 cwd 比较时差异来自不同目录的指令链，页面已用解释文案区分。
+- 会话导出对超大会话（1.9 万事件）耗时 6.2 s，且必然截断；这是只读导出的固有代价，未做流式/分页。
+- 两个新页面只由各自作者做过 mock 与旧实例降级验证，**合并后未做逐项交互回归**（本轮只做了渲染/空态/错误态断言）。

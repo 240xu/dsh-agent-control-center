@@ -17,7 +17,7 @@
 
 ## 页面与状态
 
-运行期状态来自 `GET /__agent-control-center/health`；下表记录 0.2.0 验收实际证明了什么
+运行期状态来自 `GET /__agent-control-center/health`；下表记录 0.3.0 验收实际证明了什么
 （逐条证据与等级见 [docs/05-ACCEPTANCE-EVIDENCE.md](docs/05-ACCEPTANCE-EVIDENCE.md)）。
 
 | 页面 | 提供什么 | 状态 | 依据 / 数据来源 |
@@ -29,6 +29,8 @@
 | **使用统计** | 真实 token 口径（输入 / 缓存读 / 缓存写 / 输出 / 调用次数）、近 30 天本地日趋势、provider/model 分布、日期选择、保留期、采集开关 | FULL | 总量、幂等回放、日期键校验与剪枝已验证。唯一未验证项是「真实模型调用前后 +1」的活体比对（会消耗一次付费调用）。 |
 | **Agent 信息** | 活跃 Agent、预设、默认模型、脱敏导出、字段级 diff、导入预览 | FULL | Agent/预设/默认模型、脱敏导出与 diff 已验证。宿主配置导入按设计为 **BLOCKED**：宿主没有安全公开的写路径，导入只写本插件自有 state 并如实说明。 |
 | **诊断** | 10 组共 22 项检查（证据/影响/建议）、Markdown 与 JSON 导出、仅限自有存储的安全修复、修复后复检 | FULL | 基线运行：19 通过 / 2 注意 / 1 未知。出网能力检查永久为 `unknown`：插件不会为了探测而发起网络请求。 |
+| **指令预览** | 只读查看模型实际收到的指令：文件侧重组成（标注近似、附每条链预算）与会话侧宿主真实写入的字节，并给出逐字节差 | FULL | 真机：文件侧 76,621 B 精确（两条链都在预算内）；会话侧取出 29 个已落盘指令块（验证精确通道）；同一会话基线比今天磁盘小 19,483 B，页面给出差异原因。 |
+| **会话导出** | 只读导出单个会话为 Markdown / JSON，带字节上限（默认 256 KiB、上限 1 MiB），按事件边界截断并标注 `truncated`/`omittedEvents` | FULL | 真机：一个 19,345 事件的会话导出 262,069 B 并标注省略 12,623 个事件；不存在删除/归档/上传路径。 |
 | **模板** | 5 个分类共 6 个内置模板、源码与渲染双视图、变量填充、行级 diff、经 AGENTS.md 保存管线应用、用户模板 CRUD | FULL | 应用已端到端验证（先备份 + 回读 hash 一致）。模板只是数据，可执行内容会被拒绝。 |
 | **中断恢复检测** | 从已记录的事件语义只读检测中断会话，给出证据与置信度；**绝不自动续跑** | PARTIAL | 按设计为检测档。事件语义检测在真实语料上验证且无误报；`kill -9` 崩溃现场本身未复现（需要隔离 profile 与明确授权）。 |
 
@@ -45,7 +47,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) 从打包产物安装
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.2.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.3.0.tgz
 
 # 3) 从本地 checkout 安装
 dsh plugin --profile web add /绝对路径/dsh-agent-control-center
@@ -56,7 +58,7 @@ dsh plugin --profile web add /绝对路径/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:<GUI端口>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.2.0", …, "modules":[ … 9 项 … ]}}
+# → {"ok":true,"value":{"version":"0.3.0", …, "modules":[ … 11 项 … ]}}
 ```
 
 卸载：`dsh plugin --profile web remove dsh-agent-control-center`。
@@ -170,7 +172,7 @@ node scripts/release.mjs patch|minor|major [--dry-run] [--notes "text"]
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `0.2.0` |
+| 插件版本 | `0.3.0` |
 | 宿主区间 | `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh`） |
 | 验证环境 | DSH `0.2.2-rc.5`（web profile）、Node `v24.22.2`、Linux x86_64 |
 | Node | `>=22.19`（CI：22 与 24） |

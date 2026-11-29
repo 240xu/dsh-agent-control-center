@@ -1030,6 +1030,7 @@
     id: 'templates',
     titleKey: 'nav.templates',
     order: 80,
+    group: 'edit',
     render: (props) => h(TemplatesPage, props),
   })
 })()

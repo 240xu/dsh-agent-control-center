@@ -626,6 +626,7 @@
     id: 'diagnostics',
     titleKey: 'nav.diagnostics',
     order: 70,
+    group: 'maintain',
     render: (props) => h(DiagnosticsPage, props),
   })
 })()

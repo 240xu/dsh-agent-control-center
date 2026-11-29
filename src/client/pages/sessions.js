@@ -1030,6 +1030,7 @@
     id: 'sessions',
     titleKey: 'nav.sessions',
     order: 30,
+    group: 'insight',
     render: (props) => h(SessionsPage, props),
   })
 })()

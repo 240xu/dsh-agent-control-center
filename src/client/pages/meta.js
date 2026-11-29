@@ -907,6 +907,7 @@
     id: 'meta',
     titleKey: 'nav.meta',
     order: 60,
+    group: 'insight',
     render: (props) => h(MetaPage, props),
   })
 })()

@@ -121,6 +121,19 @@ body, .acc-root {
   scrollbar-gutter: stable;
   padding: 2px 4px 2px 0;
 }
+/* Section label above each rail group: 11px uppercase micro-heading. The rail
+ * is 176px, so a long English label truncates instead of wrapping; the full
+ * text stays in the DOM (accessible name) and in the title attribute. */
+.acc-nav-group {
+  padding: 8px 8px 2px;
+  color: var(--acc-fg-faint);
+  font: 600 11px/16px var(--acc-font);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .acc-nav-item {
   position: relative;
   display: flex;
@@ -181,6 +194,17 @@ body, .acc-root {
 .acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
 .acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
 .acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 2px; max-width: 72px; }
+/* A hairline marks the group boundary in the wrapped bar; the rail uses its
+ * label and the narrow select its optgroup, so this appears mid-only. */
+.acc-nav-sep {
+  flex: none;
+  align-self: center;
+  width: 2px;
+  height: 8px;
+  margin: 0 4px;
+  border-radius: 1px;
+  background: var(--acc-border);
+}
 
 /* ---- navigation: dropdown (narrow) ------------------------------------- */
 .acc-narrowbar { position: relative; display: flex; align-items: center; min-width: 0; }
@@ -540,6 +564,19 @@ const ACC_LAYOUT_RAIL_MIN = 640
 /** Below this the navigation becomes a dropdown. */
 const ACC_LAYOUT_BAR_MIN = 460
 
+/**
+ * Fixed navigation group order, shared by the rail, the wrapped bar and the
+ * narrow select. The landing page (Overview) lives in `insight`, so that group
+ * leads and the active tab sits at the start of every surface.
+ */
+const ACC_NAV_GROUPS = ['insight', 'edit', 'maintain']
+/**
+ * Fallback split for pages that register no `group`: ≤20 edit, ≤60 insight,
+ * everything later maintain. Explicit `group` always wins, so pages stay
+ * correctly placed when their order changes to fit a different section.
+ */
+const ACC_NAV_INSIGHT_MAX_ORDER = 60
+
 /** @param {{ id: string, icon?: string, state?: string }} page @returns {string} */
 function pageIcon(page) {
   if (page && typeof page.icon === 'string' && ACC.icons[page.icon]) return page.icon
@@ -563,6 +600,31 @@ function layoutForWidth(width) {
 }
 
 /**
+ * Resolve one page's navigation group. An explicit `group` wins; otherwise
+ * `order` keeps pages written before the groups existed in a sensible slot.
+ * @param {{ group?: string, order?: number }} page
+ * @returns {'edit' | 'insight' | 'maintain'}
+ */
+function groupOf(page) {
+  if (page && ACC_NAV_GROUPS.includes(page.group)) return page.group
+  const order = page && typeof page.order === 'number' ? page.order : 100
+  if (order <= 20) return 'edit'
+  return order <= ACC_NAV_INSIGHT_MAX_ORDER ? 'insight' : 'maintain'
+}
+
+/**
+ * Bucket already-sorted pages into the fixed group order. Empty groups are
+ * dropped so a label never appears without pages under it.
+ * @param {readonly object[]} pages
+ * @returns {Array<{ id: 'edit' | 'insight' | 'maintain', pages: object[] }>}
+ */
+function groupedPages(pages) {
+  const buckets = { edit: [], insight: [], maintain: [] }
+  for (const page of pages) buckets[groupOf(page)].push(page)
+  return ACC_NAV_GROUPS.filter((id) => buckets[id].length > 0).map((id) => ({ id, pages: buckets[id] }))
+}
+
+/**
  * The one settings page. Owns internal navigation only; each page owns its
  * data, loading/error/empty states and destructive confirmations.
  * @param {{ t: (key: string, values?: Record<string, string | number>) => string }} props
@@ -570,6 +632,7 @@ function layoutForWidth(width) {
 function AccSection(props) {
   const t = props.t
   const pages = ACC.pagesSorted()
+  const navGroups = groupedPages(pages)
   const rootRef = useRef(null)
   const [activeId, setActiveId] = useState(() => {
     try {
@@ -695,9 +758,28 @@ function AccSection(props) {
           'div',
           { className: wide ? 'acc-body' : 'acc-body acc-body-narrow' },
           wide
-            ? h('nav', { className: 'acc-nav', 'aria-label': t('nav.ariaLabel') }, pages.map(renderNavItem))
+            ? h(
+                'nav',
+                { className: 'acc-nav', 'aria-label': t('nav.ariaLabel') },
+                navGroups.flatMap((group) => {
+                  const label = t(`nav.group.${group.id}`)
+                  return [
+                    h('div', { key: `group-${group.id}`, className: 'acc-nav-group', title: label }, label),
+                    ...group.pages.map(renderNavItem),
+                  ]
+                }),
+              )
             : layout === 'mid'
-              ? h('nav', { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') }, pages.map(renderNavItem))
+              ? h(
+                  'nav',
+                  { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') },
+                  navGroups.flatMap((group, index) => [
+                    ...(index === 0
+                      ? []
+                      : [h('span', { key: `sep-${group.id}`, className: 'acc-nav-sep', 'aria-hidden': 'true' })]),
+                    ...group.pages.map(renderNavItem),
+                  ]),
+                )
               : h(
                   'div',
                   { className: 'acc-narrowbar' },
@@ -710,7 +792,13 @@ function AccSection(props) {
                       'aria-label': t('nav.ariaLabel'),
                       onChange: (event) => setActiveId(event.target.value),
                     },
-                    pages.map((page) => h('option', { key: page.id, value: page.id }, t(page.titleKey))),
+                    navGroups.map((group) =>
+                      h(
+                        'optgroup',
+                        { key: `group-${group.id}`, label: t(`nav.group.${group.id}`) },
+                        group.pages.map((page) => h('option', { key: page.id, value: page.id }, t(page.titleKey))),
+                      ),
+                    ),
                   ),
                 ),
           h(

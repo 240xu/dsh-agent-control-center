@@ -716,6 +716,7 @@
     id: 'tools',
     titleKey: 'nav.tools',
     order: 20,
+    group: 'insight',
     render: (props) => h(ToolsPage, props),
   })
 })()

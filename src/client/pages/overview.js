@@ -328,6 +328,7 @@
     id: 'overview',
     titleKey: 'nav.overview',
     order: 10,
+    group: 'insight',
     render: (props) => h(OverviewPage, props),
   })
 })()

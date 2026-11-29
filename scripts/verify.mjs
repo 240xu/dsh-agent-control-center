@@ -113,6 +113,8 @@ const MODULES = [
   ['templates', 'lib/modules/g-templates.js', 'src/client/pages/templates.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
   ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
   ['recovery', 'lib/modules/i-recovery.js', 'src/client/pages/recovery.js', 'src/client/i18n/recovery.js', 'tests/recovery.test.mjs'],
+  ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/instruction.js', 'src/client/i18n/instruction.js', 'tests/instruction.test.mjs'],
+  ['export', 'lib/modules/k-export.js', 'src/client/pages/export.js', 'src/client/i18n/export.js', 'tests/export.test.mjs'],
 ]
 
 const present = []

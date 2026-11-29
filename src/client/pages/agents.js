@@ -1072,6 +1072,7 @@ ACC.l10n = (function createL10n() {
     id: 'agents',
     titleKey: 'nav.agents',
     order: 20,
+    group: 'edit',
     render: (props) => h(AgentsPage, props),
   })
 })()

@@ -614,6 +614,7 @@
     id: 'usage',
     titleKey: 'nav.usage',
     order: 50,
+    group: 'insight',
     render: (props) => h(UsagePage, props),
   })
 })()

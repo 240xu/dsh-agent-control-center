@@ -81,6 +81,7 @@ ACC.t = function translate(key, fallback) {
  * @param {{
  *   id: string,
  *   titleKey: string,
+ *   group?: 'edit' | 'insight' | 'maintain',
  *   order?: number,
  *   descriptionKey?: string,
  *   icon?: string,
@@ -96,6 +97,7 @@ ACC.registerPage = function registerPage(definition) {
   ACC.pages.push({
     id: definition.id,
     titleKey: definition.titleKey,
+    group: typeof definition.group === 'string' ? definition.group : undefined,
     descriptionKey: definition.descriptionKey,
     icon: typeof definition.icon === 'string' ? definition.icon : undefined,
     order: typeof definition.order === 'number' ? definition.order : 100,
@@ -259,6 +261,17 @@ const ACC_ICONS = {
     ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
   ],
   close: [['path', { d: 'M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6' }]],
+  // Pages added in 0.3.0 (instruction preview, session export).
+  'file-text': [
+    ['path', { d: 'M3.9 1.9h4.85L12.1 5.25v8.85H3.9z' }],
+    ['path', { d: 'M8.6 2.1v3.4h3.4' }],
+    ['path', { d: 'M5.9 7.5h4.2M5.9 10h4.2' }],
+  ],
+  download: [
+    ['path', { d: 'M8 2.2v7.1' }],
+    ['path', { d: 'M5.1 6.6 8 9.5l2.9-2.9' }],
+    ['path', { d: 'M2.9 11.2v1.35a1.2 1.2 0 0 0 1.2 1.2h7.8a1.2 1.2 0 0 0 1.2-1.2v-1.35' }],
+  ],
   check: [['path', { d: 'M3.3 8.4 6.3 11.4 12.7 5.1' }]],
   dot: [['circle', { cx: 8, cy: 8, r: 2.4 }]],
 }

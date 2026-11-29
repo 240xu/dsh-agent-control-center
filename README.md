@@ -23,7 +23,7 @@ Screenshots live in `docs/assets/` and are excluded from the npm tarball.*
 ## Pages and status
 
 Runtime state comes from `GET /__agent-control-center/health`; the table records
-what the 0.2.0 acceptance run actually proved (details and evidence levels in
+what the 0.3.0 acceptance run actually proved (details and evidence levels in
 [docs/05-ACCEPTANCE-EVIDENCE.md](docs/05-ACCEPTANCE-EVIDENCE.md)).
 
 | Page | What it gives you | State | Why / data source |
@@ -35,6 +35,8 @@ what the 0.2.0 acceptance run actually proved (details and evidence levels in
 | **Usage** | real token accounting (input / cache read / cache write / output / calls), local-day trend 30 days, provider/model split, date picker, retention, collection switch | FULL | Totals, idempotent replay, date-key validation and pruning were verified. Only a live "+1 call" before/after one real model call was not verified (it would consume a paid call). |
 | **Agent info** | live agents, presets, default model, redacted export, field-level diff, import preview | FULL | Agents/presets/default model, redacted export and diff verified. Host configuration import is **BLOCKED by design**: the host has no safe public write path, so import writes only this plugin's own state and says so. |
 | **Diagnostics** | 22 probes across ten groups with evidence/impact/action, Markdown and JSON export, safe repairs limited to the plugin's own storage, post-repair re-check | FULL | Baseline run: 19 ok / 2 warn / 1 unknown. Egress probing stays `unknown` permanently: the plugin never sends a network request to find out. |
+| **Instruction preview** | read-only view of what the model received: files-side reassembly (labelled approximate, per-chain budget) vs the session-side bytes the host recorded, plus a byte diff | FULL | Live instance: files side 76,621 B exact (both chains inside budget); session side returned 29 recorded blocks (verifying the exact path); a drift of −19,483 B between a June baseline and today's files is surfaced with an explanation. |
+| **Session export** | read-only Markdown/JSON export of one session inside a byte budget (256 KiB default, 1 MiB cap), cut at event boundaries with `truncated`/`omittedEvents` | FULL | Live instance: a 19,345-event session exported 262,069 B and reported 12,623 omitted events; no delete/archive/upload path exists. |
 | **Templates** | six bundled templates in five categories, source and rendered preview, variable fill, line-level diff, apply through the AGENTS.md save pipeline, user-template CRUD | FULL | Apply was verified end-to-end through the AGENTS.md pipeline (backup + read-back hash). Templates are data only; executable content is rejected. |
 | **Restart & Resume** | read-only detection of interrupted sessions from recorded event semantics, with evidence and confidence; never resumes anything | PARTIAL | Detection-only by design. Event-semantics detection was verified on a real corpus with no false positives; the `kill -9` crash scene itself was not reproduced (it needs an isolated profile and explicit authorization). |
 
@@ -54,7 +56,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) from a packed tarball
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.2.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.3.0.tgz
 
 # 3) from a local checkout
 dsh plugin --profile web add /absolute/path/to/dsh-agent-control-center
@@ -65,7 +67,7 @@ Then restart the Web GUI (the Host half mounts its HTTP route at boot) and open
 
 ```bash
 curl -s http://127.0.0.1:<gui-port>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.2.0", …, "modules":[ … 9 entries … ]}}
+# → {"ok":true,"value":{"version":"0.3.0", …, "modules":[ … 11 entries … ]}}
 ```
 
 Uninstall with `dsh plugin --profile web remove dsh-agent-control-center`.
@@ -224,7 +226,7 @@ version cannot land.
 
 | Item | Value |
 |---|---|
-| Plugin version | `0.2.0` |
+| Plugin version | `0.3.0` |
 | DSH range | `>=0.2.1-rc.1 <0.3.0` (`engines.dsh` and `dsh.compatibility.dsh`) |
 | Verified against | DSH `0.2.2-rc.5` (web profile), Node `v24.22.2`, Linux x86_64 |
 | Node | `>=22.19` (CI: 22 and 24) |

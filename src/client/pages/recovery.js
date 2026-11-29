@@ -488,6 +488,7 @@
     id: 'recovery',
     titleKey: 'nav.recovery',
     order: 90,
+    group: 'maintain',
     render: (props) => h(RecoveryPage, props),
   })
 })()
