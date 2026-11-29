@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 — 2026-11-29
+
+Patch release: brings the published artifact in line with the repository (0.3.0
+shipped before the acceptance notes, module design docs and one label polish
+landed).
+
+### Changed
+
+- Instruction preview labels read as `Files: {count}` / `Preview sections: {count}`
+  / `Sessions loaded: {count}` instead of the longer "共 … 个…" phrasing.
+
 ## 0.3.0 — 2026-11-29
 
 Verified against DSH `0.2.2-rc.5` on an isolated profile. This release answers the
