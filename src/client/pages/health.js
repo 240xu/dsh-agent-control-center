@@ -1,0 +1,832 @@
+/* Health page (module L) — one read-only, evidence-first health check.
+ *
+ * Page order, top to bottom:
+ *   1. Read-only policy notice: this page never writes a plugin or config.
+ *   2. Verdict card: worst-severity notice plus four status cells from
+ *      `health.summary()` (plugins, settings namespaces, section conflicts,
+ *      compatibility).
+ *   3. Plugin inventory: `health.plugins()` rows and its anomalies, with the
+ *      action each anomaly calls for.
+ *   4. Settings namespaces: `health.settings()` metadata only, the redaction
+ *      badge and this plugin's own declared/enabled row.
+ *   5. Section static scan: `health.sections()` counts, sections, duplicate-id
+ *      conflicts and the mandatory limitation note.
+ *   6. Compatibility: `health.compat()` level, version, read-only flag and
+ *      reasons.
+ *
+ * Each block loads, fails and reloads on its own: a missing host method shows
+ * the reason plus the next step, never a fabricated value. Layout is vertical
+ * rhythm only — the host settings column already scrolls. */
+(function healthPage() {
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px' }
+  const COLUMN_STYLE = { display: 'flex', flexDirection: 'column', gap: '2px' }
+  const SMALL_STYLE = { fontSize: '11px' }
+  const BREAK_STYLE = { wordBreak: 'break-word' }
+  const EMPTY_VALUE = '—'
+
+  const SEVERITY_TONE = { ok: 'success', warn: 'warn', error: 'danger', info: 'info' }
+  const COMPAT_TONE = { full: 'success', degraded: 'warn', unknown: 'warn', unsupported: 'danger' }
+  /** Anomaly kind → shared tone; `unaddressable` rows are usable, only uneditable. */
+  const ANOMALY_TONE = { 'duplicate-module': 'warn', unaddressable: 'warn' }
+  /** Summary section id → navigation copy. */
+  const BLOCK_KEYS = {
+    plugins: 'health.block.plugins',
+    settings: 'health.block.settings',
+    sections: 'health.block.sections',
+    compat: 'health.block.compat',
+  }
+
+  /** @param {unknown} value @returns {string} */
+  function textOf(value) {
+    return value === null || value === undefined ? '' : String(value).trim()
+  }
+
+  /** @param {unknown} value @returns {boolean} */
+  function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+  }
+
+  /** @param {unknown} value @returns {string} a formatted count, or — when the host had no number */
+  function countText(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? ACC.fmt.num(value) : EMPTY_VALUE
+  }
+
+  /** @param {string} severity @param {Function} t @returns {string} */
+  function severityLabel(severity, t) {
+    if (severity === 'ok') return t('health.severity.ok')
+    if (severity === 'warn') return t('health.severity.warn')
+    if (severity === 'error') return t('health.severity.error')
+    return t('health.severity.info')
+  }
+
+  /** @param {string} id @param {Function} t @returns {string} */
+  function blockLabel(id, t) {
+    const key = BLOCK_KEYS[id]
+    return key === undefined ? textOf(id) || EMPTY_VALUE : t(key)
+  }
+
+  /**
+   * Host free text for a note. In Chinese it is shown as-is; in English a mapped
+   * translation wins, then ASCII host text is shown verbatim and CJK host text
+   * falls back to the translated key so the English UI never prints Chinese.
+   * @param {string} key @param {unknown} raw @param {Function} t @returns {string}
+   */
+  function noteText(key, raw, t) {
+    const value = textOf(raw)
+    if (value.length === 0) return t(key)
+    if (ACC.l10n !== undefined && ACC.l10n !== null && typeof ACC.l10n.hostOr === 'function') {
+      return ACC.l10n.hostOr(key, value, t(key))
+    }
+    return value
+  }
+
+  /** @param {string} kind @param {Function} t @returns {string} */
+  function anomalyKindLabel(kind, t) {
+    if (kind === 'duplicate-module') return t('health.anomalyKind.duplicate-module')
+    if (kind === 'unaddressable') return t('health.anomalyKind.unaddressable')
+    return t('health.anomalyKindUnknown')
+  }
+
+  /** @param {string} kind @param {Function} t @returns {string} */
+  function anomalyAction(kind, t) {
+    if (kind === 'duplicate-module') return t('health.anomalyAction.duplicate-module')
+    if (kind === 'unaddressable') return t('health.anomalyAction.unaddressable')
+    return t('health.anomalyActionGeneric')
+  }
+
+  /** @param {string} kind @param {Function} t @returns {string} */
+  function conflictKindLabel(kind, t) {
+    return kind === 'duplicate-id' ? t('health.conflictKind.duplicate-id') : t('health.conflictKindUnknown')
+  }
+
+  /**
+   * One truthy/falsey/absent own-row flag as a badge. An absent flag is data the
+   * host did not provide, so it renders as — instead of a guessed state.
+   * @param {unknown} value @param {Function} t @param {string} trueKey @param {string} falseKey
+   * @returns {unknown}
+   */
+  function ownBadge(value, t, trueKey, falseKey) {
+    if (value === true) return h(C.Badge, { tone: 'success' }, t(trueKey))
+    if (value === false) return h(C.Badge, { tone: 'warn' }, t(falseKey))
+    return h('span', { className: 'acc-muted' }, EMPTY_VALUE)
+  }
+
+  /**
+   * Failure or `{available:false}` answer: the host reason, an optional hint and
+   * the next step are all visible. A hint that is missing gets the generic next
+   * step, so the block never ends without an action.
+   * @param {{ t: Function, title?: string, reason?: unknown, code?: unknown, hint?: unknown, onRetry?: Function, extra?: unknown }} props
+   */
+  function FailurePanel(props) {
+    const t = props.t
+    const reason = textOf(props.reason)
+    const hint = textOf(props.hint)
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(C.ErrorBox, {
+        error: {
+          code: textOf(props.code) || 'unavailable',
+          message: reason.length > 0 ? reason : t('health.reasonMissing'),
+          hint: hint.length > 0 ? hint : undefined,
+        },
+        label: props.title || t('health.unavailable'),
+        onRetry: props.onRetry,
+      }),
+      hint.length === 0 ? h(C.Notice, { tone: 'info' }, t('health.unavailableNextStep')) : null,
+      props.extra === undefined ? null : props.extra,
+    )
+  }
+
+  /**
+   * Loader for a block whose host-side module is missing: it answers the
+   * documented `{available:false, reason, hint}` record without posting a
+   * request the host cannot serve (an old host would answer 404 for every
+   * health method, which also shows up as a browser resource error).
+   * @param {{ reason?: unknown, hint?: unknown }} gate
+   * @returns {() => Promise<Record<string, unknown>>}
+   */
+  function gatedLoader(gate) {
+    return () => Promise.resolve({ available: false, reason: textOf(gate.reason), hint: textOf(gate.hint) })
+  }
+
+  /**
+   * Three-state body: loading, error/unavailable, or the block's own rendering.
+   * @param {{ t: Function, state: any, extra?: (data: any) => unknown, render: (data: any) => unknown }} props
+   */
+  function BlockContent(props) {
+    const t = props.t
+    const state = props.state
+    if (state.status === 'loading') return h(C.Loading, { label: t('health.loading') })
+    if (state.status === 'error') {
+      const error = state.error !== null && typeof state.error === 'object' ? state.error : {}
+      return h(FailurePanel, {
+        t,
+        title: t('health.blockFailed'),
+        reason: error.message,
+        code: error.code || error.name,
+        hint: error.hint,
+        onRetry: state.reload,
+      })
+    }
+    const data = isRecord(state.data) ? state.data : {}
+    if (data.available === false) {
+      return h(FailurePanel, {
+        t,
+        title: t('health.unavailable'),
+        reason: data.reason,
+        code: 'unavailable',
+        hint: data.hint,
+        onRetry: state.reload,
+        extra: props.extra === undefined ? undefined : props.extra(data),
+      })
+    }
+    return props.render(data)
+  }
+
+  /**
+   * Card shell: a title, a subtitle and the block's own refresh control. The
+   * refresh buttons get one unique accessible name each.
+   * @param {{ t: Function, title: unknown, subtitle?: unknown, loading: boolean, onRefresh: Function, refreshLabel: string, children?: unknown }} props
+   */
+  function BlockCard(props) {
+    const t = props.t
+    return h(
+      C.Card,
+      {
+        title: props.title,
+        subtitle: props.subtitle,
+        actions: h(
+          C.Btn,
+          {
+            tone: 'ghost',
+            icon: 'retry',
+            onClick: props.onRefresh,
+            disabled: props.loading === true,
+            ariaLabel: props.refreshLabel,
+            title: props.refreshLabel,
+          },
+          props.loading === true ? t('health.refreshing') : t('health.refresh'),
+        ),
+      },
+      props.children,
+    )
+  }
+
+  /** @param {{ label: unknown, value: unknown, hint?: unknown }} props */
+  function StatusTile(props) {
+    return h(
+      'div',
+      { className: 'acc-card acc-stat', style: { cursor: 'default' } },
+      h('span', { className: 'acc-stat-label' }, props.label),
+      h('span', { className: 'acc-stat-value' }, props.value),
+      props.hint === undefined || props.hint === null
+        ? null
+        : h('span', { className: 'acc-stat-label', style: SMALL_STYLE }, props.hint),
+    )
+  }
+
+  /**
+   * The mandatory limitation note of the section scan (and the settings source
+   * note); the host text is used when it is shown as-is.
+   * @param {{ t: Function, text: unknown }} props
+   */
+  function NoteLine(props) {
+    return h(
+      'div',
+      { className: 'acc-muted', style: { ...SMALL_STYLE, ...BREAK_STYLE } },
+      `${props.t('health.noteLabel')}: ${String(props.text)}`,
+    )
+  }
+
+  /**
+   * Worst-severity verdict: its severity owns the tone of this notice.
+   * @param {{ t: Function, worst: any }} props
+   */
+  function VerdictNotice(props) {
+    const t = props.t
+    const worst = isRecord(props.worst) ? props.worst : null
+    if (worst === null) return h(C.Notice, { tone: 'warn' }, t('health.summaryMissingWorst'))
+    const severity = worst.severity === 'ok' || worst.severity === 'warn' || worst.severity === 'error' ? worst.severity : 'info'
+    const tone = SEVERITY_TONE[severity] || 'info'
+    if (severity === 'ok' || textOf(worst.id) === 'none') {
+      return h(C.Notice, { tone }, h('span', null, h('strong', null, t('health.worst')), `: ${t('health.worstNone')}`))
+    }
+    return h(
+      C.Notice,
+      { tone },
+      h(
+        'div',
+        { style: COLUMN_STYLE },
+        h('span', null, h('strong', null, t('health.worst')), `: ${blockLabel(textOf(worst.id), t)} · ${severityLabel(severity, t)}`),
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.worstHint')),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function, data: any }} props */
+  function SummaryBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const plugins = isRecord(data.plugins) ? data.plugins : {}
+    const settings = isRecord(data.settings) ? data.settings : {}
+    const sections = isRecord(data.sections) ? data.sections : {}
+    const compat = isRecord(data.compat) ? data.compat : {}
+    const anomalies = plugins.anomalies
+    const namespaces = settings.namespaces
+    const conflicts = sections.conflicts
+    const compatLevel = textOf(compat.level)
+    const readOnly = compat.readOnly
+    const redactionVerified = settings.redactionVerified === true
+    const generatedAt = textOf(data.generatedAt)
+    const partial = [plugins.total, anomalies, namespaces, conflicts, sections.count, compat.level].some(
+      (value) => value === null || value === undefined,
+    )
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(VerdictNotice, { t, worst: data.worst }),
+      h(
+        'div',
+        { className: 'acc-stat-grid', role: 'group', 'aria-label': t('health.tilesAria') },
+        h(StatusTile, {
+          label: t('health.tile.plugins'),
+          value: countText(plugins.total),
+          hint:
+            typeof anomalies === 'number' && anomalies > 0
+              ? h(C.Badge, { tone: 'warn', title: t('health.tileAnomalies', { count: anomalies }) }, t('health.tileAnomalies', { count: anomalies }))
+              : typeof anomalies === 'number'
+                ? t('health.tileNoAnomalies')
+                : t('common.unknown'),
+        }),
+        h(StatusTile, {
+          label: t('health.tile.settings'),
+          value: countText(namespaces),
+          hint: h(
+            C.Badge,
+            {
+              tone: redactionVerified ? 'success' : 'danger',
+              title: t(redactionVerified ? 'health.settingsRedactionOkHint' : 'health.settingsRedactionFailHint'),
+            },
+            t(redactionVerified ? 'health.redacted' : 'health.notRedacted'),
+          ),
+        }),
+        h(StatusTile, {
+          label: t('health.tile.sections'),
+          value: countText(conflicts),
+          hint: typeof sections.count === 'number' ? t('health.tileSectionsCount', { count: sections.count }) : t('common.unknown'),
+        }),
+        h(StatusTile, {
+          label: t('health.tile.compat'),
+          value: compatLevel.length > 0 ? compatLevel : EMPTY_VALUE,
+          hint:
+            readOnly === true
+              ? h(C.Badge, { tone: 'warn' }, t('health.readOnlyYes'))
+              : readOnly === false
+                ? h(C.Badge, { tone: 'success' }, t('health.readOnlyNo'))
+                : t('common.unknown'),
+        }),
+      ),
+      partial ? h(C.Notice, { tone: 'warn' }, t('health.summaryPartial')) : null,
+      generatedAt.length > 0
+        ? h('div', { className: 'acc-muted', style: SMALL_STYLE }, t('health.generatedAt', { time: ACC.fmt.dateTime(generatedAt) }))
+        : null,
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function SummaryCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    const state = ACC.useAsync(blocked ? gatedLoader(gate) : (context) => ACC.api('health.summary', {}, context), [])
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.summaryTitle'),
+        subtitle: t('health.summarySubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.summary'),
+      },
+      h(BlockContent, { t, state, render: (data) => h(SummaryBody, { t, data }) }),
+    )
+  }
+
+  /** @param {{ t: Function, anomaly: any }} props */
+  function AnomalyNotice(props) {
+    const t = props.t
+    const anomaly = isRecord(props.anomaly) ? props.anomaly : {}
+    const kind = textOf(anomaly.kind)
+    const detail = textOf(anomaly.detail)
+    return h(
+      C.Notice,
+      { tone: ANOMALY_TONE[kind] || 'warn' },
+      h(
+        'div',
+        { style: { ...COLUMN_STYLE, gap: '3px' } },
+        h('span', null, h('strong', null, `${t('health.anomalyKindLabel')}: ${anomalyKindLabel(kind, t)}${kind.length > 0 ? ` · ${kind}` : ''}`)),
+        detail.length > 0 ? h('div', { style: BREAK_STYLE }, detail) : null,
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.anomalySuggestion')}: ${anomalyAction(kind, t)}`),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function, data: any, onRetry?: Function }} props */
+  function PluginsBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const items = Array.isArray(data.items) ? data.items : []
+    const anomalies = Array.isArray(data.anomalies) ? data.anomalies : []
+    const source = textOf(data.source)
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        'div',
+        { className: 'acc-row' },
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.source')}:`),
+        h(C.Mono, { text: source.length > 0 ? source : EMPTY_VALUE }),
+      ),
+      items.length === 0
+        ? h(C.Empty, {
+            title: t('health.pluginsEmpty'),
+            hint: t('health.pluginsEmptyHint'),
+            icon: 'inbox',
+            action: props.onRetry ? h(C.Btn, { onClick: props.onRetry }, t('common.retry')) : null,
+          })
+        : h(C.Table, {
+            columns: [
+              { key: 'entryId', label: t('health.pluginsColumnEntry'), truncate: true },
+              { key: 'moduleName', label: t('health.pluginsColumnModule'), truncate: true },
+              { key: 'patchId', label: t('health.pluginsColumnPatch'), truncate: true },
+              { key: 'readOnlyReason', label: t('health.pluginsColumnReadOnly'), truncate: true },
+            ],
+            rows: items,
+            empty: null,
+          }),
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h('div', { className: 'acc-section-title' }, t('health.anomaliesTitle')),
+        anomalies.length === 0
+          ? h(
+              C.Notice,
+              { tone: 'success' },
+              h(
+                'div',
+                { style: COLUMN_STYLE },
+                h('span', null, t('health.anomaliesNone')),
+                h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.anomaliesNoneHint')),
+              ),
+            )
+          : anomalies.map((anomaly, index) => h(AnomalyNotice, { key: `anomaly-${index}`, t, anomaly })),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function PluginsCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    const state = ACC.useAsync(blocked ? gatedLoader(gate) : (context) => ACC.api('health.plugins', {}, context), [])
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.pluginsTitle'),
+        subtitle: t('health.pluginsSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.plugins'),
+      },
+      h(BlockContent, {
+        t,
+        state,
+        render: (data) => h(PluginsBody, { t, data, onRetry: state.reload }),
+      }),
+    )
+  }
+
+  /** @param {{ t: Function, data: any, onRetry?: Function }} props */
+  function SettingsBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const namespaces = Array.isArray(data.namespaces) ? data.namespaces : []
+    const own = isRecord(data.own) ? data.own : {}
+    const redactionVerified = data.redactionVerified === true
+    const note = noteText('health.settingsNote', data.note, t)
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        'div',
+        { className: 'acc-row', style: { alignItems: 'flex-start' } },
+        h(
+          C.Badge,
+          {
+            tone: redactionVerified ? 'success' : 'danger',
+            title: t(redactionVerified ? 'health.settingsRedactionOkHint' : 'health.settingsRedactionFailHint'),
+          },
+          t(redactionVerified ? 'health.settingsRedactionOk' : 'health.settingsRedactionFail'),
+        ),
+        h(
+          'span',
+          { className: 'acc-muted', style: { ...SMALL_STYLE, ...BREAK_STYLE } },
+          t(redactionVerified ? 'health.settingsRedactionOkHint' : 'health.settingsRedactionFailHint'),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'acc-row' },
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.settingsOwn')}:`),
+        h(C.Mono, { text: textOf(own.ns) || EMPTY_VALUE }),
+        ownBadge(own.declared, t, 'health.settingsDeclared', 'health.settingsNotDeclared'),
+        ownBadge(own.enabled, t, 'health.settingsEnabled', 'health.settingsDisabled'),
+      ),
+      namespaces.length === 0
+        ? h(C.Empty, {
+            title: t('health.settingsEmpty'),
+            hint: t('health.settingsEmptyHint'),
+            icon: 'inbox',
+            action: props.onRetry ? h(C.Btn, { onClick: props.onRetry }, t('common.retry')) : null,
+          })
+        : h(C.Table, {
+            columns: [
+              { key: 'ns', label: t('health.settingsColumnNs'), truncate: true },
+              { key: 'revision', label: t('health.settingsColumnRevision'), align: 'right' },
+              {
+                key: 'autoGenerate',
+                label: t('health.settingsColumnAutoGenerate'),
+                render: (row) =>
+                  h(C.Badge, { tone: row.autoGenerate === true ? 'info' : 'neutral' }, row.autoGenerate === true ? t('health.yes') : t('health.no')),
+              },
+              {
+                key: 'secretKeys',
+                label: t('health.settingsColumnSecretKeys'),
+                render: (row) => {
+                  const list = Array.isArray(row.secretKeys) ? row.secretKeys : []
+                  return h(
+                    'span',
+                    {
+                      className: list.length === 0 ? 'acc-muted' : undefined,
+                      title: list.length > 0 ? list.map((entry) => textOf(entry)).join(', ') : undefined,
+                    },
+                    t('health.secretKeyCount', { count: list.length }),
+                  )
+                },
+              },
+            ],
+            rows: namespaces,
+            empty: null,
+          }),
+      h(NoteLine, { t, text: note }),
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function SettingsCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    const state = ACC.useAsync(blocked ? gatedLoader(gate) : (context) => ACC.api('health.settings', {}, context), [])
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.settingsTitle'),
+        subtitle: t('health.settingsSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.settings'),
+      },
+      h(BlockContent, {
+        t,
+        state,
+        extra: (data) => h(NoteLine, { t, text: noteText('health.settingsNote', isRecord(data) ? data.note : undefined, t) }),
+        render: (data) => h(SettingsBody, { t, data, onRetry: state.reload }),
+      }),
+    )
+  }
+
+  /** @param {{ t: Function, conflict: any }} props */
+  function ConflictNotice(props) {
+    const t = props.t
+    const conflict = isRecord(props.conflict) ? props.conflict : {}
+    const kind = textOf(conflict.kind)
+    const id = textOf(conflict.id)
+    const owners = Array.isArray(conflict.owners) ? conflict.owners.map((owner) => textOf(owner)).filter((owner) => owner.length > 0) : []
+    const suggestion = textOf(conflict.suggestion)
+    return h(
+      C.Notice,
+      { tone: 'warn' },
+      h(
+        'div',
+        { style: { ...COLUMN_STYLE, gap: '3px' } },
+        h('span', null, h('strong', null, `${t('health.conflictKindLabel')}: ${conflictKindLabel(kind, t)}${kind.length > 0 ? ` · ${kind}` : ''}`), id.length > 0 ? ` · ${id}` : ''),
+        owners.length > 0
+          ? h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.conflictOwners')}: ${owners.join(', ')}`)
+          : null,
+        h(
+          'span',
+          { style: { ...BREAK_STYLE, fontSize: '11px' } },
+          `${t('health.conflictSuggestion')}: ${suggestion.length > 0 ? suggestion : t('health.conflictSuggestionFallback')}`,
+        ),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function, data: any, onRetry?: Function }} props */
+  function SectionsBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const scanned = isRecord(data.scanned) ? data.scanned : {}
+    const sections = Array.isArray(data.sections) ? data.sections : []
+    const conflicts = Array.isArray(data.conflicts) ? data.conflicts : []
+    const method = textOf(data.method)
+    const note = noteText('health.sectionsNote', data.note, t)
+    const scannedText = t('health.sectionsScanned', { packages: countText(scanned.packages), files: countText(scanned.files) })
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        C.Notice,
+        { tone: 'info' },
+        h(
+          'div',
+          { style: COLUMN_STYLE },
+          h('span', null, method.length > 0 ? `${scannedText} · ${method}` : scannedText),
+          h('span', { className: 'acc-muted', style: { ...SMALL_STYLE, ...BREAK_STYLE } }, `${t('health.noteLabel')}: ${note}`),
+        ),
+      ),
+      sections.length === 0
+        ? h(C.Empty, {
+            title: t('health.sectionsEmpty'),
+            hint: t('health.sectionsEmptyHint'),
+            icon: 'diagnostics',
+            action: props.onRetry ? h(C.Btn, { onClick: props.onRetry }, t('common.retry')) : null,
+          })
+        : h(C.Table, {
+            columns: [
+              { key: 'id', label: t('health.sectionsColumnId'), truncate: true },
+              { key: 'owner', label: t('health.sectionsColumnOwner'), truncate: true },
+              { key: 'file', label: t('health.sectionsColumnFile'), truncate: true },
+            ],
+            rows: sections,
+            empty: null,
+          }),
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h('div', { className: 'acc-section-title' }, t('health.conflictsTitle')),
+        conflicts.length === 0
+          ? h(
+              C.Notice,
+              { tone: 'success' },
+              h(
+                'div',
+                { style: COLUMN_STYLE },
+                h('span', null, t('health.conflictsNone')),
+                h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.conflictsNoneHint')),
+              ),
+            )
+          : conflicts.map((conflict, index) => h(ConflictNotice, { key: `conflict-${index}`, t, conflict })),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function SectionsCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    const state = ACC.useAsync(blocked ? gatedLoader(gate) : (context) => ACC.api('health.sections', {}, context), [])
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.sectionsTitle'),
+        subtitle: t('health.sectionsSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.sections'),
+      },
+      h(BlockContent, {
+        t,
+        state,
+        extra: (data) => h(NoteLine, { t, text: noteText('health.sectionsNote', isRecord(data) ? data.note : undefined, t) }),
+        render: (data) => h(SectionsBody, { t, data, onRetry: state.reload }),
+      }),
+    )
+  }
+
+  /** @param {{ t: Function, reason: any }} props */
+  function CompatReasonRow(props) {
+    const t = props.t
+    const reason = isRecord(props.reason) ? props.reason : {}
+    const severity = reason.severity === 'error' || reason.severity === 'warn' ? reason.severity : 'info'
+    const code = textOf(reason.code)
+    const text = textOf(reason.text)
+    return h(
+      C.Notice,
+      { tone: SEVERITY_TONE[severity] || 'info' },
+      h(
+        'div',
+        { style: { ...COLUMN_STYLE, gap: '2px' } },
+        h(
+          'span',
+          null,
+          h(C.Badge, { tone: SEVERITY_TONE[severity] || 'info' }, severityLabel(severity, t)),
+          code.length > 0 ? h('span', { style: { marginInlineStart: '6px' } }, h(C.Mono, { text: code })) : null,
+        ),
+        text.length > 0 ? h('span', { style: { ...BREAK_STYLE, fontSize: '11px' } }, text) : null,
+      ),
+    )
+  }
+
+  /** @param {{ t: Function, data: any }} props */
+  function CompatBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const level = textOf(data.level)
+    const version = textOf(data.version)
+    const readOnly = data.readOnly
+    const reasons = Array.isArray(data.reasons) ? data.reasons : []
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(C.KeyValues, {
+        items: [
+          {
+            label: t('health.compatLevel'),
+            value: level.length > 0 ? h(C.Badge, { tone: COMPAT_TONE[level] || 'neutral' }, level) : EMPTY_VALUE,
+          },
+          {
+            label: t('health.compatVersion'),
+            value: version.length > 0 ? h(C.Mono, { text: version }) : h('span', { className: 'acc-muted' }, t('common.unknown')),
+          },
+          {
+            label: t('health.compatReadOnly'),
+            value:
+              readOnly === true
+                ? h(C.Badge, { tone: 'warn' }, t('health.readOnlyYes'))
+                : readOnly === false
+                  ? h(C.Badge, { tone: 'success' }, t('health.readOnlyNo'))
+                  : EMPTY_VALUE,
+          },
+        ],
+      }),
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h('div', { className: 'acc-section-title' }, t('health.compatReasons')),
+        reasons.length === 0
+          ? h(
+              C.Notice,
+              { tone: 'info' },
+              h(
+                'div',
+                { style: COLUMN_STYLE },
+                h('span', null, t('health.compatReasonsNone')),
+                h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.compatReasonsNoneHint')),
+              ),
+            )
+          : reasons.map((reason, index) => h(CompatReasonRow, { key: `reason-${index}`, t, reason })),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function CompatCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    const state = ACC.useAsync(blocked ? gatedLoader(gate) : (context) => ACC.api('health.compat', {}, context), [])
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.compatTitle'),
+        subtitle: t('health.compatSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.compat'),
+      },
+      h(BlockContent, { t, state, render: (data) => h(CompatBody, { t, data }) }),
+    )
+  }
+
+  /**
+   * Page shell. The plugin's own health endpoint is probed once to learn which
+   * modules the running host actually loaded: a host that predates the health
+   * module then shows the documented unavailable answer instead of posting five
+   * requests it cannot serve.
+   * @param {{ t: Function }} props
+   */
+  function HealthPage(props) {
+    const t = props.t
+    const gate = ACC.useAsync((context) => ACC.health(context), [])
+    const notice = h(C.Notice, { tone: 'info' }, t('health.readOnlyNotice'))
+    if (gate.status === 'loading') {
+      return h('div', { style: PAGE_STYLE, 'data-acc-page': 'health' }, notice, h(C.Loading, { label: t('health.loading') }))
+    }
+    if (gate.status === 'error') {
+      const error = isRecord(gate.error) ? gate.error : {}
+      return h(
+        'div',
+        { style: PAGE_STYLE, 'data-acc-page': 'health' },
+        notice,
+        h(
+          BlockCard,
+          {
+            t,
+            title: t('health.hostHealthTitle'),
+            loading: false,
+            onRefresh: gate.reload,
+            refreshLabel: t('health.refresh.host'),
+          },
+          h(FailurePanel, {
+            t,
+            title: t('health.blockFailed'),
+            reason: error.message,
+            code: error.code || error.name,
+            hint: error.hint,
+            onRetry: gate.reload,
+          }),
+        ),
+      )
+    }
+    const host = isRecord(gate.data) ? gate.data : {}
+    const modules = Array.isArray(host.modules) ? host.modules : []
+    const module = modules.find((entry) => isRecord(entry) && entry.id === 'health')
+    const gateView =
+      module === undefined
+        ? { available: false, reason: t('health.moduleMissingReason'), hint: t('health.moduleMissingHint') }
+        : module.state === 'BLOCKED'
+          ? { available: false, reason: textOf(module.detail) || t('health.moduleBlockedReason'), hint: t('health.moduleBlockedHint') }
+          : { available: true }
+    return h(
+      'div',
+      { style: PAGE_STYLE, 'data-acc-page': 'health' },
+      notice,
+      h(SummaryCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(PluginsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(SettingsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(SectionsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(CompatCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+    )
+  }
+
+  ACC.registerPage({
+    id: 'health',
+    titleKey: 'nav.health',
+    descriptionKey: 'nav.desc.health',
+    icon: 'diagnostics',
+    order: 75,
+    group: 'maintain',
+    render: (props) => h(HealthPage, props),
+  })
+})()

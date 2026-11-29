@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.4.0 — 2026-11-29
+
+Verified against DSH `0.2.2-rc.5` on an isolated profile. This release makes the
+plugin's own installation auditable and records instruction size over time.
+
+### Added
+
+- **Plugin health (module L, page 12)**: four read-only facts in one verdict.
+  *Plugins* from `pluginManager.listPlugins()` with `readOnlyReason` anomalies;
+  *settings namespaces* from `settings.describe({redactSecrets:true})` projected
+  to metadata only (`ns`/`revision`/`autoGenerate`/`secretKeys`) plus a
+  `redactionVerified` flag; *section inventory* from a static scan of installed
+  client bundles (`settings.section` + neighbouring `id`/`order` literals, sub-slots
+  excluded) with duplicate-id conflicts and a documented-scan limitation; and the
+  live compatibility verdict from `core.compatibility`.
+  Measured live: 206 plugin rows (5 unaddressable build-ins), 22 namespaces,
+  0 section conflicts, compat `full` @ 0.2.2-rc.5.
+- **Instruction trend**: `instruction.trend({days})` groups size samples by local
+  day (10-minute throttle per directory, 500-sample cap, 180-day retention) and
+  reports delta, per-day max and over-budget days. Samples are written to the plugin
+  state document; no instruction content is ever recorded.
+- `health.sections().own` reports this plugin's own section id (source
+  `plugin-constant`, `scanned:false` when its linked checkout sits outside the
+  read fence), so a second package claiming the same id becomes a conflict instead
+  of being invisible.
+
+### Changed
+
+- `store.updateState` now keeps the draft a `void` mutator edited. The mutator type
+  documented both forms, but the clone was discarded, silently losing writes.
+- The read fence admits `$DSH_HOME/profiles/<name>/node_modules/**` (plugin code the
+  section scan needs) and directory traversal of `profiles`/`profiles/<name>`; profile
+  files (`.npmrc`, `cordis.patch.yml`, …) stay refused.
+- `core.compatibility` is exposed to modules so `health.compat` reports the live
+  verdict instead of re-evaluating from an unknown version.
+- Contract tests, the verify table and the health aggregate expect **12 modules**;
+  the module-settle budget in tests grew from 4 s to 15 s (the contract is "settles",
+  not "settles in four seconds").
+
+### Tests
+
+- 361 behaviour tests (332 → 361): 26 for plugin health, 2 for instruction trend,
+  1 for the fence exception. All green.
+
 ## 0.3.1 — 2026-11-29
 
 Patch release: brings the published artifact in line with the repository (0.3.0

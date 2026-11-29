@@ -15,7 +15,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.3.1'
+export const VERSION = '0.4.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -58,6 +58,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'recovery', load: () => import('./lib/modules/i-recovery.js') },
   { id: 'instruction', load: () => import('./lib/modules/j-instruction.js') },
   { id: 'export', load: () => import('./lib/modules/k-export.js') },
+  { id: 'health', load: () => import('./lib/modules/l-health.js') },
 ])
 
 /**
@@ -128,6 +129,8 @@ export function apply(ctx, rawConfig) {
     // Compatibility verdict: probed once after mount, then reported in /health
     // so a page can warn before a write on an untested host version.
     const compatibility = createCompatibility({ ctx: routeCtx, caps: core.caps, log: log.info })
+    // Modules may read the live verdict (health.compat prefers it over re-evaluating).
+    core.compatibility = compatibility
     let compatDetected = false
     void compatibility
       .ensure()

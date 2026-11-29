@@ -284,3 +284,41 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - `instruction.compare` 的 `sameText` 只对「同一 cwd 且两侧都未被截断」有意义；跨 cwd 比较时差异来自不同目录的指令链，页面已用解释文案区分。
 - 会话导出对超大会话（1.9 万事件）耗时 6.2 s，且必然截断；这是只读导出的固有代价，未做流式/分页。
 - 两个新页面只由各自作者做过 mock 与旧实例降级验证，**合并后未做逐项交互回归**（本轮只做了渲染/空态/错误态断言）。
+
+---
+
+# 附：0.4.0 验收补充（2026-11-29）
+
+0.1.0 / 0.2.0 / 0.3.0 的结论仍然有效。0.4.0 新增「插件与设置体检」模块与指令趋势记录。
+
+## 测试
+
+- `node --test tests/*.test.mjs` → **361 / 361 pass**（0.3.0 为 332）。
+- 新增：`tests/health-check.test.mjs`（26）、instruction 趋势 2 个用例、路径围栏例外 1 个用例。
+- 修了两个真实缺陷并同步更新其测试：`store.updateState` 丢弃 `void` mutator 的草稿（静默丢写）、测试里 400×10ms 的模块就绪预算在并行下会误报（改为 15s 上限）。
+
+## 真机（隔离 profile `accverify`，12 模块）
+
+| 项 | 结果 |
+|---|---|
+| `/health` | `version 0.4.0`，12 模块：`health=FULL(5)`；其余与 0.3.0 一致 |
+| `health.plugins` | 161 ms，206 行；5 条 anomaly 全部 `unaddressable`（`cordis:include` 等内置行不能用 profile patch 控制） |
+| `health.settings` | 34 ms，22 个命名空间；`own:{ns:'acc',declared:true,enabled:true}`；`redactionVerified:true`（`secrets` 均已脱敏，响应里只有键名） |
+| `health.sections` | 285–430 ms，静态扫描 37 个包 / 5 个文件；命中 `websearch`（`@240xu/dsh-websearch`）+ 本插件常量行；0 冲突；跳过原因如实返回（见限制） |
+| `health.compat` | `level:'full'`、`version:'0.2.2-rc.5'`、`readOnly:false`、`source:'compatibility.current'` |
+| `instruction.trend` | 生成一次「按文件」视图后 `totalSamples:1`、`recordedDays:1`，样本写入插件状态 |
+| `instruction.preview` | 76,631 B、`exact:true`（与 0.3.0 一致） |
+
+## 浏览器（真实 Chrome headless）
+
+- 导航 **12 项**、mid 布局 2 个组分隔符。
+- `Health check` 页：21,276 字符，4 个状态块（206 插件 / 22 命名空间 / 0 冲突 / compat full）、插件表、命名空间表、section 表、anomalies 与 note 全渲染，**0 错误态、0 console/pageerror**。
+- `Instruction preview` 页在 12 页下仍渲染 60,432 字符。
+- 截图：`docs/assets/health.png`。
+
+## 未验证 / 已知限制（0.4.0 新增部分）
+
+- `health.sections` 是**静态扫描**：只覆盖构建产物里的字面量注册，注释中的 `settings.section` 与 `id:` 也会被计入（噪声可能）；动态生成 id 的插件会漏检。
+- 本插件自身 bundle 若以 `link:` 装在被围栏拒绝的路径（当前即如此），其 section 行来自插件常量并标 `scanned:false`，不是扫描结果。
+- 「声明未装 / 装了未启用」两类异常仍由 `readOnlyReason` 与 profile patch 行间接推断，未读取插件运行态。
+- 逐页交互回归（11→12 页）本轮仍只覆盖渲染/空态/错误态与两组导航断言；逐页交互专项脚本此前由子代理在运行中被环境重启打断，未产出完整报告。

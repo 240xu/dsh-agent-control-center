@@ -72,17 +72,15 @@ test('store: twenty concurrent state updates lose no increment', async (t) => {
 
 test('store: updateState persists exactly the document the mutator returns', async (t) => {
   const { store } = await makeStore(t)
-  // A void mutator is a no-op write: the clone it mutated is discarded.
+  // Both documented forms persist: mutating the draft in place (the `void`
+  // return shape) and returning a replacement document.
   await store.updateState((state) => {
-    state.custom = 'discarded'
+    state.custom = 'in-place'
   })
-  assert.equal((await store.readState()).custom, undefined)
-  // Returning the (possibly mutated) draft is the supported form.
-  await store.updateState((state) => {
-    state.custom = 'kept'
-    return state
-  })
-  assert.equal((await store.readState()).custom, 'kept')
+  assert.equal((await store.readState()).custom, 'in-place', 'a void mutator must not discard its edit')
+  const replacement = await store.updateState(() => ({ custom: 'replaced' }))
+  assert.equal((await store.readState()).custom, 'replaced', 'a returned document replaces the stored one')
+  assert.equal(replacement.custom, 'replaced')
 })
 
 test('store: a failed locked operation does not poison the queue', async (t) => {
@@ -714,4 +712,42 @@ test('path fence: writes need an exact allow-list entry inside a write root', as
   fence.addRoot('read', outside)
   fence.addRoot('write', outside)
   assert.deepEqual(fence.describeRoots(), { read: [root, outside], write: [root, outside] })
+})
+
+test('paths: profiles/node_modules is readable, profile files and secrets are not', async (t) => {
+  const home = await makeTempHome(t)
+  const dshHome = path.join(home, 'dshhome')
+  const pluginDir = path.join(dshHome, 'profiles', 'web', 'node_modules', 'dsh-demo')
+  await mkdir(pluginDir, { recursive: true })
+  await writeFile(path.join(pluginDir, 'client.js'), 'settings.section', 'utf8')
+  await writeFile(path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml'), 'secret: 1', 'utf8')
+  await writeFile(path.join(dshHome, 'profiles', 'web', '.npmrc'), 'token: x', 'utf8')
+  const fence = createPathFence({
+    readRoots: [dshHome],
+    writeRoots: [dshHome],
+    deny: (absolute) => {
+      if (!isInside(dshHome, absolute)) return null
+      const relative = path.relative(dshHome, absolute)
+      const parts = relative.split(path.sep)
+      const top = parts[0]
+      if (top === 'profiles') {
+        if (parts.length >= 3 && parts[2] === 'node_modules') return null
+        if (parts.length <= 2 && !path.basename(relative).includes('.')) return null
+        return 'profiles: not readable'
+      }
+      return null
+    },
+  })
+  const plugin = await fence.resolveRead(path.join(pluginDir, 'client.js'))
+  assert.match(plugin.absolute, /node_modules[/\\]dsh-demo[/\\]client\.js$/)
+  const traversed = await fence.resolveRead(path.join(dshHome, 'profiles', 'web'))
+  assert.equal(traversed.absolute, path.join(dshHome, 'profiles', 'web'))
+  await assert.rejects(
+    () => fence.resolveRead(path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')),
+    (error) => error.code === 'forbidden',
+  )
+  await assert.rejects(
+    () => fence.resolveRead(path.join(dshHome, 'profiles', 'web', '.npmrc')),
+    (error) => error.code === 'forbidden',
+  )
 })

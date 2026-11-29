@@ -28,6 +28,7 @@ import createOverview from '../lib/modules/h-overview.js'
 import createRecovery from '../lib/modules/i-recovery.js'
 import createInstruction from '../lib/modules/j-instruction.js'
 import createExport from '../lib/modules/k-export.js'
+import createHealth from '../lib/modules/l-health.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** Module id → factory + file, in registry order. */
@@ -43,13 +44,14 @@ const MODULES = [
   ['recovery', createRecovery, '../lib/modules/i-recovery.js'],
   ['instruction', createInstruction, '../lib/modules/j-instruction.js'],
   ['export', createExport, '../lib/modules/k-export.js'],
+  ['health', createHealth, '../lib/modules/l-health.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'diagnostics', 'templates', 'recovery', 'export']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'diagnostics', 'health', 'templates', 'recovery', 'export']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -63,6 +65,7 @@ const EMPTY_STATES = {
   recovery: 'BLOCKED',
   instruction: 'BLOCKED',
   export: 'BLOCKED',
+  health: 'FULL',
 }
 
 const FULL_STATES = {
@@ -77,6 +80,7 @@ const FULL_STATES = {
   recovery: 'PARTIAL',
   instruction: 'FULL',
   export: 'FULL',
+  health: 'FULL',
 }
 
 const ALLOWED_STATES = new Set(['FULL', 'PARTIAL', 'BLOCKED'])
@@ -174,7 +178,7 @@ async function startPlugin(t, { services = {}, live = false, config = {} } = {})
 /** Wait until every module finished initialising, then return the settled health. */
 async function settledHealth(base) {
   const url = `${base}${HTTP_PREFIX}/health`
-  for (let attempt = 0; attempt < 400; attempt += 1) {
+  for (let attempt = 0; attempt < 1500; attempt += 1) {
     const value = (await (await fetch(url)).json()).value
     const settled =
       value.modules.length === MANIFEST_IDS.length &&
@@ -185,7 +189,7 @@ async function settledHealth(base) {
     }
     await sleep(10)
   }
-  throw new Error('plugin did not finish module initialisation in 4s')
+  throw new Error('plugin did not finish module initialisation in 15s')
 }
 
 async function postJson(base, body) {
@@ -212,7 +216,7 @@ function stateMap(entries) {
 // probe() contract
 // ---------------------------------------------------------------------------
 
-test('probe: all nine modules emit an allowed state and a string detail, for empty and full capabilities', async (t) => {
+test('probe: every module emits an allowed state and a string detail, for empty and full capabilities', async (t) => {
   const home = await makeTempHome(t)
   for (const [profile, makeServices, live, expected] of [
     ['empty', () => ({}), false, EMPTY_STATES],
@@ -269,7 +273,7 @@ test('probe: repeated calls are pure and never throw', async (t) => {
 // Registry registration contract
 // ---------------------------------------------------------------------------
 
-test('registry: the real manifest loads nine modules with ordered, namespaced methods', async (t) => {
+test('registry: the real manifest loads every module with ordered, namespaced methods', async (t) => {
   const home = await makeTempHome(t)
   const core = await emptyCore(home)
   const registry = createRegistry({ core, log: () => {} })
@@ -286,7 +290,7 @@ test('registry: the real manifest loads nine modules with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 30, 40, 50, 50, 70, 80, 90, 110],
+    [10, 20, 20, 30, 40, 50, 50, 70, 75, 80, 90, 110],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -380,7 +384,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 11 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 12 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -518,7 +522,7 @@ test('registry: refresh() derives a state before probe() has run for an in-fligh
 // /health aggregate through the real plugin
 // ---------------------------------------------------------------------------
 
-test('health: aggregate exposes version, storage, 21 capabilities and nine modules', async (t) => {
+test('health: aggregate exposes version, storage, 21 capabilities and twelve modules', async (t) => {
   const harness = await startPlugin(t, { services: fullServices(), live: true })
   const health = await settledHealth(harness.base)
 
@@ -599,7 +603,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 11 })
+  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 12 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)

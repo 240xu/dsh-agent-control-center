@@ -324,3 +324,40 @@ test('instruction: probe reflects the fs capability and every method is namespac
   assert.equal(withoutFs.probe().state, 'BLOCKED')
   for (const name of Object.keys(withoutFs.methods)) assert.match(name, /^instruction\./)
 })
+
+test('instruction: a files-side preview records one throttled size sample', async (t) => {
+  const home = await makeTempHome(t)
+  const { mod, core } = build({ home, siblings: { 'agents.render': () => renderValue() } })
+  await mod.methods['instruction.preview']({})
+  const first = await core.storage.readState()
+  assert.equal(first.trend.samples.length, 1)
+  const sample = first.trend.samples[0]
+  assert.equal(sample.totalBytes, renderValue().bytes)
+  assert.equal(sample.maxBytes, 65536)
+  assert.equal(sample.exact, true)
+
+  // A second preview inside the throttle window must not add a sample.
+  await mod.methods['instruction.preview']({})
+  const second = await core.storage.readState()
+  assert.equal(second.trend.samples.length, 1, 'sampling is throttled per working directory')
+  const trend = await mod.methods['instruction.trend']({ days: 30 })
+  assert.equal(trend.available, true)
+  assert.equal(trend.mode, 'trend')
+  assert.equal(trend.totalSamples, 1)
+  assert.equal(trend.series.length, 30)
+  assert.equal(trend.lastDay, trend.series[29].day)
+  assert.equal(trend.series[29].lastBytes, renderValue().bytes)
+})
+
+test('instruction: an unavailable preview records nothing and the trend stays readable', async (t) => {
+  const home = await makeTempHome(t)
+  const { mod, core } = build({ home, siblings: {} })
+  await mod.methods['instruction.preview']({})
+  const state = await core.storage.readState()
+  assert.equal(state.trend, undefined, 'no sample for a failed view')
+  const trend = await mod.methods['instruction.trend']({})
+  assert.equal(trend.available, true)
+  assert.equal(trend.totalSamples, 0)
+  assert.equal(trend.recordedDays, 0)
+  assert.equal(trend.deltaBytes, 0)
+})
