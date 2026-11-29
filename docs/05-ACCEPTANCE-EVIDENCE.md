@@ -363,3 +363,32 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 
 - **Tools 首屏仍 5.5 s（冷）**：历史折叠默认扫 25 个会话、5 s 时间预算；热读 11 ms。下一步计划把历史统计拆成首屏后加载（页面先出注册表，历史徽标随后填充），而不是降低默认扫描上限。
 - `tools.schemas()` 在 0.2.3 不再公开，因此 `schemaProjection` 诊断项在新宿主上恒为 `available:false`（已标注原因，不影响工具清单与 schema 详情）。
+
+---
+
+# 附：0.5.0 验收补充（2026-11-29，宿主 0.2.3-alpha.3）
+
+0.5.0 补齐 v0.4 目标的最后一项：**声明与运行时的漂移对比**。
+
+## 测试
+
+- `node --test tests/*.test.mjs` → **373 / 373 pass**（0.4.1 为 365）。
+- 新增 8 个 `health.drift` 用例：干净 profile、三种漂移类型、bundle 记账、
+  `include:` 前缀归一、服务缺失降级、manager 抛错兜底。
+- 说明：整套测试在极端 CPU 争用下（同时构建客户端 + 跑浏览器）曾出现 1–2 个
+  瞬时失败，随后连续 3 次全量重跑（每次约 2.8–3.0 s）均 373/373 通过。
+
+## 真机（隔离 profile `accverify`）
+
+| 项 | 结果 |
+|---|---|
+| `health.drift`（默认，不查 bundle） | 225 行 / 222 行受 profile 管辖 / 3 行由 bundle 或安装自带 / 0 漂移；`self: {entryId:'include:agent-control-center', profileId:'agent-control-center', inProfile:true, enabled:true, fiberPhase:'active'}` |
+| `health.drift({includeBundles:true})` | 6.6 s，新增 **2 条真实漂移**：`@deepseek-ai/dsh-subagent-claude-code`、`@deepseek-ai/dsh-subagent-codex` 在 profile 中声明但 `availability:'missing'` |
+| `health.summary` | `drift:{rows:225, mounted:222, count:2}`；`worst:{severity:'warn',id:'plugins'}`；`compat:full` |
+
+## 未验证 / 已知限制
+
+- 漂移对比**不解析 `cordis.patch.yml`**：该文件可能含插件密钥，围栏按设计拒绝。因此
+  「声明」一侧来自 `pluginManager` 与 `configEditor` 的投影，无法覆盖「patch 里写了但
+  Loader 从未见过」的行（两类服务都看不到它们）。
+- bundle 检查单次 6.6 s，因此默认关闭；页面用按钮显式触发。

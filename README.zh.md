@@ -17,7 +17,7 @@
 
 ## 页面与状态
 
-运行期状态来自 `GET /__agent-control-center/health`；下表记录 0.4.1 验收实际证明了什么
+运行期状态来自 `GET /__agent-control-center/health`；下表记录 0.5.0 验收实际证明了什么
 （逐条证据与等级见 [docs/05-ACCEPTANCE-EVIDENCE.md](docs/05-ACCEPTANCE-EVIDENCE.md)）。
 
 | 页面 | 提供什么 | 状态 | 依据 / 数据来源 |
@@ -49,7 +49,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) 从打包产物安装
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.4.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.5.0.tgz
 
 # 3) 从本地 checkout 安装
 dsh plugin --profile web add /绝对路径/dsh-agent-control-center
@@ -60,7 +60,7 @@ dsh plugin --profile web add /绝对路径/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:<GUI端口>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.4.1", …, "modules":[ … 12 项 … ]}}
+# → {"ok":true,"value":{"version":"0.5.0", …, "modules":[ … 12 项 … ]}}
 ```
 
 卸载：`dsh plugin --profile web remove dsh-agent-control-center`。
@@ -174,7 +174,7 @@ node scripts/release.mjs patch|minor|major [--dry-run] [--notes "text"]
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `0.4.1` |
+| 插件版本 | `0.5.0` |
 | 宿主区间 | `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh`） |
 | 验证环境 | DSH `0.2.2-rc.5`（web profile）、Node `v24.22.2`、Linux x86_64 |
 | Node | `>=22.19`（CI：22 与 24） |

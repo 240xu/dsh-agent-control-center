@@ -22,7 +22,7 @@ import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const SECRET = 'sk-abcdefghijklmnopqrstuvwxyz'
 const STATIC_SCAN_NOTE = '静态扫描：只覆盖构建产物内的字面量注册，可能漏检动态生成的 id'
-const METHODS = ['health.compat', 'health.plugins', 'health.sections', 'health.settings', 'health.summary']
+const METHODS = ['health.compat', 'health.drift', 'health.plugins', 'health.sections', 'health.settings', 'health.summary']
 
 /**
  * Isolate `$DSH_HOME` for one test and build a real core around a fake Cordis
@@ -511,4 +511,166 @@ test('health.sections: a large plugin bundle is scanned and the total read budge
   assert.equal(result.available, true)
   assert.ok(result.scanned.files >= 1)
   assert.deepEqual(result.sections.map((entry) => entry.id).sort(), ['agent-control-center', 'big-settings'])
+})
+
+/* health.drift                                                               */
+
+/** @param {Array<Record<string, unknown>>} rows */
+function pluginManagerWith(rows, bundles) {
+  return {
+    listPlugins: async () => rows,
+    ...(bundles === undefined ? {} : { listBundles: async () => bundles }),
+  }
+}
+
+/** @param {string[]} ids */
+function configEditorWith(ids) {
+  return { entries: () => ids.map((id) => ({ options: { id }, fiber: {} })) }
+}
+
+test('health.drift: a declared-and-running profile reports no drift', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'acc', moduleName: 'dsh-agent-control-center', enabled: true, fiberPhase: 'active', patchId: 'acc' },
+        { entryId: 'web', moduleName: '@deepseek-ai/dsh-web', enabled: true, fiberPhase: 'active', patchId: 'web' },
+      ]),
+      configEditor: configEditorWith(['acc', 'web']),
+    },
+  })
+  const drift = await module.methods['health.drift']()
+  assert.equal(drift.available, true)
+  assert.equal(drift.drifts.length, 0)
+  assert.equal(drift.rows.length, 2)
+  assert.equal(drift.mountedRows, 2)
+  assert.deepEqual(drift.self, {
+    entryId: 'acc',
+    profileId: 'acc',
+    enabled: true,
+    fiberPhase: 'active',
+    addressable: true,
+    inProfile: true,
+  })
+})
+
+test('health.drift: enabled but not active is reported with a suggestion', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'slow', moduleName: 'dsh-slow', enabled: true, fiberPhase: 'pending', patchId: 'slow' },
+      ]),
+      configEditor: configEditorWith(['slow']),
+    },
+  })
+  const drift = await module.methods['health.drift']()
+  assert.deepEqual(drift.drifts.map((entry) => entry.kind), ['enabled-not-running'])
+  assert.match(drift.drifts[0].detail, /pending/)
+  assert.equal(typeof drift.drifts[0].suggestion, 'string')
+})
+
+test('health.drift: a startup failure is the most severe drift', async (t) => {
+  const { home, module } = await setup(t, {
+    fenceFactory: homeFence,
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'bad', moduleName: 'dsh-bad', enabled: false, fiberPhase: 'failed', diagnostic: 'EACCES reading /x' },
+      ]),
+      configEditor: configEditorWith(['bad']),
+      // A working settings service and a readable fence keep the other sections
+      // out of the worst-section tie, so the failing plugin row is what ranks.
+      settings: settingsService(),
+    },
+  })
+  // A present profiles tree keeps the section scan out of the error class.
+  await writeBundle(home, 'web', 'dsh-plain', 'client.js', '/* no registrations */')
+  const drift = await module.methods['health.drift']()
+  assert.deepEqual(drift.drifts.map((entry) => entry.kind).sort(), ['startup-failed'])
+  assert.match(drift.drifts[0].detail, /EACCES/)
+  const summary = await module.methods['health.summary']()
+  assert.equal(summary.worst.id, 'drift', 'a failed plugin outranks a warning')
+  assert.equal(summary.worst.severity, 'error')
+})
+
+test('health.drift: disabled but still active is reported', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'stale', moduleName: 'dsh-stale', enabled: false, fiberPhase: 'active', patchId: 'stale' },
+      ]),
+      configEditor: configEditorWith(['stale']),
+    },
+  })
+  const drift = await module.methods['health.drift']()
+  assert.deepEqual(drift.drifts.map((entry) => entry.kind), ['disabled-but-running'])
+})
+
+test('health.drift: a bundle-owned row is accounted for, not reported as drift', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'bundle-owned', moduleName: 'dsh-bundled', enabled: true, fiberPhase: 'active', patchId: 'bundle-owned' },
+      ]),
+      configEditor: configEditorWith(['other']),
+    },
+  })
+  const drift = await module.methods['health.drift']()
+  assert.deepEqual(drift.drifts, [], 'a row outside the profile patch is normal, not drift')
+  assert.equal(drift.inProfileRows, 0)
+  assert.equal(drift.notes.some((note) => note.includes('bundle')), true)
+  // `include:` prefixes are normalized before comparing with profile ids.
+  const prefixed = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([
+        { entryId: 'include:acc', moduleName: 'dsh-agent-control-center', enabled: true, fiberPhase: 'active', patchId: 'acc' },
+      ]),
+      configEditor: configEditorWith(['acc']),
+    },
+  })
+  const normalized = await prefixed.module.methods['health.drift']()
+  assert.equal(normalized.inProfileRows, 1)
+  assert.equal(normalized.self.profileId, 'acc')
+  assert.equal(normalized.drifts.length, 0)
+})
+
+test('health.drift: a missing bundle is a declared-not-installed drift', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: pluginManagerWith([], [
+        { name: 'dsh-ghost', availability: 'missing' },
+        { name: 'dsh-present', availability: 'installation' },
+      ]),
+      configEditor: configEditorWith([]),
+    },
+  })
+  // The bundle half is opt-in: without the flag the answer says it did not look.
+  const shallow = await module.methods['health.drift']()
+  assert.equal(shallow.bundlesChecked, false)
+  assert.equal(shallow.notes.some((note) => note.includes('includeBundles')), true)
+  const drift = await module.methods['health.drift']({ includeBundles: true })
+  assert.equal(drift.bundlesChecked, true)
+  assert.deepEqual(drift.drifts.map((entry) => entry.kind), ['declared-not-installed'])
+  assert.equal(drift.drifts[0].id, 'dsh-ghost')
+})
+
+test('health.drift: missing services degrade to notes instead of throwing', async (t) => {
+  const { module } = await setup(t)
+  const drift = await module.methods['health.drift']()
+  assert.equal(drift.available, false)
+  assert.equal(drift.rows.length, 0)
+  assert.equal(drift.drifts.length, 0)
+  assert.equal(drift.notes.length >= 2, true)
+  assert.match(drift.note, /路径围栏/)
+})
+
+test('health.drift: a throwing plugin manager is contained', async (t) => {
+  const { module } = await setup(t, {
+    services: {
+      pluginManager: { listPlugins: async () => { throw new Error('ipc closed') } },
+      configEditor: configEditorWith(['x']),
+    },
+  })
+  const drift = await module.methods['health.drift']()
+  assert.equal(drift.available, true, 'the editor side still answers')
+  assert.equal(drift.mountedRows, 1)
+  assert.equal(drift.notes.some((note) => note.includes('ipc closed')), true)
 })

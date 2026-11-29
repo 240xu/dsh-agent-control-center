@@ -24,13 +24,30 @@
 
 **局限必须记住**：静态扫描只覆盖构建产物里的字面量，运行时动态生成 id 的插件会漏检；本插件自己的 bundle 若以 `link:` 安装在 `$DSH_HOME` 之外（被路径围栏拒绝读取），则改用插件内常量 `agent-control-center` 补一行并标 `scanned:false`。
 
+## 声明 vs 运行时（漂移）
+
+`health.drift()` 比较 **profile 声明的插件行** 与 **Loader 实际运行状态**，证据来自两个宿主服务：
+
+| 证据 | 服务 | 能证明什么 |
+|---|---|---|
+| 每行是否启用、运行时相位、启动错误 | `pluginManager.listPlugins()` | 声明为启用却不在 `active`、声明停用却仍在跑、启动失败 |
+| 哪些行能被 profile patch 寻址 | `configEditor.entries()` | 行是否受本 profile 的 patch 管辖（`include:` 前缀会被归一） |
+| 声明了但装不上的 bundle | `pluginManager.listBundles()` | `availability:'missing'` 的 bundle |
+
+**不解析 `cordis.patch.yml`**：该文件可能含插件密钥，路径围栏按设计拒绝读取。因此「声明」一侧取自上面两个服务的投影，响应里的 `note` 明说这一点，不会假装读到了 YAML。
+
+漂移类型：`enabled-not-running`、`disabled-but-running`、`startup-failed`（唯一映射到 `error` 级）、`declared-not-installed`。bundle 检查需要显式 `includeBundles:true`（读取每个安装位置要数秒，页面把它做成一个按钮）。
+
+真机（0.2.3-alpha.3，2026-11-29）：225 行 / 222 行受 profile 管辖 / 3 行由 bundle 或安装自带提供；开启 bundle 检查后发现 **2 条真实漂移**：`@deepseek-ai/dsh-subagent-claude-code` 与 `@deepseek-ai/dsh-subagent-codex` 声明在 profile 里但安装目录中不存在（`availability=missing`）。
+
 ## API
 
 - `health.plugins()` → `{available, source:'pluginManager', items:[{entryId,moduleName,patchId,readOnlyReason}], anomalies:[{kind,detail}]}`
 - `health.settings()` → `{available, namespaces:[{ns,revision,autoGenerate,hasValue,secretKeys}], own:{ns:'acc',declared,enabled}, redactionVerified, note}`
 - `health.sections()` → `{available, method:'static-scan', scanned:{packages,files}, sections:[{id,owner,file}], conflicts:[{kind,id,owners,suggestion}], own, note}`
 - `health.compat()` → `{available, level, version, readOnly, reasons, source}`
-- `health.summary()` → `{generatedAt, plugins:{total,anomalies}, settings:{...}, sections:{count,conflicts}, compat:{level,readOnly}, worst:{severity,id}}`
+- `health.drift()` → `{available, rows:[{entryId,moduleName,enabled,fiberPhase,addressable,inProfile}], mountedRows, inProfileRows, bundlesChecked, self, drifts:[{kind,id,detail,suggestion}], notes, note}`
+- `health.summary()` → `{generatedAt, plugins:{total,anomalies}, settings:{...}, sections:{count,conflicts}, drift:{rows,mounted,count}, compat:{level,readOnly}, worst:{severity,id}}`
 
 ## 真机观察（accverify，2026-11-29，12 模块）
 

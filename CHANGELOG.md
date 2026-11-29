@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.5.0 — 2026-11-29
+
+Closes the last gap in the v0.4 objective: the health module can now compare what
+a profile declares with what the Loader is actually running.
+
+### Added
+
+- **`health.drift()`** — declared-vs-running comparison built only from host
+  services: `pluginManager.listPlugins()` (enablement, fiber phase, startup
+  diagnostics), `configEditor.entries()` (which rows this profile's patch owns),
+  and `pluginManager.listBundles()` (bundles the profile asks for but the
+  installation cannot provide). Bundle inspection is opt-in (`includeBundles: true`)
+  because it walks every install location and costs seconds; the page turns it into
+  an explicit button.
+  * The patch file itself is never parsed: it may contain plugin secrets and the
+    read fence refuses it. The response states that instead of implying YAML was
+    read.
+  * `include:` entry-id prefixes are normalized before comparing with profile ids,
+    so a row is not reported as drift merely because the Loader and the patch name
+    it differently.
+  * Rows provided by a bundle or by the installation itself are counted
+    (`inProfileRows`) and explained in a note — they are normal, not drift.
+  * Drift kinds: `enabled-not-running`, `disabled-but-running`, `startup-failed`
+    (the only one that ranks `error`), `declared-not-installed`.
+- **Health page drift block** with four tiles (plugin rows / addressable /
+  profile-owned / drift items), per-drift kind + detail + suggested action, a
+  bundle-check trigger, and the mandatory "the patch file is not parsed" note.
+- `health.summary()` folds the drift counts in and ranks a failed plugin above
+  every warning.
+
+### Live findings on the acceptance profile
+
+225 plugin rows, 222 owned by the profile patch, 3 provided by bundles/installation;
+with the bundle check enabled, two real drifts: `@deepseek-ai/dsh-subagent-claude-code`
+and `@deepseek-ai/dsh-subagent-codex` are declared in the profile while the
+installation reports `availability: missing`.
+
+### Tests
+
+- 373 behaviour tests (365 → 373): eight for drift (clean profile, three drift
+  kinds, bundle accounting, `include:` normalization, missing services, throwing
+  manager). All green.
+
 ## 0.4.1 — 2026-11-29
 
 Compatibility release: DSH moved to `0.2.3-alpha.3` and renamed two host APIs the

@@ -22,6 +22,7 @@
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px' }
   const COLUMN_STYLE = { display: 'flex', flexDirection: 'column', gap: '2px' }
   const SMALL_STYLE = { fontSize: '11px' }
+  const FLEX_WRAP_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '8px' }
   const BREAK_STYLE = { wordBreak: 'break-word' }
   const EMPTY_VALUE = '—'
 
@@ -30,6 +31,9 @@
   /** Anomaly kind → shared tone; `unaddressable` rows are usable, only uneditable. */
   const ANOMALY_TONE = { 'duplicate-module': 'warn', unaddressable: 'warn' }
   /** Summary section id → navigation copy. */
+
+/** Drift kinds carry their own tone: a startup failure is red, the rest amber. */
+const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 'disabled-but-running': 'warn', 'addressable-not-in-profile': 'warn', 'declared-not-installed': 'warn' }
   const BLOCK_KEYS = {
     plugins: 'health.block.plugins',
     settings: 'health.block.settings',
@@ -92,6 +96,26 @@
   function anomalyAction(kind, t) {
     if (kind === 'duplicate-module') return t('health.anomalyAction.duplicate-module')
     if (kind === 'unaddressable') return t('health.anomalyAction.unaddressable')
+    return t('health.anomalyActionGeneric')
+  }
+
+  /** @param {string} kind @param {Function} t @returns {string} */
+  function driftKindLabel(kind, t) {
+    if (kind === 'startup-failed') return t('health.driftKind.startup-failed')
+    if (kind === 'enabled-not-running') return t('health.driftKind.enabled-not-running')
+    if (kind === 'disabled-but-running') return t('health.driftKind.disabled-but-running')
+    if (kind === 'addressable-not-in-profile') return t('health.driftKind.addressable-not-in-profile')
+    if (kind === 'declared-not-installed') return t('health.driftKind.declared-not-installed')
+    return t('health.driftKindUnknown')
+  }
+
+  /** @param {string} kind @param {Function} t @returns {string} */
+  function driftAction(kind, t) {
+    if (kind === 'startup-failed') return t('health.driftAction.startup-failed')
+    if (kind === 'enabled-not-running') return t('health.driftAction.enabled-not-running')
+    if (kind === 'disabled-but-running') return t('health.driftAction.disabled-but-running')
+    if (kind === 'addressable-not-in-profile') return t('health.driftAction.addressable-not-in-profile')
+    if (kind === 'declared-not-installed') return t('health.driftAction.declared-not-installed')
     return t('health.anomalyActionGeneric')
   }
 
@@ -352,6 +376,128 @@
         refreshLabel: t('health.refresh.summary'),
       },
       h(BlockContent, { t, state, render: (data) => h(SummaryBody, { t, data }) }),
+    )
+  }
+
+  /** @param {{ t: Function, drift: any }} props */
+  function DriftNotice(props) {
+    const t = props.t
+    const drift = isRecord(props.drift) ? props.drift : {}
+    const kind = textOf(drift.kind)
+    return h(
+      C.Notice,
+      { tone: DRIFT_TONE[kind] || 'warn' },
+      h(
+        'div',
+        { style: { ...COLUMN_STYLE, gap: '3px' } },
+        h('span', null, h('strong', null, `${t('health.driftKindLabel')}: ${driftKindLabel(kind, t)}${kind.length > 0 ? ` · ${kind}` : ''}`)),
+        textOf(drift.detail).length > 0 ? h('div', { style: BREAK_STYLE }, textOf(drift.detail)) : null,
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.anomalySuggestion')}: ${driftAction(kind, t)}`),
+      ),
+    )
+  }
+
+  /** @param {{ t: Function, data: any, onDeep?: Function, loading?: boolean }} props */
+  function DriftBody(props) {
+    const t = props.t
+    const data = isRecord(props.data) ? props.data : {}
+    const drifts = Array.isArray(data.drifts) ? data.drifts : []
+    const notes = Array.isArray(data.notes) ? data.notes : []
+    const rows = typeof data.rows === 'number' ? data.rows : (Array.isArray(data.rows) ? data.rows.length : null)
+    const mounted = typeof data.mountedRows === 'number' ? data.mountedRows : null
+    const inProfile = typeof data.inProfileRows === 'number' ? data.inProfileRows : null
+    const self = isRecord(data.self) ? data.self : null
+    const source = textOf(data.source)
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      h(
+        'div',
+        { className: 'acc-row', style: FLEX_WRAP_STYLE },
+        h(StatusTile, { label: t('health.driftTileRows'), value: countText(rows) }),
+        h(StatusTile, { label: t('health.driftTileMounted'), value: countText(mounted) }),
+        h(StatusTile, { label: t('health.driftTileInProfile'), value: countText(inProfile) }),
+        h(StatusTile, {
+          label: t('health.driftTileCount'),
+          value: countText(drifts.length),
+          hint: drifts.length === 0 ? h(C.Badge, { tone: 'success' }, t('health.driftClean')) : h(C.Badge, { tone: 'warn' }, t('health.driftFound')),
+        }),
+      ),
+      self === null
+        ? null
+        : h(
+            'div',
+            { className: 'acc-muted', style: SMALL_STYLE },
+            `${t('health.driftSelf')}: ${textOf(self.entryId) || EMPTY_VALUE} · ${t('health.driftSelfEnabled')} ${self.enabled === true ? t('health.yes') : self.enabled === false ? t('health.no') : EMPTY_VALUE} · ${textOf(self.fiberPhase) || EMPTY_VALUE}`,
+          ),
+      h(
+        'div',
+        { className: 'acc-row' },
+        h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.source')}:`),
+        h(C.Mono, { text: source.length > 0 ? source : EMPTY_VALUE }),
+      ),
+      drifts.length === 0
+        ? h(C.Notice, { tone: 'success' }, t('health.driftEmpty'))
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            drifts.map((drift, index) => h(DriftNotice, { key: `drift-${index}`, t, drift })),
+          ),
+      props.onDeep === undefined || data.bundlesChecked === true
+        ? null
+        : h(
+            'div',
+            { className: 'acc-row', style: { justifyContent: 'flex-start' } },
+            h(
+              C.Btn,
+              { tone: 'ghost', onClick: props.onDeep, disabled: props.loading === true, title: t('health.driftCheckBundlesHint') },
+              props.loading === true ? t('health.refreshing') : t('health.driftCheckBundles'),
+            ),
+            h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.driftCheckBundlesHint')),
+          ),
+      notes.length === 0
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-section-title' }, t('health.driftNotes')),
+            notes.map((note, index) =>
+              h('div', { key: `note-${index}`, className: 'acc-muted', style: { ...SMALL_STYLE, ...BREAK_STYLE } }, String(note)),
+            ),
+          ),
+      h(NoteLine, { t, text: data.note }),
+    )
+  }
+
+  /** @param {{ t: Function, gate: any, onGateRefresh: Function }} props */
+  function DriftCard(props) {
+    const t = props.t
+    const gate = isRecord(props.gate) ? props.gate : {}
+    const blocked = gate.available === false
+    // Bundle inspection reads every install location and costs seconds, so it
+    // is a deliberate extra step, not part of the first read.
+    const [deep, setDeep] = ACC.useState(false)
+    const state = ACC.useAsync(
+      blocked
+        ? gatedLoader(gate)
+        : (context) => ACC.api('health.drift', deep ? { includeBundles: true } : {}, context),
+      [deep],
+    )
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.driftTitle'),
+        subtitle: t('health.driftSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: blocked ? props.onGateRefresh : state.reload,
+        refreshLabel: t('health.refresh.drift'),
+      },
+      h(BlockContent, {
+        t,
+        state,
+        render: (data) => h(DriftBody, { t, data, onDeep: () => setDeep(true), loading: state.status === 'loading' }),
+      }),
     )
   }
 
@@ -816,6 +962,7 @@
       h(PluginsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
       h(SettingsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
       h(SectionsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(DriftCard, { t, gate: gateView, onGateRefresh: gate.reload }),
       h(CompatCard, { t, gate: gateView, onGateRefresh: gate.reload }),
     )
   }
