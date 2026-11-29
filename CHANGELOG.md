@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.1 — 2026-11-29
+
+Patch release: the interaction regression assumed the editor holds a large file.
+
+### Fixed
+
+- `scripts/interaction-regression.py` asserted the AGENTS.md editor holds more than
+  100 characters. That was true while the page opened the harness checkout's
+  instruction file, but 0.7.0 binds the workspace updated most recently — a scratch
+  workspace holds a 58-byte fixture, so the assertion failed on a healthy page.
+  The assertion now only rejects an empty editor. Suite: **30/30** on 0.7.0.
+
 ## 0.7.0 — 2026-11-29
 
 The settings pages used to pick their working directory by enumeration order, so a
