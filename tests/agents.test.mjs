@@ -861,3 +861,28 @@ test('dictionary: zh and en key sets are identical and every key belongs to this
     assert.equal(key === 'nav.agents' || key.startsWith('agents.'), true, `unexpected key namespace: ${key}`)
   }
 })
+
+test('agents.summary: a settings page targets the workspace updated most recently', async (t) => {
+  // A settings page has no session of its own, so the default workspace is the
+  // one the user touched last. `env.cwd` is the enumerated-first older record;
+  // `fresh` is created after setup and only newer by `updatedAt`.
+  let fresh = ''
+  const env = await setup(t, {
+    services: {
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: 'session-old', cwd: env.cwd, createdAt: 100, updatedAt: 100 } },
+          { header: { id: 'session-fresh', cwd: fresh, createdAt: 90, updatedAt: 500 } },
+        ],
+      },
+    },
+  })
+  fresh = path.join(env.home, 'fresh-workspace')
+  await mkdir(fresh, { recursive: true })
+  await writeFile(path.join(fresh, 'AGENTS.md'), '# Fresh\n')
+  const summary = await env.module.methods['agents.summary']({})
+  assert.equal(summary.cwd, fresh)
+  // The older workspace stays known: an explicit `cwd` naming it is still accepted.
+  const chain = await env.module.methods['agents.files']({ cwd: env.cwd })
+  assert.equal(chain.cwd, env.cwd)
+})

@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.0 — 2026-11-29
+
+The settings pages used to pick their working directory by enumeration order, so a
+page opened while working in project X could show — and write to — project Y's
+instruction file. This release binds them to the workspace the user touched last,
+and finishes the browser write-path regression.
+
+### Fixed
+
+- **Default workspace = the most recently updated session** (`updatedAt`, live
+  sessions winning a tie). `agents.summary` and every method that resolves the
+  working directory now report that workspace; the previous behaviour took the
+  first enumerated session, which made the AGENTS.md page target another project
+  and allowed a save to land there. New unit test
+  `agents.summary: a settings page targets the workspace updated most recently`.
+- Consequence for verification: with the fixture session active, the AGENTS.md page
+  now opens `/tmp/acc-e2e-project/AGENTS.md` instead of the harness checkout's file.
+
+### Added
+
+- `scripts/ui-write-regression.py` — the **browser** write path: editor holds the
+  target bytes, Save disabled pristine / enabled after an edit, the save asks for
+  confirmation in the host modal, the disk grows by exactly the marker, a backup
+  appears, restore returns the original bytes. **11/11**.
+- `scripts/template-regression.py` — `templates.preview` → `templates.apply` →
+  rendered bytes on disk (`nextHash`/`nextBytes`) → backup → restore. **8/8**.
+- `docs/17-WRITE-PATH-E2E.md` — the full write-path matrix and why it was untestable
+  before: a `settings.section` page receives only `{ id, close }`, and the only
+  writable workspace held this session's own instruction file. The fix is a scratch
+  workspace created through the host's in-page directory picker (`Add workspace` →
+  `Edit path`).
+
+### Verified
+
+- 375 tests green; `verify: ok`.
+- Real host 0.2.3-alpha.3: API write E2E 11/11, browser UI write E2E 11/11, template
+  apply E2E 8/8, page interaction regression 30/30.
+- Fixture file restored byte-identically after every run (58 bytes,
+  sha256 `865d50f3…`).
+
 ## 0.6.2 — 2026-11-29
 
 Patch release: the interaction regression now covers the AGENTS.md editor's write
