@@ -313,7 +313,8 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 
 - 导航 **12 项**、mid 布局 2 个组分隔符。
 - `Health check` 页：21,276 字符，4 个状态块（206 插件 / 22 命名空间 / 0 冲突 / compat full）、插件表、命名空间表、section 表、anomalies 与 note 全渲染，**0 错误态、0 console/pageerror**。
-- `Instruction preview` 页在 12 页下仍渲染 60,432 字符。
+- `Instruction preview` 页在 12 页下仍渲染 60,432 字符（012 页共存无回归）。
+- 验收脚本最终 **8/8**：首轮曾因固定等待 4s 而误判 Instruction 页（实际 60,432 字符、0 错误），改为轮询「Loading 消失」后通过。
 - 截图：`docs/assets/health.png`。
 
 ## 未验证 / 已知限制（0.4.0 新增部分）
