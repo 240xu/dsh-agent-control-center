@@ -322,4 +322,5 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - `health.sections` 是**静态扫描**：只覆盖构建产物里的字面量注册，注释中的 `settings.section` 与 `id:` 也会被计入（噪声可能）；动态生成 id 的插件会漏检。
 - 本插件自身 bundle 若以 `link:` 装在被围栏拒绝的路径（当前即如此），其 section 行来自插件常量并标 `scanned:false`，不是扫描结果。
 - 「声明未装 / 装了未启用」两类异常仍由 `readOnlyReason` 与 profile patch 行间接推断，未读取插件运行态。
-- 逐页交互回归（11→12 页）本轮仍只覆盖渲染/空态/错误态与两组导航断言；逐页交互专项脚本此前由子代理在运行中被环境重启打断，未产出完整报告。
+- 逐页交互回归：12 页首屏全部 0 错误态，但完整交互清单未跑完（子代理进程在环境重启后中断）。已采集的部分与问题清单见 `docs/13-PAGE-REGRESSION-0.4.0.md`；其中最实的问题是 **Tools 首屏 5.7 s**（`tools.list` 实测 5,407 ms / `tools.summary` 2,366 ms，357 个会话冷启动）。
+- 「配置漂移」（profile 的 cordis.patch.yml 行 vs 运行时挂载）**未实现**：读取 `$DSH_HOME/profiles/<p>/cordis.patch.yml` 被路径围栏按设计拒绝（该文件可含插件密钥），本轮只放行了 `profiles/<p>/node_modules/**` 与目录遍历。要做这个功能必须先决定是否接受读取该文件，或改由 `configEditor` 提供等价信息。
