@@ -14,7 +14,9 @@ safe write path.
 
 Targets DSH `>=0.2.1-rc.1 <0.3.0`; developed and verified against **DSH 0.2.2-rc.5**.
 
-![Agent Control Center overview page](docs/assets/overview.png)
+![Agent Control Center overview page](docs/assets/overview.png
+
+Instruction preview: `docs/assets/instruction.png`.)
 
 *The Overview page on a real DSH 0.2.2-rc.5 deployment: environment, 21/21 host
 capabilities present, module states, and counts that link to their pages.
