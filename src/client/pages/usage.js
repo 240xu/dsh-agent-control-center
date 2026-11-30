@@ -686,6 +686,8 @@
     const cellValue = (value) => (hasDayData && pending !== true ? num(value) : '—')
 
     const pending = overview.pending === true
+    const partial = overview.partial && typeof overview.partial === 'object' ? overview.partial : {}
+    const partialVisible = partial.available === true && num(partial.skippedLarge) > 0
     const replay = overview.replay && typeof overview.replay === 'object' && overview.replay.progress && typeof overview.replay.progress === 'object'
       ? overview.replay.progress
       : {}
@@ -695,6 +697,26 @@
       : t('usage.pendingProgressUnknown')
 
     return pageRoot([
+      partialVisible
+        ? h(
+            C.Notice,
+            { tone: 'warn' },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+              h('span', null, t('usage.partialTitle')),
+              h(
+                'span',
+                { style: { color: TOKENS.weak, fontSize: '11px' } },
+                t('usage.partialHint', {
+                  count: num(partial.skippedLarge),
+                  size: ACC.fmt.bytes(num(partial.skippedBytes)),
+                  limit: ACC.fmt.bytes(num(partial.maxBytes)),
+                }),
+              ),
+            ),
+          )
+        : null,
       pending
         ? h(
             C.Notice,

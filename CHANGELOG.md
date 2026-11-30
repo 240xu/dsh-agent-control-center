@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.14.1 — 2026-11-30
+
+### Fixed
+
+- **The ledger dropped its own meta on every write.** `sanitizeLedger` kept only
+  `since`/`historyReplay`/`replayAt`/`replayStatus`, so `lastError` (a failed replay's
+  reason) and `sinceReason` were written and silently stripped on the next read. All fields
+  the read path exposes now survive the round trip, including the new oversized-log
+  accounting.
+- **A replay read every candidate log, including multi-hundred-megabyte ones.** The real
+  corpus holds a 131 MiB session; reading it buffers hundreds of megabytes and stalls the
+  pass. The replay now stops at the 24 MiB ceiling the Sessions detail page already uses,
+  counts what it skipped (`partial.skippedLarge` / `skippedBytes` / `maxBytes` with a
+  reason) and the Usage page shows a warning, so the totals are never silently low.
+  `sessionPersistence.list()` supplies the sizes before any read; without that capability
+  nothing is skipped and only the runtime cost changes.
+
+### Measured on the real full profile
+
+First pass over 200 sessions: **~30 s** total (page answers in ~1 s with `pending` and live
+progress). The 24 MiB guard did not trigger on this corpus — no candidate in the window was
+that large — but the 131 MiB session exists and would have been read without it.
+
 ## 0.14.0 — 2026-11-30
 
 Found by running the plugin inside a clone of the real `web` profile (19 bundles, 259 plugin

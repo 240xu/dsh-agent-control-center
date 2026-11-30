@@ -673,3 +673,45 @@ test('usage: a slow first pass answers pending with progress instead of blocking
   assert.equal(second.pending, false)
   assert.equal(second.day.totals.calls, 2)
 })
+
+test('usage: an oversized log is skipped, counted and never read', async (t) => {
+  // The real corpus holds a 131 MiB session; buffering it costs hundreds of MB and
+  // stalls the pass. The replay must skip it and say so, never silently drop it.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const read = []
+  const query = fakeSessionQuery({
+    small: { createdAt: now - 60_000, events: mixedSessionEvents(localNoon(new Date())) },
+    huge: { createdAt: now - 50_000, events: mixedSessionEvents(localNoon(new Date())) },
+  })
+  const originalRead = query.readSession
+  query.readSession = async (id) => {
+    read.push(id)
+    return originalRead(id)
+  }
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: query,
+      sessionPersistence: {
+        list: async () => [
+          { header: { id: 'small' }, sizeBytes: 2 * 1024 * 1024, eventCount: 12, revision: 'r1' },
+          { header: { id: 'huge' }, sizeBytes: 131 * 1024 * 1024, eventCount: 9000, revision: 'r2' },
+        ],
+      },
+    },
+  })
+  await env.module.init()
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(overview.pending, false)
+  assert.equal(overview.partial.available, true)
+  assert.equal(overview.partial.skippedLarge, 1)
+  assert.equal(overview.partial.skippedBytes, 131 * 1024 * 1024)
+  assert.equal(overview.partial.maxBytes, 24 * 1024 * 1024)
+  assert.match(overview.partial.reason, /131/)
+  assert.deepEqual(read, ['small'], 'the oversized log was never read')
+  assert.equal(overview.day.totals.calls, 2, 'the readable session is still counted')
+
+  const summary = await env.module.methods['usage.summary']({})
+  assert.equal(summary.partial.skippedLarge, 1)
+})
