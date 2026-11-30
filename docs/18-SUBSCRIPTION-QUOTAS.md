@@ -33,6 +33,35 @@
 
 > 说明：只有 OpenRouter / DeepSeek / Moonshot / xAI / 智谱 的端点是**公开文档**里的；其余是各家客户端内部接口（网页控制台或 CLI 用的那个），随时可能变。因此解析失败一律返回 `invalid_response`，不会猜一个百分比。
 
+## 自动识别（默认开启）
+
+![自动识别：三家已接管的提供方 + 跳过的端点与原因](assets/usage-auto-detect.png)
+
+*真实截图：OpenCode Go / GitHub Copilot / OpenDesign 三家被自动接管并带「Auto-detected」徽标；底部一行给出「3 provider(s), skipped 2 endpoint(s)」和每个被跳过端点的原因。*
+
+不用把 key 再抄一遍：插件会读当前 profile 的模型 provider 配置，认出它已经指向哪一家，然后直接查额度。
+
+| 来源 | 怎么认 | 凭据 |
+|---|---|---|
+| **模型 provider**（`cordis.patch.yml` / `cordis.yml` 的 `providers.*`） | 只读 `baseURL` 与 `apiKeyEnv` 两个字段：域名命中已知厂商就用对应 flavor；只有默认端点时才用 ref 名推断 | `credentials.resolve(ref)` —— 宿主自己的凭据服务解析，**不读凭据文件、不打印值** |
+| **未知中转站** | 两条指纹：`GET /v1/usage` 命中 Sub2API 的 `mode/quota/rate_limits`，或 `GET /api/user/self` 命中 New-API 的 `data.quota` | 同上 |
+| **本地登录** | `~/.claude/.credentials.json`、`~/.codex/auth.json`、`~/.gemini/oauth_creds.json`、`~/.config/gh/hosts.yml`、`~/.commandcode/auth.json` 存在即接管 | 文件本身 |
+| **本机 OpenDesign daemon** | `127.0.0.1:7457` 的 `install-info` 有响应就接管 | 不需要 |
+
+界面上每家自动发现的提供方带「自动发现」徽标；底部一行写「自动发现 N 家，跳过 M 个端点」，并把每个跳过的**原因**列出来（例如 AMR 网关没有额度接口、未知中转站两条指纹都不匹配、凭据 `X` 解析不到）。**不会猜**：认不出来就不显示数字。
+
+真机实测（本机 `web` profile 的 7 个 provider）：
+
+| provider | 结果 |
+|---|---|
+| `opencode-go`（`OPENCODE_GO_API_KEY`） | 识别为 OpenCode Go，rolling 62% / weekly 24% / monthly 62% |
+| `zen`（`ZEN_API_KEY`，自定义中转 `zen.sepic.space`） | 跳过：两条指纹都不匹配（错误地按 ref 名猜成 OpenCode Go 的旧逻辑已删除） |
+| `myopendesign` / `opendesgin`（AMR 网关） | 跳过并说明「只有 /v1/models，没有额度接口」 |
+| 本机 `gh` 登录 | 识别为 GitHub Copilot，Chat 0%（200 次额度） |
+| 本机 OpenDesign daemon | 识别为 OpenDesign，`go` 计划、$1、5h 25%、weekly 68% |
+
+关掉：`quotaAutoDetect: false`，此时插件不发任何检测请求，只按 `quotaProviders` 显式配置工作（与 0.10 行为一致）。检测结果与额度本身共用 300 秒缓存，`force` 会一起刷新。
+
 ## 配置
 
 ```yaml

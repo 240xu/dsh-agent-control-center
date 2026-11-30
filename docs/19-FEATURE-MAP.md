@@ -46,9 +46,9 @@
 余额型：OpenRouter、DeepSeek、Moonshot、xAI、Xiaomi MiMo、**New-API 家族**。
 详见 `docs/18-SUBSCRIPTION-QUOTAS.md`（含端点与出处）。
 
-## 四、配置字段（12）
+## 四、配置字段（13）
 
-`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`。
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`。
 写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
 
 ## 五、写路径（唯一会改文件的四类动作）

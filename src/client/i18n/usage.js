@@ -2,6 +2,8 @@ ACC.addI18n({
   zh: {
     'nav.quota': '订阅额度',
     'usage.quotaBalance': '余额',
+    'usage.quotaDetected': '自动发现',
+    'usage.quotaDetectedLine': '自动发现 {count} 家，跳过 {skipped} 个端点',
     'usage.quotaBalanceUsed': '已用 {used} / 共 {limit}',
     'usage.quotaBalanceUnknown': '—',
     'usage.quotaCredits': '积分',
@@ -140,6 +142,8 @@ ACC.addI18n({
   en: {
     'nav.quota': 'Subscription quotas',
     'usage.quotaBalance': 'Balance',
+    'usage.quotaDetected': 'Auto-detected',
+    'usage.quotaDetectedLine': 'Auto-detected {count} provider(s), skipped {skipped} endpoint(s)',
     'usage.quotaBalanceUsed': 'used {used} of {limit}',
     'usage.quotaBalanceUnknown': '—',
     'usage.quotaCredits': 'credits',

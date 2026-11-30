@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.11.0 — 2026-11-30
+
+The quota panel no longer asks you to copy keys it could already see, and the core
+fence/audit bugs found by the audit are fixed.
+
+### Added
+
+- **Quota auto-detection** (`quotaAutoDetect`, default on). The module reads the
+  active profile's model providers (`baseURL` + `apiKeyEnv` only), maps the endpoint to a
+  flavour, and resolves the key through the host's own `credentials.resolve(ref)` — the
+  credential file is never read by this plugin and the value never reaches a response.
+  - Unknown relays are **fingerprinted**: `GET /v1/usage` (Sub2API payload) or
+    `GET /api/user/self` (New-API payload); a relay that matches neither is refused with
+    the reason instead of guessed.
+  - Local logins (Claude / Codex / Gemini / `gh` / Command Code) and a running local
+    OpenDesign daemon are adopted without any configuration.
+  - Detected providers carry an “Auto-detected” badge; the block footnotes how many were
+    found and every endpoint that was skipped, with its reason.
+  - Detection is cached with the quota TTL and bypassed by `force`; `quotaAutoDetect:false`
+    restores the explicit-only behaviour and sends nothing.
+  - Live on this host: OpenCode Go (rolling 62 %, weekly 24 %, monthly 62 %), GitHub
+    Copilot (gh login), OpenDesign (plan `go`, $1, 5h 25 %, weekly 68 %); `zen` and the AMR
+    gateway are skipped with explicit reasons.
+- `lib/core/quota-detect.js`: the provider classifier, the composition reader and the
+  fingerprint table, with the mapping rules documented next to the code.
+
+### Fixed
+
+- **`paths` rejected every subtree whose root is a symlink** (this checkout lives behind
+  one): roots are now resolved to their real path, while a symlink *inside* a root still
+  cannot escape it.
+- **Audit rotation erased the trail**: it now keeps the previous generation as
+  `audit.jsonl.1`, with a regression test that seeds a full file.
+- **`quotaProviders[].baseUrl` accepted any scheme** although a credential is sent to it;
+  only absolute `http(s)` URLs with a host are allowed now.
+- A bundled-template read that fails with a transient descriptor exhaustion is retried
+  once instead of reporting “this deployment has no templates” (this was the source of the
+  intermittent `templates: PARTIAL` in parallel test runs: 3 consecutive full runs green).
+- Quota detection no longer infers a flavour from a reference name when the provider uses
+  a custom relay host — that guess sent a `ZEN_API_KEY` to OpenCode's endpoint.
+
+### Verified
+
+436 tests (was 426), `verify: ok`, three consecutive full runs green. Live auto-detection
+on `accverify` with the real provider list, and a headless-Chrome render showing the
+“Auto-detected” badges plus the skipped-endpoint line with reasons.
+
 ## 0.10.3 — 2026-11-30
 
 ### Fixed

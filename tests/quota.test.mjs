@@ -55,6 +55,8 @@ async function buildQuota(t, input) {
   const config = normalizeConfig(testConfig({
     storageDir: path.join(home, 'acc'),
     quotaProviders: input.providers,
+    // Detection is its own test surface; these cases assert exact provider sets.
+    quotaAutoDetect: input.autoDetect === true,
     quotaCacheSeconds: input.cacheSeconds ?? 300,
   }))
   const core = createCore({ ctx: fakeCtx({ services: {} }), config, log: { info() {}, warn() {}, error() {} } })
@@ -781,4 +783,166 @@ test('quota.list: New-API keeps native units when the site bills in another disp
   assert.equal(provider.balance.amount, 12345)
   assert.equal(provider.balance.currency, 'native')
   assert.ok(provider.notes.some((note) => note.includes('CNY')))
+})
+
+/* -------------------------------------------------------------------------- */
+/* Auto-detection                                                             */
+/* -------------------------------------------------------------------------- */
+
+test('quota detect: composition providers are classified by host and reference', async (t) => {
+  const { parseProviderBlocks, classifyProvider } = await import('../lib/core/quota-detect.js')
+  const text = [
+    '      providers:',
+    '        zen:',
+    '          apiKeyEnv: ZEN_API_KEY',
+    '          baseURL: https://opencode.ai/v1',
+    '          models:',
+    '            - id: m1',
+    '        glm:',
+    '          apiKeyEnv: ZAI_API_KEY',
+    '        deep:',
+    '          apiKeyEnv: DEEPSEEK_API_KEY',
+    '          baseURL: https://api.deepseek.com/v1',
+    '        od:',
+    '          apiKeyEnv: MYOPENDESIGN_API_KEY',
+    '          baseURL: https://amr-link.open-design.ai/v1',
+    '        relay:',
+    '          apiKeyEnv: RELAY_API_KEY',
+    '          baseURL: https://relay.internal.example/v1',
+    '        inline:',
+    '          apiKey: sk-inline-should-not-be-read',
+    '      other:',
+    '        ignored: true',
+  ].join('\n')
+  const parsed = parseProviderBlocks(text)
+  assert.deepEqual(parsed.map((entry) => entry.name), ['zen', 'glm', 'deep', 'od', 'relay', 'inline'])
+  assert.equal(parsed.find((entry) => entry.name === 'deep').baseURL, 'https://api.deepseek.com/v1')
+  assert.equal(parsed.find((entry) => entry.name === 'inline').hasInlineKey, true)
+
+  assert.equal(classifyProvider(parsed[0]).flavor, 'opencode-go')
+  assert.equal(classifyProvider(parsed[1]).flavor, 'zai-coding-plan', 'the reference decides when the endpoint is default')
+  assert.equal(classifyProvider(parsed[2]).flavor, 'deepseek')
+  assert.match(classifyProvider(parsed[3]).skip, /AMR 网关/)
+  assert.match(classifyProvider(parsed[4]).unknown, /未识别的端点/)
+})
+
+test('quota detect: an unknown relay is fingerprinted as sub2api or new-api', async (t) => {
+  const relay = await startServer(t, {
+    '/v1/usage': () => ({ body: { mode: 'quota_limited', quota: { limit: 10, used: 1, remaining: 9 } } }),
+    '/api/user/self': () => ({ body: { success: false } }),
+  })
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        relay:',
+    '          apiKeyEnv: RELAY_API_KEY',
+    `          baseURL: ${relay.base}`,
+  ].join('\n'))
+  const credentials = { resolve: async (ref) => (ref === 'RELAY_API_KEY' ? { value: 'sk-relay' } : undefined) }
+  // The profile composition is read from $DSH_HOME; isolate it to this fixture.
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const config = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc'),
+    quotaProviders: [],
+    quotaAutoDetect: true,
+  }))
+  const ctx = fakeCtx({ services: { credentials } })
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  const module = createQuotaModule(core)
+  const listed = await module.methods['quota.list']({})
+  assert.equal(listed.available, true)
+  const provider = listed.providers.find((entry) => entry.id === 'auto-relay')
+  assert.ok(provider, `detected providers: ${listed.providers.map((entry) => entry.id).join(',')}`)
+  assert.equal(provider.flavor, 'sub2api')
+  assert.equal(provider.detected, true)
+  assert.equal(provider.credentialRef, 'RELAY_API_KEY')
+  assert.equal(provider.status, 'ok')
+  assert.equal(provider.balance.amount, 9)
+  assert.equal(JSON.stringify(listed).includes('sk-relay'), false, 'the resolved key never reaches the client')
+})
+
+test('quota detect: explicit configuration wins and detection can be switched off', async (t) => {
+  const server = await startServer(t, { '/v1/usage': () => ({ body: { mode: 'quota_limited', quota: { limit: 10, used: 1, remaining: 9 } } }) })
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        relay:',
+    '          apiKeyEnv: RELAY_API_KEY',
+    `          baseURL: ${server.base}`,
+  ].join('\n'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const credentials = { resolve: async (ref) => (ref === 'RELAY_API_KEY' ? { value: 'sk-relay' } : undefined) }
+
+  // Explicit row for the same flavour+endpoint: the detected duplicate is dropped.
+  const explicitConfig = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc'),
+    quotaProviders: [{ id: 'mine', flavor: 'sub2api', baseUrl: server.base, apiKey: 'sk-explicit' }],
+    quotaAutoDetect: true,
+  }))
+  const explicitCore = createCore({ ctx: fakeCtx({ services: { credentials } }), config: explicitConfig, log: { info() {}, warn() {}, error() {} } })
+  const explicitList = await createQuotaModule(explicitCore).methods['quota.list']({})
+  assert.ok(explicitList.providers.some((provider) => provider.id === 'mine'), 'the explicit row is served')
+  assert.equal(explicitList.providers.some((provider) => provider.id === 'auto-relay'), false, 'the detected duplicate is dropped')
+  assert.equal(explicitList.detection.detected >= 1, true, 'detection still reports what it saw')
+
+  // Switched off: no detection, no request at all.
+  const offConfig = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc-off'),
+    quotaProviders: [],
+    quotaAutoDetect: false,
+  }))
+  const callsBefore = server.calls.length
+  const offCore = createCore({ ctx: fakeCtx({ services: { credentials } }), config: offConfig, log: { info() {}, warn() {}, error() {} } })
+  const offList = await createQuotaModule(offCore).methods['quota.list']({})
+  assert.equal(offList.available, false)
+  assert.equal(offList.detection.enabled, false)
+  assert.equal(server.calls.length, callsBefore, 'auto-detect off sends nothing')
+})
+
+test('quota detect: an unresolvable credential is a visible skip, not a silent drop', async (t) => {
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        relay:',
+    '          apiKeyEnv: MISSING_RELAY_KEY',
+    '          baseURL: https://relay.internal.example/v1',
+  ].join('\n'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const config = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc'),
+    quotaProviders: [],
+    quotaAutoDetect: true,
+  }))
+  const core = createCore({ ctx: fakeCtx({ services: {} }), config, log: { info() {}, warn() {}, error() {} } })
+  const listed = await createQuotaModule(core).methods['quota.list']({})
+  const skip = listed.detection.skipped.find((entry) => entry.name === 'relay')
+  assert.ok(skip, JSON.stringify(listed.detection))
+  assert.match(skip.reason, /MISSING_RELAY_KEY/)
+})
+
+test('config: quota baseUrl must be an absolute http(s) URL', () => {
+  const base = { enabled: true, storageDir: '/tmp/acc-quota-url' }
+  for (const bad of ['file:///etc/passwd', 'ftp://example.com', '/api/usage', 'not a url', 'gopher://x/y']) {
+    assert.throws(() => normalizeConfig({ ...base, quotaProviders: [{ id: 'x', flavor: 'deepseek', apiKey: 'k', baseUrl: bad }] }), /baseUrl/, bad)
+  }
+  const ok = normalizeConfig({ ...base, quotaProviders: [{ id: 'x', flavor: 'deepseek', apiKey: 'k', baseUrl: 'http://127.0.0.1:8080' }] })
+  assert.equal(ok.quotaProviders[0].baseUrl, 'http://127.0.0.1:8080')
 })

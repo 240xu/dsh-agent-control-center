@@ -45,6 +45,25 @@
     return unit('usage.unitMinute', Math.max(1, minute))
   }
 
+  /**
+   * One line about auto-detection: how many providers were found, and every
+   * endpoint it deliberately did not use, with the reason. Silence would read as
+   * "nothing was detected" even when providers were seen and refused.
+   */
+  function detectionLine(detection, t) {
+    const found = Number(detection.detected ?? 0)
+    const skipped = Array.isArray(detection.skipped) ? detection.skipped : []
+    const notes = Array.isArray(detection.notes) ? detection.notes : []
+    const parts = [t('usage.quotaDetectedLine', { count: String(found), skipped: String(skipped.length) })]
+    for (const entry of skipped.slice(0, 4)) parts.push(`${entry.name}：${entry.reason}`)
+    for (const note of notes.slice(0, 2)) parts.push(note)
+    return h(
+      'span',
+      { style: { fontSize: '11px', color: TOKENS.faint, display: 'flex', flexDirection: 'column', gap: '2px' } },
+      ...parts.map((part, index) => h('span', { key: `detect-${index}` }, part)),
+    )
+  }
+
   /** Balance text: money keeps its currency symbol, credits stay unitless. */
   function amountText(balance, t) {
     const amount = typeof balance.amount === 'number' && Number.isFinite(balance.amount) ? balance.amount : null
@@ -145,6 +164,7 @@
                     h('strong', { style: { fontSize: '13px', color: TOKENS.text } }, provider.label),
                     provider.plan ? h(C.Badge, { tone: 'neutral' }, provider.plan) : null,
                     provider.kind === 'balance' ? h(C.Badge, { tone: 'neutral' }, t('usage.quotaKindBalance')) : null,
+                    provider.detected === true ? h(C.Badge, { tone: 'info' }, t('usage.quotaDetected')) : null,
                     provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, t(`usage.quotaStatus.${provider.status}`)),
                   ),
                   provider.status === 'ok'
@@ -167,6 +187,9 @@
                     : null,
                 )),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
+                data.detection && data.detection.enabled === true
+                  ? detectionLine(data.detection, t)
+                  : null,
               ),
     )
   }
