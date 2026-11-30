@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.2 — 2026-11-30
+
+### Performance
+
+- Sessions activation also warms the full-text capability probe, so the first page load
+  no longer pays the search backend's cold call. Fail-soft: an absent service is not
+  probed (that would cache "not supported" for the probe lifetime), and a failed warm-up
+  leaves the cache cold.
+
 ## 0.10.1 — 2026-11-30
 
 ### Performance
