@@ -1,4 +1,4 @@
-# 订阅额度与账户余额（13 家提供方）
+# 订阅额度与账户余额（16 家提供方）
 
 > 页面：**Usage** 页里的「订阅额度窗口」块；方法：`quota.list` / `quota.summary` / `quota.catalog`；模块 id：`quota`。
 
@@ -23,8 +23,13 @@
 | `moonshot` | Moonshot / Kimi API | 余额 | `GET {base}/v1/users/me/balance`（国内 `api.moonshot.cn`，国际 `api.moonshot.ai`） | `MOONSHOT_API_KEY` / `MOONSHOTAI_API_KEY` / `KIMI_API_KEY` | OpenUsage、dsh-quota-monitor |
 | `xai` | xAI / Grok | 余额 | `GET {base}/api-key` | `XAI_API_KEY` | OpenUsage |
 | `xiaomi-mimo` | 小米 MiMo | 余额 | `GET {base}/v1/platform/balance`（`tp-` 开头的套餐密钥走 `/v1/platform/token_plan`） | `XIAOMI_API_KEY` / `MIMO_API_KEY` | dsh-quota-monitor |
+| `opendesign-vela` | **OpenDesign（本地 daemon / Vela 订阅）** | 窗口+余额 | portal `GET /api/mcp/install-info` → daemon → `GET /api/integrations/vela/status`、`/api/workspace/directory`、`/api/workspace/billing?scope=workspace&workspaceId=…` | **不需要凭据**（本机 daemon 只读） | OpenDesign 0.27.2 daemon 路由实测 |
+| `sub2api` | **Sub2API 中转站** | 窗口+余额 | `GET {base}/v1/usage`（钱包、Key 额度、`rate_limits[]` 的 5h/1d/7d 窗口，一次拿全） | `SUB2API_API_KEY`（sk- Key） | sub2api `handler/gateway_handler.go` |
+| `new-api` | **New-API / One-API 家族中转站** | 余额 | `GET {base}/api/user/self` → `data.quota`（剩余）/`data.used_quota`（已用），单位 = `quota_per_unit`（默认 500000/USD） | 站点**访问令牌**（sk- Key 会被拒） | new-api `router/api-router.go`、`controller/user.go` |
 
 `quota.catalog` 会把这张表（不含凭据值）直接返回给页面，所以前端不需要硬编码厂家名单。
+
+> **OpenDesign 是本机唯一免凭据的一家**：`baseUrl` 默认 `http://127.0.0.1:7457`（portal），端口里的 daemon 地址由 `install-info` 动态发现，所以 OpenDesign 升级换端口也不用改配置。它给的是 Vela 订阅的 `designPlanWindows`（5 小时 / 每周的 `remainingCredits`/`limitCredits`）和 `balanceUsd`；**积分不是美元**（10000 credits = $1），页面只把 `balanceUsd` 当钱显示，积分数量放在备注里。
 
 > 说明：只有 OpenRouter / DeepSeek / Moonshot / xAI / 智谱 的端点是**公开文档**里的；其余是各家客户端内部接口（网页控制台或 CLI 用的那个），随时可能变。因此解析失败一律返回 `invalid_response`，不会猜一个百分比。
 
@@ -61,11 +66,15 @@
 
 ## 界面
 
+![Usage 页的 OpenDesign 额度（真实本机 daemon）](assets/usage-quota-opendesign.png)
+
+*0.10.0 实测：OpenDesign 真实数据（`go` 计划、$1 余额、5 小时窗口 25%、每周 67.9%）；同块的 Claude / OpenRouter 分别因为未登录和没配 key 显示 `Not signed in` 并给出原因。*
+
 ![Usage 页的多提供方额度块](assets/usage-quota-all.png)
 
 *0.9.0 实测截图（mock 数据）：同一块里同时显示窗口型（Claude / Command Code / OpenCode Go / Copilot）与余额型（OpenRouter / DeepSeek / Moonshot / xAI），每行带重置倒计时与已用/总量。*
 
-## 实测（隔离 profile `accverify`，0.9.0）
+## 实测（隔离 profile `accverify`）
 
 用本地 mock 端点起了一套「十家提供方」的假响应，走真实 HTTP、真实凭据文件读取、真实浏览器：
 
@@ -82,7 +91,19 @@
 | Moonshot | 余额 `¥88.5`（含代金券） |
 | xAI | 余额 `$7.5`（已用 2.5 / 总额 10） |
 
-`quota.list` 一次调用 10/10 成功、0 失败、0 凭据泄漏；浏览器块渲染全部通过、0 console error。单元测试 20 条覆盖 13 家的 URL/方法/鉴权头/字段映射、401/429/500、缓存与负缓存、配置校验。
+`quota.list` 一次调用 10/10 成功、0 失败、0 凭据泄漏；浏览器块渲染全部通过、0 console error。单元测试 32 条覆盖 16 家的 URL/方法/鉴权头/字段映射、401/429/500、缓存与负缓存、配置校验，以及代理隧道（CONNECT 请求行 + 真实 HTTPS 穿越）。
+
+**OpenDesign 真实环境验证（2026-11-30，本机 daemon）**：
+
+| 项 | 值 |
+|---|---|
+| 状态 | `ok`（无需凭据） |
+| 订阅 | `go` |
+| 余额 | `$1.00`（10000 积分） |
+| 5 小时窗口 | 已用 25%（剩余 37520 / 50000） |
+| 每周窗口 | 已用 67.9%（剩余 48153 / 150000） |
+
+同一次调用里未登录的 Claude / 未配 key 的 OpenRouter 分别返回 `unauthenticated` 并给出它找过的文件路径与变量名 —— 降级是可见的，不是 0。
 
 ## 已知未实现
 

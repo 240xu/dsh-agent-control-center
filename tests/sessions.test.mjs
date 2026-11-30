@@ -213,10 +213,15 @@ function fakeAgents(statuses = {}) {
  */
 function buildCore(options) {
   const ctx = fakeCtx({ services: options.services ?? {} })
-  const config = normalizeConfig(testConfig({ storageDir: path.join(options.home, 'acc') }))
+  const config = normalizeConfig(testConfig({ storageDir: path.join(options.home, 'acc'), ...(options.config ?? {}) }))
   const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
   core.version = '0.0.0-test'
   return core
+}
+
+/** @param {number} ms @returns {Promise<void>} */
+function delay(ms) {
+  return new Promise((resolve) => { setTimeout(resolve, ms) })
 }
 
 /* -------------------------------------------------------------------------- */
@@ -231,10 +236,11 @@ test('sessions.list: real rows from query + workspace + agents + persistence', a
     record('a3', { headerOverrides: { cwd: '/work/one' } }),
     record('a4', { headerOverrides: { origin: 'subagent', parentSession: 'a1', delegationDepth: 1 } }),
   ]
+  const query = fakeSessionQuery({ records, titles: { a2: { title: '折叠标题', updatedAt: T0 + 2000 } } })
   const core = buildCore({
     home,
     services: {
-      sessionQuery: fakeSessionQuery({ records, titles: { a2: { title: '折叠标题', updatedAt: T0 + 2000 } } }),
+      sessionQuery: query,
       sessionProjectionCache: fakeProjectionCache({ a1: '阿尔法会话', a3: '无归属会话' }, { a1: T0 + 3000, a3: T0 + 1000 }),
       sessionPersistence: fakePersistence({ a1: { sizeBytes: 2048 }, a2: { sizeBytes: 512 }, a4: { sizeBytes: 64 } }),
       workspaceRegistry: fakeWorkspaceRegistry({
@@ -248,7 +254,7 @@ test('sessions.list: real rows from query + workspace + agents + persistence', a
 
   assert.equal(data.available, true)
   assert.equal(data.total, 4)
-  assert.deepEqual(data.items.map((row) => row.id), ['a1', 'a2', 'a3', 'a4'])
+  assert.deepEqual(data.items.map((row) => row.id).sort(), ['a1', 'a2', 'a3', 'a4'])
 
   const a1 = data.items[0]
   assert.equal(a1.title, '阿尔法会话')
@@ -262,7 +268,23 @@ test('sessions.list: real rows from query + workspace + agents + persistence', a
   assert.equal(a1.archived, false)
   assert.equal(a1.isCurrent, false)
 
-  const a2 = data.items[1]
+  // a2's title exists only in its log: a plain listing never waits on that read,
+  // so the first response reports it as unknown and the background fold fills it
+  // for the next listing (a `refresh` or the next page view).
+  const firstA2 = data.items.find((row) => row.id === 'a2')
+  assert.equal(firstA2.title, null)
+  assert.equal(firstA2.titleAvailable, false)
+  assert.equal(firstA2.updatedAtSource, 'created')
+  assert.equal(firstA2.updatedAt, T0)
+  assert.equal(data.search.titleIndex.covered, 2)
+  assert.equal(data.search.titleIndex.total, 4)
+  assert.equal(data.search.titleIndex.complete, false)
+
+  const foldDeadline = Date.now() + 2000
+  while (query.titleCalls.length === 0 && Date.now() < foldDeadline) await delay(5)
+  const folded = await module.methods['sessions.list']({ currentSessionId: 'a2' })
+  assert.deepEqual(folded.items.map((row) => row.id), ['a1', 'a2', 'a3', 'a4'])
+  const a2 = folded.items[1]
   assert.equal(a2.title, '折叠标题')
   assert.equal(a2.updatedAtSource, 'title')
   assert.equal(a2.updatedAt, T0 + 2000)
@@ -270,11 +292,11 @@ test('sessions.list: real rows from query + workspace + agents + persistence', a
   assert.equal(a2.running, 'idle')
   assert.equal(a2.isCurrent, true)
 
-  const a3 = data.items[2]
+  const a3 = folded.items[2]
   assert.equal(a3.updatedAtSource, 'last-prompt')
   assert.equal(a3.running, 'not-live')
 
-  const a4 = data.items[3]
+  const a4 = folded.items[3]
   assert.equal(a4.origin, 'subagent')
   assert.equal(a4.parentSessionId, 'a1')
   assert.equal(a4.delegationDepth, 1)
@@ -290,9 +312,8 @@ test('sessions.list: real rows from query + workspace + agents + persistence', a
   assert.equal(data.search.mode, 'title-id')
   assert.equal(data.search.fulltext.available, false)
   assert.match(data.search.fulltext.reason, /禁用/)
-  assert.equal(data.search.titleIndex.covered, 3)
-  assert.equal(data.search.titleIndex.total, 4)
-  assert.equal(data.search.titleIndex.complete, false, 'a4 has no title anywhere, so coverage is partial')
+  assert.equal(folded.search.titleIndex.covered, 3)
+  assert.equal(folded.search.titleIndex.complete, false, 'a4 has no title anywhere, so coverage is partial')
   assert.equal(data.truncated, false)
   assert.equal(data.hasMore, false)
 })
@@ -436,6 +457,218 @@ test('sessions.list: 520 sessions page in bounded slices', async (t) => {
   assert.equal(last.hasMore, false)
   assert.equal(last.items.at(-1).id, 'bulk-0519')
   assert.ok(Date.now() - started < 5000, 'paging 520 sessions must stay interactive')
+})
+
+/* -------------------------------------------------------------------------- */
+/* Corpus snapshot cache                                                      */
+/* -------------------------------------------------------------------------- */
+
+test('sessions.list: one corpus scan is reused, invalidated by a write, and forced by refresh', async (t) => {
+  const home = await makeTempHome(t)
+  const records = [record('a1'), record('a2')]
+  const query = fakeSessionQuery({ records })
+  const core = buildCore({
+    home,
+    services: { sessionQuery: query, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  })
+  const module = createSessionsModule(core)
+
+  const first = await module.methods['sessions.list']({})
+  assert.equal(first.cached, false, 'the first listing reads the host')
+  assert.equal(query.listCalls, 1)
+
+  const second = await module.methods['sessions.list']({ page: 2, limit: 1 })
+  assert.equal(second.cached, true, 'a listing inside the snapshot lifetime reuses it')
+  assert.equal(typeof second.cacheAgeMs, 'number')
+  assert.equal(query.listCalls, 1, 'the host corpus is read once inside the snapshot lifetime')
+
+  const forced = await module.methods['sessions.list']({ refresh: true })
+  assert.equal(forced.cached, false)
+  assert.equal(query.listCalls, 2, 'refresh re-reads the host')
+
+  // A write through this module invalidates the snapshot instead of letting the
+  // next listing serve state that predates it.
+  const archived = await module.methods['sessions.archive']({ ids: ['a1'] }, { perm: { authenticated: true } })
+  assert.equal(archived.changed, 1)
+  const after = await module.methods['sessions.list']({ archived: true })
+  assert.equal(query.listCalls, 3, 'a successful archive write drops the snapshot')
+  assert.deepEqual(after.items.map((row) => row.id), ['a1'])
+  assert.equal(after.items[0].archived, true)
+})
+
+test('sessions.list: the snapshot lifetime follows config.cacheTtlMs', async (t) => {
+  // 0 disables reuse: every listing re-reads the host.
+  const disabledHome = await makeTempHome(t)
+  const disabledQuery = fakeSessionQuery({ records: [record('d1')] })
+  const disabled = createSessionsModule(buildCore({
+    home: disabledHome,
+    config: { cacheTtlMs: 0 },
+    services: { sessionQuery: disabledQuery, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  }))
+  await disabled.methods['sessions.list']({})
+  await disabled.methods['sessions.list']({})
+  assert.equal(disabledQuery.listCalls, 2, 'cacheTtlMs:0 must not store a snapshot')
+
+  // A short lifetime expires on its own.
+  const shortHome = await makeTempHome(t)
+  const shortQuery = fakeSessionQuery({ records: [record('s1')] })
+  const short = createSessionsModule(buildCore({
+    home: shortHome,
+    config: { cacheTtlMs: 1 },
+    services: { sessionQuery: shortQuery, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  }))
+  const first = await short.methods['sessions.list']({})
+  assert.equal(first.cached, false)
+  await delay(5)
+  const expired = await short.methods['sessions.list']({})
+  assert.equal(expired.cached, false)
+  assert.equal(shortQuery.listCalls, 2, 'an expired snapshot is re-read, never served as fresh')
+})
+
+test('sessions.summary: a page that reads summary and list pays for one corpus scan', async (t) => {
+  const home = await makeTempHome(t)
+  const query = fakeSessionQuery({ records: [record('a1'), record('a2')] })
+  const core = buildCore({
+    home,
+    services: {
+      sessionQuery: query,
+      sessionProjectionCache: fakeProjectionCache({ a1: '标题一' }),
+      workspaceRegistry: fakeWorkspaceRegistry(),
+      agents: fakeAgents({}),
+    },
+  })
+  const module = createSessionsModule(core)
+  const [summary, list] = await Promise.all([
+    module.methods['sessions.summary'](),
+    module.methods['sessions.list']({}),
+  ])
+  assert.equal(summary.counts.total, 2)
+  assert.equal(list.total, 2)
+  assert.equal(query.listCalls, 1, 'concurrent summary + list share the in-flight corpus scan')
+})
+
+/* -------------------------------------------------------------------------- */
+/* Fold budget and unavailable-path null semantics                            */
+/* -------------------------------------------------------------------------- */
+
+test('sessions.list: a title the fold cannot prove stays null, never a placeholder', async (t) => {
+  const home = await makeTempHome(t)
+  const records = [record('untitled', { headerOverrides: { createdAt: T0 } })]
+  const core = buildCore({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({ records }),
+      sessionProjectionCache: fakeProjectionCache(),
+      workspaceRegistry: fakeWorkspaceRegistry(),
+      agents: fakeAgents({}),
+    },
+  })
+  const module = createSessionsModule(core)
+  const data = await module.methods['sessions.list']({})
+  const row = data.items[0]
+  // The host answered "no title event": the field stays null, and recency is the
+  // creation time rather than a fabricated zero.
+  assert.equal(row.title, null)
+  assert.equal(row.titleAvailable, false)
+  assert.equal(row.updatedAtSource, 'created')
+  assert.equal(row.updatedAt, T0)
+  assert.equal(data.search.titleIndex.covered, 0)
+  assert.equal(data.search.titleIndex.complete, false)
+
+  // A host that refuses the title read degrades the same way and never fails the listing.
+  const failingHome = await makeTempHome(t)
+  const failing = fakeSessionQuery({ records: [record('refused', { headerOverrides: { createdAt: T0 } })] })
+  failing.readTitleSnapshots = async () => { throw new Error('title read refused') }
+  const degraded = createSessionsModule(buildCore({
+    home: failingHome,
+    services: { sessionQuery: failing, sessionProjectionCache: fakeProjectionCache(), workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  }))
+  const degradedData = await degraded.methods['sessions.list']({})
+  assert.equal(degradedData.items[0].title, null)
+  assert.equal(degradedData.items[0].titleAvailable, false)
+  assert.equal(degradedData.items[0].updatedAt, T0)
+
+  // No title-fold capability at all is also "unknown", not "untitled".
+  const bareHome = await makeTempHome(t)
+  const bare = fakeSessionQuery({ records: [record('bare', { headerOverrides: { createdAt: T0 } })] })
+  delete bare.readTitleSnapshots
+  const bareModule = createSessionsModule(buildCore({
+    home: bareHome,
+    services: { sessionQuery: bare, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  }))
+  const bareData = await bareModule.methods['sessions.list']({})
+  assert.equal(bareData.items[0].title, null)
+  assert.equal(bareData.items[0].titleAvailable, false)
+})
+
+test('sessions.list: a plain listing never waits on title reads, and the background fill is capped', async (t) => {
+  const home = await makeTempHome(t)
+  const records = Array.from({ length: 40 }, (_, index) => record(`b${String(index).padStart(2, '0')}`))
+  /** @type {Record<string, { title: string }>} */
+  const titles = {}
+  for (const entry of records) titles[entry.header.id] = { title: `标题 ${entry.header.id}` }
+  const query = fakeSessionQuery({ records, titles })
+  // A real fold reads stored logs; the delay keeps the background pass from
+  // finishing before the response is assembled, which is what a real corpus does.
+  const readTitleSnapshots = query.readTitleSnapshots
+  query.readTitleSnapshots = async (ids) => {
+    await delay(20)
+    return readTitleSnapshots(ids)
+  }
+  const core = buildCore({
+    home,
+    services: { sessionQuery: query, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  })
+  const module = createSessionsModule(core)
+
+  const started = Date.now()
+  const first = await module.methods['sessions.list']({ limit: 50 })
+  assert.ok(Date.now() - started < 100, 'the listing must not wait for the title fold')
+  // Every title exists only in its log, so a plain listing reports them unknown
+  // and keeps null, never an empty string or a zero timestamp.
+  assert.equal(first.search.titleIndex.covered, 0)
+  assert.equal(first.search.titleIndex.complete, false)
+  assert.equal(first.items.length, 40)
+  for (const row of first.items) {
+    assert.equal(row.title, null)
+    assert.equal(row.titleAvailable, false)
+    assert.equal(row.updatedAtSource, 'created')
+    assert.equal(row.updatedAt, T0)
+  }
+
+  // The background fill is capped by TITLE_FOLD_BACKGROUND_MAX (20): the next
+  // listing sees those titles, the remaining twenty stay null until a later pass.
+  const deadline = Date.now() + 3000
+  let second = await module.methods['sessions.list']({ limit: 50 })
+  while (second.search.titleIndex.covered === 0 && Date.now() < deadline) {
+    await delay(5)
+    second = await module.methods['sessions.list']({ limit: 50 })
+  }
+  assert.equal(second.search.titleIndex.covered, 20, 'the background pass folds one bounded batch')
+  assert.equal(second.search.titleIndex.complete, false)
+  assert.equal(second.items.filter((row) => row.title === null).length, 20)
+  for (const row of second.items.filter((entry) => entry.title === null)) {
+    assert.equal(row.titleAvailable, false)
+    assert.equal(row.updatedAt, T0)
+  }
+})
+
+test('sessions.detail: a session created after the snapshot is found by re-reading, not a 404', async (t) => {
+  const home = await makeTempHome(t)
+  const records = [record('old')]
+  const query = fakeSessionQuery({ records })
+  const core = buildCore({
+    home,
+    services: { sessionQuery: query, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+  })
+  const module = createSessionsModule(core)
+  await module.methods['sessions.list']({})
+  assert.equal(query.listCalls, 1)
+
+  records.push(record('brand-new'))
+  const detail = await module.methods['sessions.detail']({ sessionId: 'brand-new' })
+  assert.equal(detail.session.id, 'brand-new')
+  assert.equal(query.listCalls, 2, 'an unknown id forces one re-read before 404')
 })
 
 /* -------------------------------------------------------------------------- */

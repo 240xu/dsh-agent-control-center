@@ -751,3 +751,25 @@ test('paths: profiles/node_modules is readable, profile files and secrets are no
     (error) => error.code === 'forbidden',
   )
 })
+
+test('store.audit: rotation keeps the previous generation instead of erasing history', async (t) => {
+  const home = await makeTempHome(t)
+  const root = path.join(home, 'acc')
+  const store = createStore({ root })
+  // Seed the audit file directly past the 4 MiB cap: rotation is about what
+  // happens to an already-large file, not about how slowly it grew.
+  await mkdir(root, { recursive: true })
+  const auditPath = path.join(root, 'audit.jsonl')
+  const seeded = `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', op: 'probe', result: 'ok', detail: 'x'.repeat(200) })}\n`
+  await writeFile(auditPath, seeded.repeat(21000))
+  const before = await stat(auditPath)
+  assert.ok(before.size > 4 * 1024 * 1024)
+
+  await store.audit({ op: 'after-rotation', target: '/tmp/last', result: 'ok' })
+  const current = await readFile(auditPath, 'utf8')
+  const rotated = await readFile(`${auditPath}.1`, 'utf8')
+  assert.match(current, /after-rotation/, 'the new record lands in the live file')
+  assert.equal(current.trim().split('\n').length, 1, 'the live file restarts after rotation')
+  assert.ok(rotated.length > 4 * 1024 * 1024, 'the previous generation survives intact')
+  assert.match(rotated, /"op":"probe"/, 'the rotated file holds the earlier audit trail')
+})

@@ -9,13 +9,15 @@
  * URL path, method, auth header and response mapping. Nothing reaches a provider.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
+import { Socket } from 'node:net'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import createQuotaModule from '../lib/modules/m-quota.js'
 import { CATALOG, QUOTA_FLAVORS, classifyFailure, requestFor, resolveCredential } from '../lib/core/quota.js'
+import { connectOptionsFor, connectViaProxy, getJson } from '../lib/core/quota-http.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /**
@@ -83,7 +85,7 @@ function clearEnv(env) {
 /* -------------------------------------------------------------------------- */
 
 test('quota catalog: thirteen flavours, each with a source and a parser', () => {
-  assert.equal(QUOTA_FLAVORS.length, 13)
+  assert.equal(QUOTA_FLAVORS.length, 16)
   for (const flavor of QUOTA_FLAVORS) {
     const spec = CATALOG[flavor]
     assert.equal(typeof spec.label, 'string', `${flavor}: label`)
@@ -437,7 +439,7 @@ test('quota.list: without configured providers nothing is requested', async (t) 
   assert.match(listed.hint, /anthropic-oauth/)
   assert.deepEqual(server.calls, [])
   const catalog = await methods['quota.catalog']({})
-  assert.equal(catalog.flavors.length, 13)
+  assert.equal(catalog.flavors.length, 16)
 })
 
 test('quota.list: a disabled entry is skipped without becoming a problem', async (t) => {
@@ -482,4 +484,301 @@ test('classifyFailure: status codes map to the documented vocabulary', () => {
   assert.equal(classifyFailure(503).code, 'provider_error')
   assert.equal(classifyFailure(418).code, 'request_failed')
   assert.equal(classifyFailure(429, { 'retry-after': '120' }).retryAfterSeconds, 120)
+})
+
+/* -------------------------------------------------------------------------- */
+/* Outbound transport                                                         */
+/* -------------------------------------------------------------------------- */
+
+test('quota transport: CONNECT uses the authority form, not a placeholder path', () => {
+  // Regression: `path` used to be a literal placeholder, so every proxy received
+  // `CONNECT ignored HTTP/1.1` and refused the tunnel.
+  const options = connectOptionsFor('https://api.example.com/v1/x', 'http://proxy.local:8080', 5000)
+  assert.equal(options.ok, true)
+  assert.equal(options.value.path, 'api.example.com:443')
+  assert.equal(options.value.host, 'proxy.local')
+  assert.equal(options.value.port, 8080)
+  assert.equal(options.value.headers.Host, 'api.example.com:443')
+  assert.equal(options.value.agent, false)
+
+  const withPort = connectOptionsFor('https://api.example.com:8443/x', 'http://proxy.local:3128', 5000)
+  assert.equal(withPort.value.path, 'api.example.com:8443')
+
+  const authenticated = connectOptionsFor('https://a.example.com/x', 'http://u:p@proxy.local:8080', 5000)
+  assert.equal(authenticated.value.headers['Proxy-Authorization'], `Basic ${Buffer.from('u:p').toString('base64')}`)
+
+  const badProxy = connectOptionsFor('https://a.example.com/x', 'socks5://proxy.local:1080', 5000)
+  assert.equal(badProxy.ok, false)
+  assert.match(badProxy.detail, /不受支持/)
+})
+
+test('quota transport: a configured proxy is used for plain HTTP and POSTs carry Content-Length', async (t) => {
+  const seen = []
+  const target = await startServer(t, {
+    '/plain': () => ({ body: { via: 'target' } }),
+    '/post': () => ({ body: { ok: true } }),
+  })
+  const proxy = createServer((request, response) => {
+    seen.push({ url: request.url, method: request.method, host: request.headers.host, length: request.headers['content-length'] })
+    // Absolute-URI proxy: forward to the real target and relay the answer.
+    const upstream = httpRequest(
+      { host: '127.0.0.1', port: new URL(target.base).port, path: new URL(request.url).pathname, method: request.method, headers: request.headers },
+      (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers)
+        answer.pipe(response)
+      },
+    )
+    upstream.on('error', () => {
+      response.writeHead(502)
+      response.end()
+    })
+    request.pipe(upstream)
+  })
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  t.after(() => proxy.close())
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`
+
+  const plain = await getJson(`${target.base}/plain`, { proxy: { http: proxyUrl } })
+  assert.equal(plain.status, 200)
+  assert.equal(JSON.parse(plain.body).via, 'target')
+  assert.equal(seen[0].url, `${target.base}/plain`, 'the proxy receives the absolute URI')
+  assert.equal(seen[0].host, new URL(target.base).host)
+
+  await getJson(`${target.base}/post`, { method: 'POST', body: '{"a":1}', proxy: { http: proxyUrl } })
+  assert.equal(seen[1].method, 'POST')
+  assert.equal(seen[1].length, '7')
+})
+
+test('quota.list: a configuration edit invalidates the cache immediately', async (t) => {
+  const a = await startServer(t, { '/api/v1/credits': () => ({ body: { data: { total_credits: 10, total_usage: 1 } } }) })
+  const b = await startServer(t, { '/api/v1/credits': () => ({ body: { data: { total_credits: 99, total_usage: 9 } } }) })
+  const home = await makeTempHome(t)
+  const configA = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc'),
+    quotaProviders: [{ id: 'or', flavor: 'openrouter', baseUrl: a.base, apiKey: 'k' }],
+    quotaCacheSeconds: 600,
+  }))
+  const coreA = createCore({ ctx: fakeCtx({ services: {} }), config: configA, log: { info() {}, warn() {}, error() {} } })
+  const moduleA = createQuotaModule(coreA)
+  assert.equal((await moduleA.methods['quota.list']({})).providers[0].balance.amount, 9)
+
+  // Same provider id, different endpoint: the cached answer must not survive.
+  const configB = normalizeConfig(testConfig({
+    storageDir: path.join(home, 'acc'),
+    quotaProviders: [{ id: 'or', flavor: 'openrouter', baseUrl: b.base, apiKey: 'k' }],
+    quotaCacheSeconds: 600,
+  }))
+  const coreB = createCore({ ctx: fakeCtx({ services: {} }), config: configB, log: { info() {}, warn() {}, error() {} } })
+  const moduleB = createQuotaModule(coreB)
+  assert.equal((await moduleB.methods['quota.list']({})).providers[0].balance.amount, 90)
+})
+
+test('quota transport: a real CONNECT tunnel opens and the tunneled socket is usable', async (t) => {
+  // End-to-end regression for the placeholder request line: the proxy now sees
+  // `CONNECT host:443 HTTP/1.1` and the returned socket can carry bytes.
+  const seen = []
+  const proxy = createServer()
+  proxy.on('connect', (request, socket, head) => {
+    seen.push({ line: `${request.method} ${request.url}`, host: request.headers.host })
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    // Extra bytes the proxy already buffered must be delivered to the caller.
+    socket.write('HELLO')
+    if (head.length > 0) seen.push({ head: head.toString() })
+  })
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  t.after(() => proxy.close())
+  const socket = await connectViaProxy('https://example.com/v1/x', `http://127.0.0.1:${proxy.address().port}`, 3000)
+  t.after(() => socket.destroy())
+  assert.deepEqual(seen[0], { line: 'CONNECT example.com:443', host: 'example.com:443' })
+  const chunk = await new Promise((resolve) => socket.once('data', (data) => resolve(data.toString())))
+  assert.equal(chunk, 'HELLO', 'bytes sent with the 200 response reach the caller')
+})
+
+test('quota transport: an https endpoint through a CONNECT proxy reaches the server', async (t) => {
+  // The bug this covers: `quotaProxy` was accepted by config but every https probe
+  // failed, because the tunnel request line was a placeholder and a dangling
+  // reference threw before the request was even sent.
+  const { createServer: createTlsServer } = await import('node:https')
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtemp, readFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-tls-'))
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+    '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' })
+  const tls = createTlsServer({ key: await readFile(path.join(dir, 'key.pem')), cert: await readFile(path.join(dir, 'cert.pem')) }, (request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ tunneled: true, path: request.url }))
+  })
+  await new Promise((resolve) => tls.listen(0, '127.0.0.1', resolve))
+  t.after(() => tls.close())
+  const tlsPort = tls.address().port
+  const connectLines = []
+  const proxy = createServer()
+  proxy.on('connect', (request, socket) => {
+    connectLines.push(request.url)
+    const upstream = new Socket()
+    upstream.connect(tlsPort, '127.0.0.1', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      socket.pipe(upstream).pipe(socket)
+    })
+    upstream.on('error', () => socket.destroy())
+  })
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  t.after(() => proxy.close())
+  // A self-signed certificate is the point here: the tunnel, not the CA chain, is
+  // under test, so trust is disabled for this local host only.
+  const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous
+  })
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`
+  // A single configured URL is used for every scheme (see proxyFor).
+  const answer = await getJson(`https://127.0.0.1:${tlsPort}/probe?x=1`, { proxy: { http: proxyUrl } })
+  assert.equal(answer.status, 200)
+  assert.deepEqual(JSON.parse(answer.body), { tunneled: true, path: '/probe?x=1' })
+  assert.deepEqual(connectLines, [`127.0.0.1:${tlsPort}`])
+})
+
+test('quota.list: OpenDesign reads its daemon and maps design-plan windows', async (t) => {
+  const daemon = await startServer(t, {
+    '/api/integrations/vela/status': () => ({
+      body: { loggedIn: true, profile: 'prod', account: { plan: 'go', balanceUsd: '1.0000' } },
+    }),
+    '/api/workspace/directory': () => ({ body: { items: [{ isDefault: true, workspaceId: 'ws-1' }], activeWorkspaceId: 'ws-1' } }),
+    '/api/workspace/billing?scope=workspace&workspaceId=ws-1': () => ({
+      body: {
+        summary: { membershipTier: 'go', totalAvailableCredits: 10000, balanceUsd: '1.0000', subscriptionStatus: 'active' },
+        workspaceSnapshot: {
+          designPlanWindows: [
+            { kind: '5h', windowStart: '2026-11-30T04:45:31.000Z', resetsAt: '2026-11-30T09:45:31.000Z', remainingCredits: '37520', limitCredits: '50000' },
+            { kind: '7d', windowStart: '2026-11-29T03:45:31.000Z', resetsAt: '2026-12-06T03:45:31.000Z', remainingCredits: '48153', limitCredits: '150000' },
+          ],
+        },
+      },
+    }),
+  })
+  // The portal advertises the daemon; a single base URL is all the config needs.
+  const portal = await startServer(t, {
+    '/api/mcp/install-info': () => ({ body: { daemonUrl: daemon.base } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'od', flavor: 'opendesign-vela', baseUrl: portal.base }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.plan, 'go')
+  assert.deepEqual(provider.windows.map((window) => window.key), ['five_hour', 'weekly'])
+  assert.equal(provider.windows[0].usedPercent, 25)
+  assert.equal(provider.windows[1].usedPercent, 67.9)
+  assert.equal(provider.balance.amount, 1)
+  assert.equal(provider.balance.currency, 'USD')
+  // No credential, and none invented: nothing is sent as Authorization.
+  for (const call of [...daemon.calls, ...portal.calls]) {
+    assert.equal(call.headers.authorization, undefined, 'the local daemon needs no token')
+  }
+  assert.equal(listed.ok, 1)
+})
+
+test('quota.list: OpenDesign reports a signed-out daemon as unauthenticated', async (t) => {
+  const daemon = await startServer(t, {
+    '/api/integrations/vela/status': () => ({ body: { loggedIn: false, account: null } }),
+    '/api/workspace/directory': () => ({ body: { activeWorkspaceId: 'ws-1' } }),
+    '/api/workspace/billing?scope=workspace&workspaceId=ws-1': () => ({ body: { summary: {}, workspaceSnapshot: null } }),
+  })
+  const portal = await startServer(t, { '/api/mcp/install-info': () => ({ body: { daemonUrl: daemon.base } }) })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'od', flavor: 'opendesign-vela', baseUrl: portal.base }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'unauthenticated')
+  assert.match(provider.detail, /未登录 Vela/)
+})
+
+test('quota.list: Sub2API returns wallet, key quota and rolling windows in one request', async (t) => {
+  const server = await startServer(t, {
+    '/v1/usage': () => ({
+      body: {
+        mode: 'quota_limited',
+        quota: { limit: 20, used: 4.5, remaining: 15.5, unit: 'USD' },
+        rate_limits: [{ window: '5h', used: 30, limit: 60, reset_at: '2026-11-30T18:00:00Z' }],
+        usage: { today: 1.25 },
+      },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'relay', flavor: 'sub2api', baseUrl: server.base, apiKey: 'sk-relay' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.balance.amount, 15.5)
+  assert.deepEqual(provider.windows.map((window) => window.key), ['key_quota', 'five_hour'])
+  assert.equal(provider.windows[0].usedPercent, 22.5)
+  assert.equal(provider.windows[1].usedPercent, 50)
+  assert.ok(provider.notes.some((note) => note.includes('今日用量')))
+})
+
+test('quota.list: Sub2API shared-group tiers skip a null cap instead of showing 0', async (t) => {
+  const server = await startServer(t, {
+    '/v1/usage': () => ({
+      body: {
+        mode: 'unrestricted',
+        subscription: { daily_limit_usd: 5, daily_usage_usd: 1, weekly_limit_usd: null, weekly_usage_usd: 2, monthly_limit_usd: 60, monthly_usage_usd: 6 },
+      },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'relay', flavor: 'sub2api', baseUrl: server.base, apiKey: 'sk-relay' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.deepEqual(provider.windows.map((window) => window.key), ['daily', 'monthly'])
+  assert.deepEqual(provider.windows.map((window) => window.usedPercent), [20, 10])
+})
+
+test('quota.list: Sub2API authentication errors are unauthenticated, not invalid_response', async (t) => {
+  const server = await startServer(t, {
+    '/v1/usage': () => ({ body: { error: { type: 'authentication_error', message: 'invalid key' } } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'relay', flavor: 'sub2api', baseUrl: server.base, apiKey: 'sk-bad' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'unauthenticated')
+})
+
+test('quota.list: New-API divides quota units and never treats quota as the total', async (t) => {
+  const server = await startServer(t, {
+    '/api/user/self': () => ({
+      body: { success: true, data: { username: 'someone', group: 'default', quota: 2500000, used_quota: 500000, quota_per_unit: 500000 } },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'np', flavor: 'new-api', baseUrl: server.base, apiKey: 'panel-token' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.balance.amount, 5)
+  assert.equal(provider.balance.used, 1)
+  assert.equal(provider.balance.limit, 6)
+  assert.equal(provider.balance.currency, 'USD')
+  assert.equal(provider.plan, 'default')
+})
+
+test('quota.list: New-API keeps native units when the site bills in another display type', async (t) => {
+  const server = await startServer(t, {
+    '/api/user/self': () => ({
+      body: { success: true, data: { quota: 12345, used_quota: 55, quota_per_unit: 500000, quota_display_type: 'CNY' } },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'np', flavor: 'new-api', baseUrl: server.base, apiKey: 'panel-token' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.balance.amount, 12345)
+  assert.equal(provider.balance.currency, 'native')
+  assert.ok(provider.notes.some((note) => note.includes('CNY')))
 })

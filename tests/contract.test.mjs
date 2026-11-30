@@ -511,7 +511,7 @@ test('registry: refresh() derives a state before probe() has run for an in-fligh
   // Poll for the record instead of sleeping: a fixed delay is flaky under load.
   for (let attempt = 0; attempt < 200 && registry.get('slow')?.module === undefined; attempt += 1) await sleep(5)
   assert.notEqual(registry.get('slow')?.module, undefined, 'the module is attached before init finishes')
-  const midInit = registry.refresh()[0]
+  const midInit = (await registry.refresh())[0]
   assert.equal(midInit.state, 'PARTIAL', 'refresh falls back to requires-only state before probe')
   assert.match(midInit.detail, /缺少能力：fs/)
 

@@ -14,6 +14,11 @@ import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const T0 = 1_795_000_000_000
 
+/** @param {number} ms @returns {Promise<void>} */
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 /** @param {string} type @param {number} seq @param {object} data @param {object} [extra] */
 function ev(type, seq, data, extra = {}) {
   return { type, seq, time: T0 + seq * 100, data, ...extra }
@@ -169,12 +174,62 @@ function fakeAgents(statusById) {
 /**
  * @param {string} home
  * @param {Record<string, unknown>} services
+ * @param {Record<string, unknown>} [configOverrides]
  */
-async function buildModule(home, services) {
+async function buildModule(home, services, configOverrides = {}) {
   const ctx = fakeCtx({ services })
-  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') }))
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), ...configOverrides }))
   const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
   return { core, module: createRecoveryModule(core) }
+}
+
+/** A fake `sessionQuery` that counts list/read calls and reports lease releases. */
+function countedSessionQuery(sessions, options = {}) {
+  const counts = { listSessions: 0, readSession: 0, observeSession: 0, dispose: 0, observeOptions: [] }
+  const base = fakeSessionQuery(sessions, options)
+  const byId = new Map(sessions.map((session) => [session.record.header.id, session]))
+  const service = {
+    async listSessions() {
+      counts.listSessions += 1
+      return base.listSessions()
+    },
+    async readSession(sessionId) {
+      counts.readSession += 1
+      return base.readSession(sessionId)
+    },
+  }
+  if (options.observe === true) {
+    service.observeSession = async (sessionId, observeOptions) => {
+      counts.observeSession += 1
+      counts.observeOptions.push(observeOptions)
+      const session = byId.get(sessionId)
+      return {
+        header: session.record.header,
+        events: session.events,
+        [Symbol.dispose]() {
+          counts.dispose += 1
+        },
+      }
+    }
+  }
+  return { service, counts }
+}
+
+/**
+ * Interrupted and completed sessions in one corpus. `interrupted` holds the
+ * indexes whose final turn was interrupted; every other index completed.
+ * @param {string} prefix
+ * @param {number} total
+ * @param {readonly number[]} interrupted
+ */
+function mixedSessions(prefix, total, interrupted) {
+  const interruptedSet = new Set(interrupted)
+  return Array.from({ length: total }, (_, index) => ({
+    record: sessionRecord(`${prefix}-${index}`),
+    events: interruptedSet.has(index)
+      ? [turnStart(0), userMessage(1, `中断 ${index}`), stepStart(2), stepEnd(3), turnEnd(4, 1, 'interrupted')]
+      : [turnStart(0), userMessage(1, `正常 ${index}`), stepStart(2), stepEnd(3), turnEnd(4, 1, 'completed')],
+  }))
 }
 
 /** @param {any[]} events */
@@ -611,4 +666,153 @@ test('recovery: the module source never calls a resident write or resume surface
   // The only host writes this module performs are audit appends to its own store.
   assert.ok(source.includes('core.storage.audit('))
   assert.ok(source.includes("service('sessionQuery')"))
+})
+
+/* -------------------------------------------------------------------------- */
+/* Read surface, parallel reads and the summary seed                          */
+/* -------------------------------------------------------------------------- */
+
+test('recovery: observeSession is the preferred read surface and its lease is released', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = mixedSessions('s-observe', 3, [1])
+  const { service, counts } = countedSessionQuery(sessions, { observe: true })
+  const { module } = await buildModule(home, { sessionQuery: service })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.available, true)
+  assert.equal(result.capabilities.scan.method, 'observeSession')
+  assert.equal(result.capabilities.scan.detail, '')
+  assert.equal(counts.observeSession, 3)
+  assert.deepEqual(counts.observeOptions[0], { projectionMode: 'none' })
+  assert.equal(counts.dispose, 3, 'every observation lease must be released')
+  assert.equal(counts.readSession, 0, 'the cheaper read surface must win when the host offers it')
+  assert.equal(result.candidateCount, 1)
+  const candidate = result.candidates[0]
+  assert.equal(candidate.sessionId, 's-observe-1')
+  assert.equal(candidate.confidence, 'high')
+  assert.equal(candidate.recommendation, 'continue-in-native-ui')
+  assert.deepEqual(candidate.signals, ['turn-interrupted'])
+  assert.equal(candidate.lastTurnEndReason, 'interrupted')
+  assert.equal(candidate.lastUserMessage.text, '中断 1')
+  assert.equal(candidate.eventCount, 5)
+  assert.equal(result.eventsRead, 15)
+})
+
+test('recovery: parallel body reads preserve corpus order and match a sequential scan', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = mixedSessions('s-par', 12, [0, 3, 6, 9])
+  const byId = new Map(sessions.map((session) => [session.record.header.id, session]))
+  let inFlight = 0
+  let maxInFlight = 0
+  const parallel = {
+    async listSessions() {
+      return sessions.map((session) => session.record)
+    },
+    async readSession() {
+      throw new Error('readSession must not be used when observeSession exists')
+    },
+    async observeSession(sessionId) {
+      const session = byId.get(sessionId)
+      const rank = sessions.indexOf(session)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      // Later corpus positions resolve first, so completion order is reversed.
+      await delay((sessions.length - rank) * 2)
+      inFlight -= 1
+      return { header: session.record.header, events: session.events, [Symbol.dispose]() {} }
+    },
+  }
+  const { module } = await buildModule(home, { sessionQuery: parallel })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.capabilities.scan.method, 'observeSession')
+  assert.equal(result.scanned, 12)
+  assert.equal(result.eventsRead, 60)
+  assert.deepEqual(
+    result.candidates.map((candidate) => candidate.sessionId),
+    ['s-par-0', 's-par-3', 's-par-6', 's-par-9'],
+    'candidates must stay in corpus order however the reads complete',
+  )
+  assert.ok(maxInFlight > 1, `bodies must be read in parallel (observed ${maxInFlight})`)
+  assert.ok(maxInFlight <= 6, `parallel reads must stay bounded (observed ${maxInFlight})`)
+
+  // The same corpus read one log at a time yields the identical classification.
+  const sequential = await buildModule(home, { sessionQuery: fakeSessionQuery(sessions) })
+  const reference = await sequential.module.methods['recovery.scan']({})
+  assert.deepEqual(result.candidates, reference.candidates)
+  assert.deepEqual(result.active, reference.active)
+  assert.deepEqual(result.errors, reference.errors)
+  assert.equal(result.scanned, reference.scanned)
+  assert.equal(result.eventsRead, reference.eventsRead)
+  assert.equal(result.candidateCount, reference.candidateCount)
+  assert.equal(result.truncated, reference.truncated)
+})
+
+test('recovery: a wide scan seeds the summary counts and refresh still rescans', async (t) => {
+  const home = await makeTempHome(t)
+  // Interrupted sessions 0, 2, 5 and 7 are inside the summary slice; 10 and 11
+  // are outside it, so only the scan may count them.
+  const sessions = mixedSessions('s-seed', 12, [0, 2, 5, 7, 10, 11])
+  const { service, counts } = countedSessionQuery(sessions)
+  const { module } = await buildModule(home, { sessionQuery: service })
+  const scan = await module.methods['recovery.scan']({})
+  assert.equal(scan.scanned, 12)
+  assert.equal(scan.candidateCount, 6)
+  assert.equal(counts.readSession, 12)
+
+  const summary = await module.methods['recovery.summary']()
+  assert.equal(counts.readSession, 12, 'the seed must answer without reading the logs again')
+  assert.deepEqual(summary.candidates, { available: true, value: 4 })
+  assert.equal(summary.lastScan.limit, 10)
+  assert.equal(summary.lastScan.scanned, 10)
+  assert.equal(summary.lastScan.candidates, 4)
+  assert.equal(summary.lastScan.truncated, true)
+  assert.ok(module.caches.summarySeed.stats().hits >= 1)
+
+  await module.methods['recovery.summary']()
+  assert.equal(counts.readSession, 12, 'a repeated summary stays a cache hit')
+
+  const refreshed = await module.methods['recovery.summary']({ refresh: true })
+  assert.equal(counts.readSession, 22, 'refresh must run a real ten-session scan')
+  assert.deepEqual(refreshed.candidates, { available: true, value: 4 })
+  assert.equal(refreshed.lastScan.limit, 10)
+})
+
+test('recovery: a narrow scan never seeds the summary and an expired seed is rescanned', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = mixedSessions('s-narrow', 12, [0, 2, 5, 7])
+  // Fewer than ten sessions classified: the summary slice is not covered.
+  const narrow = countedSessionQuery(sessions)
+  const narrowModule = await buildModule(home, { sessionQuery: narrow.service })
+  await narrowModule.module.methods['recovery.scan']({ limit: 5 })
+  assert.equal(narrow.counts.readSession, 5)
+  const narrowSummary = await narrowModule.module.methods['recovery.summary']()
+  assert.equal(narrow.counts.readSession, 15, 'a narrow scan must not answer the summary')
+  assert.equal(narrowSummary.lastScan.limit, 10)
+  assert.deepEqual(narrowSummary.candidates, { available: true, value: 4 })
+
+  // With a short cache lifetime the seed expires, so the summary rescans.
+  const ttl = countedSessionQuery(mixedSessions('s-seed-ttl', 12, [0, 2, 5, 7]))
+  const { module } = await buildModule(home, { sessionQuery: ttl.service }, { cacheTtlMs: 25 })
+  await module.methods['recovery.scan']({})
+  assert.equal(ttl.counts.readSession, 12)
+  await delay(60)
+  const summary = await module.methods['recovery.summary']()
+  assert.equal(ttl.counts.readSession, 22, 'an expired seed must be replaced by a real scan')
+  assert.deepEqual(summary.candidates, { available: true, value: 4 })
+})
+
+test('recovery: a refreshed wide scan replaces the summary seed', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = mixedSessions('s-replace', 12, [0, 2, 5, 7])
+  const { service, counts } = countedSessionQuery(sessions)
+  const { module } = await buildModule(home, { sessionQuery: service })
+  await module.methods['recovery.scan']({})
+  assert.equal(counts.readSession, 12)
+  // The newest session's interrupted turn gets repaired and completed meanwhile.
+  sessions[0].events = [turnStart(0), userMessage(1, '已恢复'), stepStart(2), stepEnd(3), turnEnd(4, 1, 'completed')]
+  const refreshedScan = await module.methods['recovery.scan']({ refresh: true })
+  assert.equal(counts.readSession, 24, 'refresh must re-read the session logs')
+  assert.equal(refreshedScan.candidateCount, 3)
+  const summary = await module.methods['recovery.summary']()
+  assert.equal(counts.readSession, 24, 'the summary must take the refreshed counts, not re-read')
+  assert.deepEqual(summary.candidates, { available: true, value: 3 })
 })

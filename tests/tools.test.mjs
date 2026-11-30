@@ -113,6 +113,54 @@ function fakeSessionQuery(sessions) {
   }
 }
 
+/**
+ * A sessionQuery fake that also exposes the observation read path (host
+ * 0.2.3+) and counts every access. The events served by both reads are the same
+ * objects, so a scan through either path must fold to the same totals.
+ * @param {ReturnType<typeof sessionRecord>[]} sessions
+ * @param {{ observeThrows?: (id: string) => Error | undefined, exposeReadSession?: boolean }} [options]
+ */
+function observedSessionQuery(sessions, options = {}) {
+  const counters = { listSessions: 0, readSession: 0, observeSession: 0, disposed: 0 }
+  const eventsOf = (id) => {
+    const session = sessions.find((candidate) => candidate.id === id)
+    if (session === undefined) throw Object.assign(new Error(`missing session ${id}`), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+    return session.events
+  }
+  const service = {
+    async listSessions() {
+      counters.listSessions += 1
+      return sessions.map((session) => ({
+        header: { id: session.id, createdAt: NOW - 5000, isSeeded: false },
+        live: false,
+        persisted: true,
+      }))
+    },
+    async observeSession(id) {
+      counters.observeSession += 1
+      const failure = options.observeThrows?.(id)
+      if (failure !== undefined) throw failure
+      return {
+        source: 'prepared',
+        header: { id },
+        events: eventsOf(id),
+        [Symbol.dispose]: () => {
+          counters.disposed += 1
+        },
+      }
+    },
+    ...(options.exposeReadSession === false
+      ? {}
+      : {
+        async readSession(id) {
+          counters.readSession += 1
+          return { session: { id }, inheritedEventCount: 0, events: eventsOf(id) }
+        },
+      }),
+  }
+  return { service, counters }
+}
+
 /** @param {number} seq @param {number} time @param {string} callId @param {string} name */
 function callEvent(seq, time, callId, name) {
   return { type: 'tool/call', seq, time, data: { turn: 1, step: 1, callId, name, arguments: '{"query":"x"}' } }
@@ -662,4 +710,218 @@ test('tools.list: the registry view answers without reading sessions at all', as
   assert.equal(sessionReads, 0)
   assert.equal(result.history.available, false)
   assert.deepEqual(result.items.map((item) => item.name).sort(), ['bash', 'read'])
+})
+
+test('tools.list: a cold scan observes each session once and a reload observes none', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = [
+    sessionRecord('sess-a', [
+      callEvent(1, NOW - 2000, 'c1', 'read'),
+      resultEvent(2, NOW - 1900, 'c1', { isError: false }),
+    ]),
+    sessionRecord('sess-b', [
+      callEvent(3, NOW - 1800, 'c2', 'read'),
+      resultEvent(4, NOW - 1700, 'c2', { isError: true, error: { code: 'E_FAIL' } }),
+    ]),
+    sessionRecord('sess-c', [{ type: 'assistant/message', seq: 1, time: NOW - 1000, data: { message: {} } }]),
+  ]
+  const observed = observedSessionQuery(sessions)
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [{ id: 'sess-a', status: 'running', ctx: {} }] },
+      sessionQuery: observed.service,
+    },
+  })
+  const api = listMethod(core)
+  const result = await api.list({ days: 7 })
+  assert.equal(result.history.available, true)
+  assert.equal(result.history.scannedSessions, 3)
+  assert.equal(result.history.totals.calls, 2)
+  assert.equal(result.history.totals.failures, 1)
+  // The cold path reads each session exactly once, through the cheap observation
+  // surface, and releases every lease it takes.
+  assert.equal(observed.counters.listSessions, 1)
+  assert.equal(observed.counters.observeSession, 3)
+  assert.equal(observed.counters.readSession, 0)
+  assert.equal(observed.counters.disposed, 3)
+
+  const again = await api.list({ days: 7 })
+  assert.equal(again.cached, true)
+  assert.equal(observed.counters.listSessions, 1, 'a cache hit must not list sessions')
+  assert.equal(observed.counters.observeSession, 3, 'a cache hit must not observe sessions')
+})
+
+test('tools.list: the scan bound caps observations at maxSessions and reports truncation', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = Array.from({ length: 6 }, (_, index) => {
+    const base = NOW - (index + 1) * 60_000
+    return sessionRecord(`sess-${index}`, [
+      callEvent(1, base, `call-${index}`, 'read'),
+      resultEvent(2, base + 10, `call-${index}`, { isError: false }),
+    ])
+  })
+  const observed = observedSessionQuery(sessions)
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [] },
+      sessionQuery: observed.service,
+    },
+  })
+  const api = listMethod(core)
+  const result = await api.list({ maxSessions: 2 })
+  assert.equal(observed.counters.observeSession, 2, 'the scan may not read past maxSessions')
+  assert.equal(result.history.scannedSessions, 2)
+  assert.equal(result.history.truncated, true)
+  assert.ok(result.history.truncationReason.includes('2'))
+  assert.equal(result.history.skippedCount, 4)
+})
+
+test('tools.list: an unreadable observed session is skipped, the rest still count', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = [
+    sessionRecord('bad-session', []),
+    sessionRecord('good-session', [
+      callEvent(1, NOW - 1000, 'c1', 'read'),
+      resultEvent(2, NOW - 900, 'c1', { isError: false }),
+    ]),
+  ]
+  const observed = observedSessionQuery(sessions, {
+    observeThrows: (id) => (id === 'bad-session' ? new Error('corrupt observed log') : undefined),
+  })
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [{ id: 'sess-a', status: 'running', ctx: {} }] },
+      sessionQuery: observed.service,
+    },
+  })
+  const api = listMethod(core)
+  const result = await api.list({})
+  assert.equal(result.history.available, true)
+  assert.equal(result.history.scannedSessions, 1)
+  assert.equal(result.history.skippedCount, 1)
+  assert.equal(result.history.skippedSessions[0].id, 'bad-session')
+  assert.ok(result.history.skippedSessions[0].reason.includes('corrupt observed log'))
+  assert.equal(result.history.totals.calls, 1)
+})
+
+test('tools.list: a host that rejects the observation options falls back to readSession', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = [
+    sessionRecord('sess-a', [
+      callEvent(1, NOW - 1000, 'c1', 'read'),
+      resultEvent(2, NOW - 900, 'c1', { isError: false }),
+    ]),
+    sessionRecord('sess-b', [
+      callEvent(3, NOW - 800, 'c2', 'read'),
+      resultEvent(4, NOW - 700, 'c2', { isError: true }),
+    ]),
+  ]
+  const observed = observedSessionQuery(sessions, {
+    observeThrows: () => new TypeError('unknown observation option'),
+  })
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [] },
+      sessionQuery: observed.service,
+    },
+  })
+  const api = listMethod(core)
+  const result = await api.list({})
+  assert.equal(result.history.available, true)
+  assert.equal(result.history.totals.calls, 2)
+  // A rejected observation falls back to readSession; the batch is at most two
+  // reads wide, and one rejected probe disables the path for later scans.
+  assert.ok(observed.counters.observeSession <= 2)
+  assert.equal(observed.counters.readSession, 2)
+  const probed = observed.counters.observeSession
+  const refreshed = await api.list({ refresh: true })
+  assert.equal(refreshed.history.cached, false)
+  assert.equal(observed.counters.observeSession, probed, 'the disabled path must not be probed again')
+  assert.equal(observed.counters.readSession, 4)
+})
+
+test('tools: an observation-only host still serves history and probes FULL', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = [
+    sessionRecord('sess-a', [
+      callEvent(1, NOW - 1000, 'c1', 'read'),
+      resultEvent(2, NOW - 900, 'c1', { isError: false }),
+    ]),
+  ]
+  const observed = observedSessionQuery(sessions, { exposeReadSession: false })
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [] },
+      sessionQuery: observed.service,
+    },
+  })
+  const api = listMethod(core)
+  assert.equal(api.module.probe().state, 'FULL')
+  const result = await api.list({})
+  assert.equal(result.history.available, true)
+  assert.equal(result.history.totals.calls, 1)
+  assert.equal(observed.counters.readSession, 0)
+})
+
+test('tools.list: the observation read folds to exactly the same history block as readSession', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = [
+    sessionRecord('sess-a', [
+      callEvent(1, NOW - 2000, 'c1', 'read'),
+      resultEvent(2, NOW - 1900, 'c1', { isError: false }),
+      callEvent(3, NOW - 1800, 'c2', 'read'),
+      resultEvent(4, NOW - 1700, 'c2', { isError: true, error: { code: 'E_FAIL' } }),
+      callEvent(5, NOW - 1600, 'c3', 'ghost'),
+    ]),
+    sessionRecord('sess-b', [
+      callEvent(6, NOW - 1500, 'c4', 'bash'),
+      resultEvent(7, NOW - 1400, 'c4', { isError: true, text: 'permission denied' }),
+    ]),
+  ]
+  const since = new Date(NOW - 7 * DAY).toISOString()
+  const until = new Date(NOW + 60_000).toISOString()
+
+  /** @param {Record<string, unknown>} sessionQuery */
+  async function historyFor(sessionQuery) {
+    const core = buildCore({
+      home,
+      services: {
+        tools: fakeToolsService({ global: [toolDef('read', []), toolDef('bash', [])], executed: [] }),
+        agents: { list: () => [] },
+        sessionQuery,
+      },
+    })
+    const { list } = listMethod(core)
+    const result = await list({ since, until })
+    return result.history
+  }
+
+  const observed = await historyFor(observedSessionQuery(sessions, { exposeReadSession: false }).service)
+  const legacy = await historyFor(fakeSessionQuery(sessions))
+  assert.equal(observed.available, true)
+  assert.deepEqual(observed, legacy, 'both read paths must produce the same history block')
+  assert.equal(observed.cached, false)
+  assert.equal(observed.totals.calls, 3)
+  assert.equal(observed.totals.failures, 2)
+  assert.equal(observed.totals.unpaired, 1)
 })

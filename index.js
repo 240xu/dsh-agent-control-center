@@ -15,7 +15,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.9.0'
+export const VERSION = '0.10.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -182,7 +182,7 @@ export function apply(ctx, rawConfig) {
         }
         return registry.dispatch(method, params, context)
       },
-      health: () => ({
+      health: async () => ({
         version: VERSION,
         compat: compatibilityHealth(),
         prefix: HTTP_PREFIX,
@@ -195,7 +195,7 @@ export function apply(ctx, rawConfig) {
           aiAnalysisEnabled: config.aiAnalysisEnabled,
         },
         capabilities: core.caps.snapshot(),
-        modules: registry.refresh(),
+        modules: await registry.refresh(),
       }),
     })
     routeCtx.effect(

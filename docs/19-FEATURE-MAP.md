@@ -1,0 +1,79 @@
+# 功能全景（v0.10.0）
+
+> 自动汇总自源码：13 个后端模块 / 70 个 RPC 方法 / 12 个页面 / 21 个测试文件 / 21 篇文档 / 7 个脚本。
+> 复核方式：`node scripts/verify.mjs`（模块完整性）+ `/__agent-control-center/health`（真机状态）。
+
+## 一、页面（12 个，分三组）
+
+| # | 页面 | 组 | 能力 | 数据来源 |
+|---|---|---|---|---|
+| 1 | **Overview** | 洞察 | 环境/宿主能力 21 项/模块状态/关键计数，每个数字可点进对应页；不可用来源给原因不给 0 | 各模块 summary |
+| 2 | **Tools** | 洞察 | 工具清单三层状态（已注册 / 对 Agent 可见 / 历史调用过）、错误聚类、最近失败；**从不执行工具**做探测 | `tools.getAll/get`、会话事件 |
+| 3 | **Sessions** | 洞察 | 列表/标题与 ID 搜索/工作区分组/批量归档与取消/详情（活动统计 + 血缘）；**无删除**（宿主无 API） | `sessionQuery`、`sessionPersistence` |
+| 4 | **Usage** | 洞察 | 真实 token 记账（输入/缓存读/缓存写/输出/调用）、30 天本地日趋势、provider/model 拆分、日期选择、采集开关 | 会话事件 `assistant/message` 的 usage |
+| 5 | **Agent info** | 洞察 | 在线 Agent、preset、默认模型、脱敏导出、字段级 diff、导入预览；**导入宿主配置被设计阻止** | `agents`、`agentPresets`、`configEditor` |
+| 6 | **Export** | 洞察 | 单会话 Markdown/JSON 导出，默认 256 KiB / 上限 1 MiB，事件边界截断并报 `truncated`/`omittedEvents` | 会话事件 |
+| 7 | **AGENTS.md** | 编辑 | 指令链发现、字节级读取（hash/bytes/EOL/BOM）、版本守卫编辑、写前备份、恢复、统一 diff、11 项检查、预算 | 宿主 `fs` + 插件存储 |
+| 8 | **Instruction preview** | 编辑 | 只读对比「模型实际收到什么」：文件侧重装（标注近似）vs 会话侧记录字节 + 字节差 | 文件 + 会话事件 |
+| 9 | **Templates** | 编辑 | 6 内置模板/5 类、源码与渲染预览、变量填充、行级 diff、经 AGENTS.md 保存管线 apply、用户模板 CRUD | 插件存储 + 保存管线 |
+| 10 | **Diagnostics** | 维护 | 22 个探针/10 组，带证据/影响/动作，Markdown+JSON 导出，只允许修插件自身存储，修后复检 | 全部宿主服务 |
+| 11 | **Health check** | 维护 | 插件行 vs Loader 实际运行（漂移）、`settings.section` id 冲突静态扫描、settings 命名空间（脱敏）、兼容判定 | `pluginManager`、`configEditor`、静态扫描 |
+| 12 | **Restart & Resume** | 维护 | 只读检测被打断的会话（事件语义 + 证据 + 置信度），**从不执行恢复** | 会话事件 |
+
+## 二、后端模块与方法（13 / 70）
+
+| 模块 | 方法 | 说明 |
+|---|---|---|
+| `agents` (A) | `agents.summary` `agents.files` `agents.list` `agents.read` `agents.save` `agents.restore` `agents.backups` `agents.diff` `agents.validate` `agents.render` `agents.ignored` | 指令文件读写、备份、校验、渲染 |
+| `tools` (B) | `tools.summary` `tools.list` `tools.detail` | 工具清单 + 历史统计（首屏可 `includeHistory:false`） |
+| `sessions` (C) | `sessions.summary` `sessions.list` `sessions.detail` `sessions.trace` `sessions.archive` `sessions.unarchive` | 会话浏览与归档 |
+| `usage` (D) | `usage.summary` `usage.overview` `usage.recompute` `usage.setEnabled` `usage.diagnose` | token 台账（幂等回放 + 实时采集） |
+| `meta` (E) | `meta.summary` `meta.agents` `meta.presets` `meta.preset` `meta.export` `meta.importPreview` `meta.importApply` | Agent 元信息与脱敏导出 |
+| `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` | 22 探针诊断 |
+| `templates` (G) | `templates.summary` `templates.list` `templates.get` `templates.preview` `templates.render` `templates.apply` `templates.create` `templates.update` `templates.delete` `templates.export` `templates.import` | 模板 CRUD + 应用 |
+| `overview` (H) | `overview.summary` `overview.summary.short` | 聚合首页 |
+| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` | 中断检测（只读） |
+| `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
+| `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
+| `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` | 插件/设置体检 |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` | 13 家订阅额度与余额（默认离线） |
+
+另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
+
+## 三、16 家额度提供方
+
+窗口型：Claude 订阅、ChatGPT/Codex、Z.ai/智谱编码套餐、Command Code、OpenCode Go、MiniMax、Gemini Code Assist、GitHub Copilot、**OpenDesign（Vela）**、**Sub2API**。
+余额型：OpenRouter、DeepSeek、Moonshot、xAI、Xiaomi MiMo、**New-API 家族**。
+详见 `docs/18-SUBSCRIPTION-QUOTAS.md`（含端点与出处）。
+
+## 四、配置字段（12）
+
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`。
+写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
+
+## 五、写路径（唯一会改文件的四类动作）
+
+| 动作 | 管线 | 证据 |
+|---|---|---|
+| 保存 AGENTS.md | 宿主 `fs` 版本守卫 + 先备份 + 原子替换 + `expectedHash` 乐观并发（冲突 409 不覆盖） | API 11/11、浏览器 11/11 |
+| 恢复备份 | 备份读回 + 恢复自身再备份 | 同上，字节回原 sha |
+| 模板 apply | 同一保存管线 | 8/8 |
+| 模板 CRUD / 插件状态 | 只写插件自己的存储目录（原子写 + 审计） | 单测覆盖 |
+
+其它一切只读：无删除、无上传、无子进程；网络仅限额度模块且默认关闭。
+
+## 六、质量与工具
+
+- 测试 23 个文件 / 400+ 用例（含契约、能力矩阵、限流、存储、配额…）
+- `scripts/verify.mjs`：13 模块完整性 + 客户端注册 + i18n 双语键一致
+- `scripts/build-client.mjs`：i18n 键集一致性硬门禁（缺 en 键即失败）
+- 回归脚本：`interaction-regression.py`（12 页 30 断言）、`write-regression.py`（API 写 11）、`ui-write-regression.py`（浏览器写 11）、`template-regression.py`（模板 8）
+- 文档 21 篇（契约、兼容、架构、健康、回归、额度…）
+
+## 七、已知限制（诚实清单）
+
+1. Sessions 归档的**真实**往返只在假服务上验证过（没动真实会话）。
+2. 配置漂移看不到「只在 patch 里写、Loader 从未见过」的行（不解析 `cordis.patch.yml`）。
+3. Export 对超大会话会截断（预算内设计）。
+4. 设置页不能手动切换目标工作区（默认跟随最近会话）。
+5. 额度：Cursor / Perplexity / Mistral 需 cookie 或 SQLite；Kimi 编码 / Grok / Devin / Meta 字段未核实；本地日志类未做。

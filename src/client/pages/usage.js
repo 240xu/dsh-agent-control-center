@@ -108,10 +108,17 @@
   /** Subscription windows reported by the configured provider(s). */
   function QuotaBlock(props) {
     const t = props.t
-    const state = ACC.useAsync((context) => ACC.api('quota.list', {}, context), [props.nonce])
+    // The Refresh button must bypass the server cache; a plain reload would show
+    // the same 300-second-old answer and look broken.
+    const forceRef = ACC.useRef(false)
+    const state = ACC.useAsync((context) => {
+      const force = forceRef.current
+      forceRef.current = false
+      return ACC.api('quota.list', force ? { force: true } : {}, context)
+    }, [props.nonce])
     const data = state.status === 'ready' ? state.data : null
     const refresh = () => {
-      props.onRefresh()
+      forceRef.current = true
       state.reload()
     }
     return h(
@@ -593,7 +600,7 @@
     const [switching, setSwitching] = useState(false)
     const [openCaliber, setOpenCaliber] = useState(false)
     const [toggleError, setToggleError] = useState(null)
-    const [quotaNonce, setQuotaNonce] = useState(0)
+    const quotaNonce = 0
     const state = useOverview({ date, enabled: true })
     const data = state.status === 'ready' ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
@@ -737,7 +744,7 @@
             h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
-      h(QuotaBlock, { t, nonce: quotaNonce, onRefresh: () => setQuotaNonce((value) => value + 1) }),
+      h(QuotaBlock, { t, nonce: quotaNonce }),
       empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(DayTable, { day, t }),
       h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),

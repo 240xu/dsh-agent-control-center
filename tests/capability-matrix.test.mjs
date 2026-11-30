@@ -460,7 +460,7 @@ test('matrix/registry: a capability that arrives before refresh upgrades require
   assert.equal((await registry.dispatch('late.ping', {}, {}).then((value) => value)), 'pong', 'PARTIAL rows stay callable')
 
   services.fs = fsService()
-  const refreshed = registry.refresh().find((entry) => entry.id === 'late')
+  const refreshed = (await registry.refresh()).find((entry) => entry.id === 'late')
   assert.equal(refreshed.state, 'FULL', 'refresh() re-applies the recorded FULL probe to the new capability table')
   assert.equal(refreshed.detail, '')
 })
@@ -481,7 +481,7 @@ test('matrix/registry: a capability arriving after boot un-blocks a module that 
   services.agents = agentsService()
 
   const probeState = await registry.get('sessions').module.probe()
-  const after = registry.refresh().find((entry) => entry.id === 'sessions')
+  const after = (await registry.refresh()).find((entry) => entry.id === 'sessions')
   const dispatchStatus = await registry.dispatch('sessions.list', {}, {}).then(
     () => 200,
     (error) => error.status,

@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.10.0 — 2026-11-30
+
+A hard look at performance and latent bugs, plus three more quota providers — including
+OpenDesign itself, which needed no credentials at all.
+
+### Added
+
+- **`opendesign-vela`**: reads the local OpenDesign daemon (portal
+  `GET /api/mcp/install-info` → dynamic daemon port → `status`, `workspace/directory`,
+  `workspace/billing?scope=workspace`). Shows the Vela plan, `balanceUsd` and the
+  `designPlanWindows` 5-hour/weekly credit windows. **No credential**: it is a read-only
+  local daemon, and a configured egress proxy is skipped for loopback targets.
+- **`sub2api`**: `GET {base}/v1/usage` returns the wallet, the key quota and independent
+  `5h`/`1d`/`7d` windows in one request; shared-group daily/weekly/monthly USD caps are
+  shown when the group sets them (a `null` cap is skipped, never shown as 0).
+- **`new-api`**: the New-API / One-API / OneHub / DoneHub / Veloera family wallet from
+  `GET {base}/api/user/self`, dividing `quota`/`used_quota` by the site's
+  `quota_per_unit` and keeping native units when the site bills in another display type.
+- `quota.catalog` now lists 16 flavours.
+- `connectOptionsFor` / `connectViaProxy` exported so the tunnel request line is testable.
+
+### Fixed
+
+- **`quotaProxy` never worked.** The CONNECT request was sent as `CONNECT ignored HTTP/1.1`
+  (a placeholder path) and a later refactor left a dangling `void headers` reference that
+  threw before the request was even written. Every https probe failed once a proxy was
+  configured. The tunnel now sends the authority form, disables the default agent so
+  `createConnection` is honoured, releases its socket, and is covered by an end-to-end
+  test that tunnels a real TLS request through a local CONNECT proxy.
+- **A configured proxy was ignored for `http://` targets** (absolute-URI form now used) and
+  a proxy set for one scheme was silently skipped for the other.
+- **`registry.refresh()` washed BLOCKED modules into FULL**: a module whose `init()` or
+  `probe()` threw was re-derived from `requires` alone on the next `/health` poll, so its
+  methods were dispatched again. `BLOCKED` is now sticky with its reason, and an async
+  `probe()` is awaited instead of being stored as the verdict.
+- **Audit rotation erased the whole trail**: passing the 4 MiB cap truncated
+  `audit.jsonl` to zero. It now rotates to `audit.jsonl.1`, keeping the previous
+  generation (regression test seeds a full file and checks both generations).
+- The usage block's Refresh button re-read the 300-second cache, so it looked dead;
+  it now forces a fresh probe.
+- The quota probe cache is keyed by id + endpoint + credential path, so editing a
+  provider takes effect immediately instead of after the TTL, and at most four providers
+  are probed at once.
+
+### Performance
+
+- **Tools history (cold)**: a single `tools.list` used to re-read the whole session list
+  for every session via `readSession`. It now uses `sessionQuery.observeSession` (one
+  stat + one decode, no corpus listing, no double deep clone, no replay validation),
+  reads two sessions at a time, and folds in corpus order. Lab A/B on 407 real sessions:
+  **~5.2 s → ~1.5 s** with identical per-tool numbers.
+- **Restart & Resume**: same reader switch plus 6-way batched reads;
+  `recovery.scan` **~18 s → ~2–3.7 s**, `recovery.summary` first call **4.6 s → 0.2 s**
+  via a bounded seed cache. `analyse()` was untouched.
+- **Sessions**: cold list path and sort key precomputation (see the module's own notes).
+
+### Tests
+
+424 passing (was 395), `verify: ok` with 13 modules. New coverage: CONNECT tunnel
+end to end, proxy fallback and `Content-Length`, 16 provider mappings, OpenDesign
+composite flow (ok + signed-out), audit rotation, and the perf regressions above.
+
 ## 0.9.0 — 2026-11-30
 
 Three providers was too few. The quota layer is now a catalog of **thirteen**, built
