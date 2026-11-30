@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.15.0 — 2026-11-30
+
+### Added
+
+- **Unchanged logs are skipped on the next pass.** A replay used to re-read every
+  candidate session log in the window on every process start, even when nothing had
+  changed. It now keeps the host's opaque persistence revision per log in the ledger meta
+  (`meta.logRevisions`, the use the host documents for derived read-model caches) and skips
+  any log whose revision still matches; a log that changed is read again and folded
+  incrementally through the existing seq watermark. A session with no counted usage used to
+  be unskippable (it has no cursor); the revision map covers it.
+- `source.skippedUnchanged` reports how many logs the pass could skip.
+
+### Measured on the real full profile (416 stored sessions, 373 in window)
+
+| run | time to `pending: false` | logs read |
+| --- | --- | --- |
+| first pass after upgrade | 55.3 s | ~200 (everything) |
+| second start | 70.1 s | 176 (the map was still filling) |
+| third start | **12.5 s** | 4 (only logs that changed) |
+
+The page itself answers in ~1 s with `pending` and live progress in every run, so the
+remaining cost is a background pass over the logs that actually moved.
+
+450 tests, `verify: ok` (13 modules).
+
 ## 0.14.1 — 2026-11-30
 
 ### Fixed

@@ -715,3 +715,63 @@ test('usage: an oversized log is skipped, counted and never read', async (t) => 
   const summary = await env.module.methods['usage.summary']({})
   assert.equal(summary.partial.skippedLarge, 1)
 })
+
+test('usage: an unchanged log is skipped on the next pass, a changed one is read again', async (t) => {
+  // `sessionPersistence.revision` is an opaque change token; equal revisions mean the
+  // log did not change, so a restart re-reads only what moved. A second module on the
+  // same storage models that restart.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const reads = []
+  const revisions = { s1: 'rev:1', s2: 'rev:1' }
+  const servicesFor = () => {
+    const query = fakeSessionQuery({
+      s1: { createdAt: now - 60_000, events: mixedSessionEvents(localNoon(new Date())) },
+      s2: { createdAt: now - 50_000, events: mixedSessionEvents(localNoon(new Date())) },
+    })
+    const original = query.readSession
+    query.readSession = async (id) => {
+      reads.push(id)
+      return original(id)
+    }
+    return {
+      sessionQuery: query,
+      sessionPersistence: {
+        list: async () => [
+          { header: { id: 's1' }, revision: revisions.s1, sizeBytes: 1024 },
+          { header: { id: 's2' }, revision: revisions.s2, sizeBytes: 1024 },
+        ],
+      },
+    }
+  }
+
+  const first = buildUsage({ home, services: servicesFor() })
+  await first.module.init()
+  const one = await first.module.methods['usage.overview']({})
+  assert.equal(one.pending, false)
+  assert.deepEqual(reads.sort(), ['s1', 's2'], 'the first pass reads every log')
+  const firstCalls = one.day.totals.calls
+  assert.ok(firstCalls > 0)
+
+  // Second process, same storage, same revisions: no log is read at all.
+  reads.length = 0
+  const second = buildUsage({ home, services: servicesFor() })
+  await second.module.init()
+  const two = await second.module.methods['usage.overview']({})
+  assert.equal(two.pending, false)
+  assert.deepEqual(reads, [], 'unchanged logs are not re-read')
+  assert.equal(two.day.totals.calls, firstCalls, 'the ledger still holds every call')
+  assert.equal(two.source.skippedUnchanged, 2)
+
+  // One log changed: only that one is read again, and its new call is folded.
+  reads.length = 0
+  revisions.s2 = 'rev:2'
+  const thirdServices = servicesFor()
+  const third = buildUsage({ home, services: thirdServices })
+  await third.module.init()
+  const three = await third.module.methods['usage.overview']({})
+  assert.equal(three.pending, false)
+  assert.deepEqual(reads, ['s2'], 'only the changed log is read')
+  assert.equal(three.source.skippedUnchanged, 1)
+  assert.equal(three.day.totals.calls, firstCalls)
+})
