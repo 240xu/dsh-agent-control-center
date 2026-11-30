@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.17.0 — 2026-12-01
+
+### Changed
+
+- **Settings navigation is two-tier.** At the settings-panel width the twelve pages used to
+  wrap into one dense bar, so every page looked folded into the same place. The group
+  (Sessions & insights / Editing & instructions / Maintenance) is now a tab row and only its
+  pages appear below it: six, three and three items instead of twelve mixed together. The
+  wide rail and the narrow select keep their existing behaviour.
+
+### Notes
+
+- Verified against the real `web` profile (demo clone) at the settings panel width: the
+  group tabs switch the page row (`Sessions & insights` → 6 pages, `Maintenance` → 3), and
+  the page itself still renders.
+
+### Related host configuration (not plugin code)
+
+Making the host's own **Remote connection** usable from another device needs the advertised
+address, not a different tunnel: the Host advertises `publicUrl ?? listener origin`, and a
+`--host 127.0.0.1` listener without `publicUrl` is reported as unreachable for other
+devices. Setting the `web-runtime` row's `publicUrl` to the tunnel URL
+(`https://dsh.sepic.space`) makes the access-address card and QR login use it; verified on a
+clone profile — the panel changed from "This address cannot be used to sign in from another
+device" to the public address with the token link.
+
 ## 0.16.0 — 2026-12-01
 
 ### Added

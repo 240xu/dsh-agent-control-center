@@ -194,6 +194,34 @@ body, .acc-root {
 .acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
 .acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
 .acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 2px; max-width: 72px; }
+/* Mid width: the group is a tab row above the page row. Tabs are a segmented
+ * control; the page row still wraps if a group holds many pages. */
+.acc-nav-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.acc-nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: .5px solid var(--acc-card-stroke);
+  border-radius: var(--acc-radius);
+  background: var(--acc-hover);
+}
+.acc-nav-tab {
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--acc-radius-sm);
+  background: transparent;
+  color: var(--acc-fg-weak);
+  font: 500 12px/18px var(--acc-font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.acc-nav-tab:hover { background: var(--acc-hover); color: var(--acc-fg); }
+.acc-nav-tab.is-active { background: var(--acc-card); color: var(--acc-fg); font-weight: 600; box-shadow: 0 0 0 .5px var(--acc-card-stroke); }
 /* A hairline marks the group boundary in the wrapped bar; the rail uses its
  * label and the narrow select its optgroup, so this appears mid-only. */
 .acc-nav-sep {
@@ -771,14 +799,37 @@ function AccSection(props) {
               )
             : layout === 'mid'
               ? h(
-                  'nav',
-                  { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') },
-                  navGroups.flatMap((group, index) => [
-                    ...(index === 0
-                      ? []
-                      : [h('span', { key: `sep-${group.id}`, className: 'acc-nav-sep', 'aria-hidden': 'true' })]),
-                    ...group.pages.map(renderNavItem),
-                  ]),
+                  'div',
+                  { className: 'acc-nav-stack' },
+                  // Twelve pages in one wrapped bar read as a jumble at the
+                  // settings panel width, so the group becomes the first tier and
+                  // only its pages are shown below it.
+                  h(
+                    'nav',
+                    { className: 'acc-nav-tabs', role: 'tablist', 'aria-label': t('nav.groupAriaLabel') },
+                    navGroups.map((group) => {
+                      const label = t(`nav.group.${group.id}`)
+                      const selected = group.pages.some((page) => page.id === activeId)
+                      return h(
+                        'button',
+                        {
+                          key: `tab-${group.id}`,
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': selected ? 'true' : 'false',
+                          className: `acc-nav-tab${selected ? ' is-active' : ''}`,
+                          title: label,
+                          onClick: () => setActiveId(group.pages[0].id),
+                        },
+                        label,
+                      )
+                    }),
+                  ),
+                  h(
+                    'nav',
+                    { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') },
+                    (navGroups.find((group) => group.pages.some((page) => page.id === activeId)) || navGroups[0] || { pages: [] }).pages.map(renderNavItem),
+                  ),
                 )
               : h(
                   'div',
