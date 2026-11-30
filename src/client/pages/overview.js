@@ -139,6 +139,14 @@
     return h(C.Notice, { tone: 'warn' }, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, problems))
   }
 
+  /** @param {{ usage: any, t: Function }} args @returns {string} */
+  function overviewPendingText(usage, t) {
+    const progress = usage && usage.replay && usage.replay.progress && typeof usage.replay.progress === 'object' ? usage.replay.progress : null
+    const total = progress && Number.isFinite(progress.total) ? progress.total : 0
+    const scanned = progress && Number.isFinite(progress.scanned) ? progress.scanned : 0
+    return total > 0 ? t('usage.pendingProgress', { scanned, total }) : t('usage.pendingProgressUnknown')
+  }
+
   /** @param {{ summary: any, t: Function, navigate: Function, reload: Function }} props */
   function OverviewBody(props) {
     const { summary, t, navigate, reload } = props
@@ -164,7 +172,11 @@
       {
         key: 'calls',
         label: t('overview.todayCalls'),
-        source: usage && usage.available === true ? { available: true, value: usage.calls } : usage,
+        source: usage && usage.available === true && usage.pending === true
+          ? { available: false, reason: overviewPendingText(usage, t) }
+          : usage && usage.available === true
+            ? { available: true, value: usage.calls }
+            : usage,
         page: 'usage',
       },
       { key: 'backups', label: t('overview.backups'), source: summary.counters && summary.counters.backups, page: 'agents' },
@@ -317,6 +329,14 @@
   /** @param {{ t: Function, navigate: Function }} props */
   function OverviewPage(props) {
     const summary = ACC.useAsync((context) => ACC.api('overview.summary', {}, context), [])
+    // The first usage pass takes seconds on a large corpus; overview answers
+    // `pending`, so keep re-reading until the numbers are final.
+    ACC.useEffect(() => {
+      const usage = summary.status === 'ready' && summary.data ? summary.data.usageToday : null
+      if (usage === null || typeof usage !== 'object' || usage.pending !== true) return undefined
+      const timer = setTimeout(() => summary.reload(), PENDING_POLL_INTERVAL_MS)
+      return () => clearTimeout(timer)
+    }, [summary.status, summary.data])
     if (summary.status === 'loading') return h(C.Loading, { label: props.t('common.loading') })
     if (summary.status === 'error') {
       return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: summary.reload, label: props.t('overview.failed') })

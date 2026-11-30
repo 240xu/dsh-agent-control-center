@@ -47,6 +47,10 @@ ACC.addI18n({
     'nav.usage': '使用统计',
     'usage.title': '使用统计',
     'usage.cardTitle': '用量概览',
+    'usage.pendingTitle': '首次统计仍在进行',
+    'usage.pendingHint': '统计完成后本页会自动刷新；也可以点“刷新”重新读取。',
+    'usage.pendingProgress': '已扫描 {scanned}/{total} 个会话',
+    'usage.pendingProgressUnknown': '正在读取会话列表',
     'usage.description': '从会话事件里的真实 token 用量聚合：本地日 → provider → model，重启与重复回放都不会重复计数。',
 
     'usage.switch': '统计开关',
@@ -188,6 +192,10 @@ ACC.addI18n({
     'usage.title': 'Usage',
     'usage.cardTitle': 'Usage overview',
     'usage.description': 'Real token usage aggregated from session events: local day → provider → model, with no double counting across restarts or repeated replays.',
+    'usage.pendingTitle': 'The first statistics pass is still running',
+    'usage.pendingHint': 'This page refreshes itself when the pass finishes; Refresh re-reads it now.',
+    'usage.pendingProgress': 'scanned {scanned}/{total} sessions',
+    'usage.pendingProgressUnknown': 'reading the session list',
 
     'usage.switch': 'Collection switch',
     'usage.switchHint': 'When off, no new calls are collected (recorded data is kept) and the page stops auto-refreshing.',

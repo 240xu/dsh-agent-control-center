@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.14.0 — 2026-11-30
+
+Found by running the plugin inside a clone of the real `web` profile (19 bundles, 259 plugin
+rows, 437 sessions) and reading what it actually answered.
+
+### Fixed
+
+- **`health.plugins` reported normal composition as anomalies.** Any module loaded by two
+  entries was flagged `duplicate-module`, and every read-only row was flagged
+  `unaddressable` — 5 anomalies on the small profile and 8 on the full one, all false. The
+  page now reports only conditions that break loading (`missing-module`, `duplicate-entry`),
+  lists shared modules informationally (`shared` / `sharedTotal`), counts read-only rows
+  (`readOnlyCount`), and `health.summary` carries the shared count.
+- **The first usage pass blocked the first page load.** A cold replay over 200 sessions took
+  5–25 s and `usage.overview` / `usage.summary` awaited all of it. They now wait at most
+  750 ms, answer `pending: true` with `replay.progress` (`scanned`/`total`), and keep the
+  replay running in the background; the Usage page shows "scanned n/N" and re-reads every
+  2 s, the Overview tile shows the same progress and re-reads itself. An explicit
+  `refresh: true` still waits for a full pass.
+- **A transient filesystem failure could leave `templates` PARTIAL forever.** The probe was
+  a synchronous read of the snapshot taken at init. It now re-reads the package directory
+  on every probe, and both the directory listing and the file reads retry once on
+  `EMFILE`/`ENFILE`/`EAGAIN` — this was the intermittent `templates: PARTIAL` full-suite
+  failure.
+- **A replay outliving its host wrote into a directory being removed.** The replay stops at
+  the next candidate once the module is disposed, and the test harness retries temp-home
+  removal instead of failing on the racing `rmdir`.
+- Replay reads use a pool of 2. Measured on the real corpus: 4 concurrent readers were
+  *slower* than 1 because parsing multi-megabyte logs on 4 cores thrashes; 2 keeps the fold
+  deterministic and the CPU fed.
+
+### Verified
+
+448 tests, `verify: ok` (13 modules); three consecutive full-suite runs green. On the full
+profile: `usage.summary` answers in ~0.9–1.1 s with `pending` and live progress instead of
+blocking; `health.plugins` reports 0 anomalies, 3 shared modules and 18 read-only rows;
+12 pages render with 0 console errors.
+
 ## 0.13.0 — 2026-11-30
 
 Two DSH processes on one machine share the plugin's storage directory. Every write the

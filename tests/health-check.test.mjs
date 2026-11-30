@@ -136,7 +136,7 @@ function settingsService() {
   }
 }
 
-/** Plugin rows with one duplicate module and one unaddressable row. */
+/** Plugin rows with one shared module and one unaddressable row. */
 function pluginService() {
   return {
     listPlugins: async () => [
@@ -219,23 +219,40 @@ test('health.plugins: rows carry ids, patch ids and nulls for absent fields', as
   assert.deepEqual(result.anomalies, [])
 })
 
-test('health.plugins: one moduleName registered twice is a duplicate-module anomaly', async (t) => {
+test('health.plugins: one module loaded by two entries is informational, not an anomaly', async (t) => {
+  // Real profiles load one module per preset variant; flagging that as an anomaly
+  // produced 3-6 false warnings on every profile.
   const { module } = await setup(t, { services: { pluginManager: pluginService() } })
   const result = await module.methods['health.plugins']()
   assert.equal(result.available, true)
-  const duplicate = result.anomalies.find((entry) => entry.kind === 'duplicate-module')
-  assert.ok(duplicate !== undefined)
-  assert.ok(duplicate.detail.includes('dsh-agent-control-center'))
-  assert.ok(duplicate.detail.includes('agent-control-center'))
-  assert.ok(duplicate.detail.includes('acc-alias'))
+  assert.deepEqual(result.anomalies, [])
+  assert.equal(result.sharedTotal, 1)
+  assert.deepEqual(result.shared, [
+    { moduleName: 'dsh-agent-control-center', count: 2, entryIds: ['agent-control-center', 'acc-alias'] },
+  ])
 })
 
-test('health.plugins: readOnlyReason=unaddressable is reported as an anomaly', async (t) => {
+test('health.plugins: an unaddressable row is counted, not reported as an anomaly', async (t) => {
   const { module } = await setup(t, { services: { pluginManager: pluginService() } })
   const result = await module.methods['health.plugins']()
-  const unaddressable = result.anomalies.find((entry) => entry.kind === 'unaddressable')
-  assert.ok(unaddressable !== undefined)
-  assert.ok(unaddressable.detail.includes('dsh-locked'))
+  assert.equal(result.readOnlyCount, 1)
+  assert.deepEqual(result.anomalies, [])
+  assert.equal(result.items.find((row) => row.entryId === 'locked').readOnlyReason, 'unaddressable')
+})
+
+test('health.plugins: rows that cannot load are anomalies', async (t) => {
+  const { module } = await setup(t, {
+    services: { pluginManager: { listPlugins: async () => [
+      { entryId: 'broken', moduleName: '' },
+      { entryId: 'twice', moduleName: 'dsh-a' },
+      { entryId: 'twice', moduleName: 'dsh-b' },
+    ] } },
+  })
+  const result = await module.methods['health.plugins']()
+  const kinds = result.anomalies.map((entry) => entry.kind).sort()
+  assert.deepEqual(kinds, ['duplicate-entry', 'missing-module'])
+  assert.ok(result.anomalies.some((entry) => entry.kind === 'missing-module' && entry.detail.includes('broken')))
+  assert.ok(result.anomalies.some((entry) => entry.kind === 'duplicate-entry' && entry.detail.includes('twice')))
 })
 
 test('health.plugins: a missing pluginManager degrades instead of throwing', async (t) => {
@@ -476,7 +493,7 @@ test('health.summary: concurrent fold reports counts and the worst section', asy
   await writeBundle(home, 'web', 'dsh-beta', 'client.js', sectionBundle('shared-settings'))
   const summary = await module.methods['health.summary']()
   assert.match(summary.generatedAt, /^\d{4}-\d{2}-\d{2}T/)
-  assert.deepEqual(summary.plugins, { total: 3, anomalies: 2 })
+  assert.deepEqual(summary.plugins, { total: 3, anomalies: 0, shared: 1 })
   assert.deepEqual(summary.settings, {
     namespaces: 3,
     own: { ns: 'acc', declared: true, enabled: true },
@@ -485,7 +502,9 @@ test('health.summary: concurrent fold reports counts and the worst section', asy
   assert.deepEqual(summary.sections, { count: 3, conflicts: 1 })
   assert.equal(summary.compat.level, 'degraded')
   assert.equal(summary.compat.readOnly, true)
-  assert.deepEqual(summary.worst, { severity: 'warn', id: 'plugins' })
+  // The shared settings section is the only remaining warning: plugin composition
+  // no longer contributes a warn, and matching sections are reported as a conflict.
+  assert.deepEqual(summary.worst, { severity: 'warn', id: 'sections' })
   const serialized = JSON.stringify(summary)
   assert.ok(serialized.length < 2 * 1024 * 1024, 'summary must stay under the response budget')
   assert.equal(serialized.includes(SECRET), false)

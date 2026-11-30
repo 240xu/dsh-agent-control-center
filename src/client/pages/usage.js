@@ -12,6 +12,7 @@
  *   - Colours are host alias tokens only; there is no dark-mode branch here. */
 (function usagePage() {
   const POLL_INTERVAL_MS = 60_000
+  const PENDING_POLL_INTERVAL_MS = 2_000
   const TREND_DAYS = 30
 
   /* Host theme tokens only: aliases flip with the host's dark theme, so this
@@ -633,14 +634,17 @@
 
     // Auto-refresh only while collection is enabled (spec D2-4 / acceptance 5):
     // a disabled ledger has nothing new to show, so the interval is torn down.
+    // While the first replay runs the page re-asks every couple of seconds so the
+    // progress line advances instead of showing stale numbers for a minute.
     useEffect(() => {
       if (!enabled) return undefined
+      const pending = data !== null && data.pending === true
       const timer = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden === true) return
         reloadRef.current(false)
-      }, POLL_INTERVAL_MS)
+      }, pending ? PENDING_POLL_INTERVAL_MS : POLL_INTERVAL_MS)
       return () => clearInterval(timer)
-    }, [enabled])
+    }, [enabled, data === null ? false : data.pending === true])
 
     if (state.status === 'loading') return h(C.Loading, { label: t('usage.loading') })
     if (state.status === 'error') {
@@ -679,9 +683,30 @@
       }
     }
 
-    const cellValue = (value) => (hasDayData ? num(value) : '—')
+    const cellValue = (value) => (hasDayData && pending !== true ? num(value) : '—')
+
+    const pending = overview.pending === true
+    const replay = overview.replay && typeof overview.replay === 'object' && overview.replay.progress && typeof overview.replay.progress === 'object'
+      ? overview.replay.progress
+      : {}
+    const progress = replay
+    const progressText = num(progress.total) > 0
+      ? t('usage.pendingProgress', { scanned: num(progress.scanned), total: num(progress.total) })
+      : t('usage.pendingProgressUnknown')
 
     return pageRoot([
+      pending
+        ? h(
+            C.Notice,
+            { tone: 'info' },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+              h('span', null, t('usage.pendingTitle')),
+              h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, `${progressText} · ${t('usage.pendingHint')}`),
+            ),
+          )
+        : null,
       h(
         C.Card,
         {

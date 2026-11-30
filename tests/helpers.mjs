@@ -15,7 +15,9 @@ export async function makeTempHome(test) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'acc-test-'))
   if (test !== undefined && typeof test.after === 'function') {
     test.after(async () => {
-      await rm(dir, { recursive: true, force: true })
+      // A background replay can still be finishing a write when the test ends;
+      // retry the removal instead of failing the suite on a racing rmdir.
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     })
   }
   return dir

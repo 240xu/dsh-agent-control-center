@@ -28,8 +28,8 @@
 
   const SEVERITY_TONE = { ok: 'success', warn: 'warn', error: 'danger', info: 'info' }
   const COMPAT_TONE = { full: 'success', degraded: 'warn', unknown: 'warn', unsupported: 'danger' }
-  /** Anomaly kind → shared tone; `unaddressable` rows are usable, only uneditable. */
-  const ANOMALY_TONE = { 'duplicate-module': 'warn', unaddressable: 'warn' }
+  /** Anomaly kinds only cover conditions that break loading, so both are amber. */
+  const ANOMALY_TONE = { 'missing-module': 'warn', 'duplicate-entry': 'warn' }
   /** Summary section id → navigation copy. */
 
 /** Drift kinds carry their own tone: a startup failure is red, the rest amber. */
@@ -87,15 +87,15 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
 
   /** @param {string} kind @param {Function} t @returns {string} */
   function anomalyKindLabel(kind, t) {
-    if (kind === 'duplicate-module') return t('health.anomalyKind.duplicate-module')
-    if (kind === 'unaddressable') return t('health.anomalyKind.unaddressable')
+    if (kind === 'missing-module') return t('health.anomalyKind.missing-module')
+    if (kind === 'duplicate-entry') return t('health.anomalyKind.duplicate-entry')
     return t('health.anomalyKindUnknown')
   }
 
   /** @param {string} kind @param {Function} t @returns {string} */
   function anomalyAction(kind, t) {
-    if (kind === 'duplicate-module') return t('health.anomalyAction.duplicate-module')
-    if (kind === 'unaddressable') return t('health.anomalyAction.unaddressable')
+    if (kind === 'missing-module') return t('health.anomalyAction.missing-module')
+    if (kind === 'duplicate-entry') return t('health.anomalyAction.duplicate-entry')
     return t('health.anomalyActionGeneric')
   }
 
@@ -526,6 +526,9 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
     const data = isRecord(props.data) ? props.data : {}
     const items = Array.isArray(data.items) ? data.items : []
     const anomalies = Array.isArray(data.anomalies) ? data.anomalies : []
+    const shared = Array.isArray(data.shared) ? data.shared : []
+    const sharedTotal = typeof data.sharedTotal === 'number' ? data.sharedTotal : shared.length
+    const readOnlyCount = typeof data.readOnlyCount === 'number' ? data.readOnlyCount : null
     const source = textOf(data.source)
     return h(
       'div',
@@ -553,6 +556,24 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
             rows: items,
             empty: null,
           }),
+      readOnlyCount === null || readOnlyCount === 0
+        ? null
+        : h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.readOnlySummary', { count: readOnlyCount })),
+      sharedTotal === 0
+        ? null
+        : h(
+            'div',
+            { style: STACK_STYLE },
+            h('div', { className: 'acc-section-title' }, `${t('health.sharedTitle')} · ${t('health.sharedSummary', { count: sharedTotal })}`),
+            h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.sharedHint')),
+            shared.slice(0, 12).map((entry, index) =>
+              h(
+                'div',
+                { key: `shared-${index}`, className: 'acc-muted', style: SMALL_STYLE },
+                `${textOf(entry.moduleName)} × ${typeof entry.count === 'number' ? entry.count : 0}`,
+              ),
+            ),
+          ),
       h(
         'div',
         { style: STACK_STYLE },

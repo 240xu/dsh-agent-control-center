@@ -641,3 +641,35 @@ test('usage: every day key written by the module is a real local calendar day', 
   // 400 days ago is outside the retention window and must not be kept.
   assert.equal(Object.keys(ledger.days).includes(localDayKey(new Date(localNoon(new Date(), -400)))), false)
 })
+
+test('usage: a slow first pass answers pending with progress instead of blocking', async (t) => {
+  // A cold replay over a large corpus takes seconds. The page must get an answer
+  // inside the budget, know that the ledger is still being rebuilt, and see the
+  // replay progress so it can show "12/437" instead of a spinner.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const query = fakeSessionQuery({
+    s1: { createdAt: now - 60_000, events: mixedSessionEvents(localNoon(new Date())) },
+  })
+  const slowRead = query.readSession
+  query.readSession = async (id) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    return slowRead(id)
+  }
+  const env = buildUsage({ home, services: { sessionQuery: query } })
+  await env.module.init()
+  const startedAt = Date.now()
+  const first = await env.module.methods['usage.overview']({})
+  const answeredMs = Date.now() - startedAt
+  assert.equal(first.available, true)
+  assert.equal(first.pending, true, 'a pass still running must be reported as pending')
+  assert.ok(answeredMs < 1_100, `the read must not wait for the whole pass (${answeredMs} ms)`)
+  assert.equal(first.replay.inFlight, true)
+  assert.equal(first.replay.progress.total, 1)
+
+  // Once the pass finishes the same call reports the real numbers and no pending.
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  const second = await env.module.methods['usage.overview']({})
+  assert.equal(second.pending, false)
+  assert.equal(second.day.totals.calls, 2)
+})
