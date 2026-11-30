@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.13.0 — 2026-11-30
+
+Two DSH processes on one machine share the plugin's storage directory. Every write the
+plugin makes was serialised by an in-process promise chain only, so the GUI and a
+headless instance could read the same document, merge it, and both write — the later
+writer silently winning. Found by probing two running instances against the same
+`$DSH_HOME/dsh-agent-control-center`.
+
+### Added
+
+- **Cross-process storage lock** (`lib/core/lockfile.js`): one lock file per section,
+  created with `open(..., 'wx')` (atomic), bounded wait with jittered retries, a
+  `storage_busy` refusal instead of writing blind, stale-lock reclaim for a crashed
+  holder, and release on both success and failure. `store.withLock()` now takes it, which
+  covers state, the usage ledger, audit rotation, backups, templates and the per-target
+  `agents.<path>` save pipeline — including re-entrant calls, which the lock module
+  detects per async context.
+- `lockTimeoutMs` / `lockStaleMs` store options (defaults 5 s / 15 s) so a test or a
+  slow deployment can change the budget.
+
+### Verified
+
+- Deterministic: two store instances on one root run 20 concurrent read-modify-writes and
+  all 20 increments survive; six lock cases (waiting, stale reclaim, busy refusal,
+  re-entrancy, both writers kept, no lock file left behind).
+- Live, two DSH processes on ports 38080/38081 sharing one storage root: 12 concurrent
+  template creates → 12 stored, both instances list all 12, none missing, `locks/` empty
+  afterwards.
+- Full suite and `verify: ok` below; the release ships both the fix and the probe result.
+
 ## 0.12.0 — 2026-11-30
 
 The remaining core P2s from the audit, each with the behavioural test that pins it.
