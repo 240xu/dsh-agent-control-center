@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.3 — 2026-11-30
+
+### Fixed
+
+- The Sessions **Refresh** button now asks the server for a fresh read
+  (`refresh: true`) instead of silently serving the two-second corpus snapshot; paging
+  keeps using the snapshot so "load more" stays instant.
+- `cacheTtlMs.sessions` is configurable (the key set was missing it, so only the
+  numeric form reached the module).
+
 ## 0.10.2 — 2026-11-30
 
 ### Performance

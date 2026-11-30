@@ -93,6 +93,9 @@
     const [state, setState] = useState({ status: 'loading', items: [], total: 0, hasMore: false, page: 0, moreBusy: false, error: null, meta: null })
     const generation = useRef(0)
     const controllerRef = useRef(null)
+    // Set by an explicit refresh: the server may answer from a 2-second snapshot,
+    // and the user asked for now, not for the snapshot.
+    const refreshRef = useRef(false)
     const filterKey = `${filters.query}\u0000${filters.archived}\u0000${filters.currentSessionId}`
 
     const load = useCallback(
@@ -108,6 +111,8 @@
             : { status: 'loading', items: [], total: 0, hasMore: false, page: 0, moreBusy: false, error: null, meta: null },
         )
         try {
+          const forced = refreshRef.current
+          refreshRef.current = false
           const data = await ACC.api(
             'sessions.list',
             {
@@ -115,6 +120,8 @@
               archived: filters.archived,
               page,
               limit: PAGE_SIZE,
+              // The Refresh button must bypass the 2s corpus snapshot; paging keeps using it.
+              ...(forced ? { refresh: true } : {}),
               ...(filters.currentSessionId.length > 0 ? { currentSessionId: filters.currentSessionId } : {}),
             },
             { signal: controller.signal },
@@ -152,7 +159,12 @@
     }, [load, state.moreBusy, state.hasMore, state.page])
 
     const reload = useCallback(() => load(1, false), [load])
-    return { ...state, loadMore, reload }
+    /** Explicit refresh: bypass the server's short-lived snapshot for one request. */
+    const refresh = useCallback(() => {
+      refreshRef.current = true
+      load(1, false)
+    }, [load])
+    return { ...state, loadMore, reload, refresh }
   }
 
   /** @param {{ kind: string, t: Function }} props */
@@ -918,7 +930,7 @@
             disabled: busy || selectedIds.length === 0 || archiveUnavailable,
             title: archiveUnavailable ? t('sessions.archiveUnavailableShort') : t('sessions.batchActionHint', { count: selectedIds.length }),
           }, tab === 'archived' ? t('sessions.unarchiveAction') : t('sessions.archiveAction')),
-          h(C.Btn, { tone: 'ghost', onClick: feed.reload, disabled: feed.status === 'loading', icon: 'retry', ariaLabel: t('sessions.refreshList') }, t('common.refresh')),
+          h(C.Btn, { tone: 'ghost', onClick: feed.refresh, disabled: feed.status === 'loading', icon: 'retry', ariaLabel: t('sessions.refreshList') }, t('common.refresh')),
         ),
         deleteUnavailable ? h(C.Notice, { tone: 'info' }, t('sessions.deleteNoticeShort')) : null,
         archiveUnavailable
