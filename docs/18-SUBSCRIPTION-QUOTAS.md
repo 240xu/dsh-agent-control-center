@@ -1,63 +1,99 @@
-# 订阅额度窗口（Claude / Codex / GLM）
+# 订阅额度与账户余额（13 家提供方）
 
-> 页面：**Usage** 页里的「订阅额度窗口」块；方法：`quota.list` / `quota.summary`；模块 id：`quota`。
+> 页面：**Usage** 页里的「订阅额度窗口」块；方法：`quota.list` / `quota.summary` / `quota.catalog`；模块 id：`quota`。
 
-本地台账回答「我用掉了多少」，这块回答「套餐还允许我多少」。两者算法不同、来源不同，页面分开显示。
+本地台账回答「我用掉了多少」，这块回答「套餐还允许多少 / 账户还剩多少钱」。两者来源不同，页面分开显示。
 
-## 三个提供方端点（社区逆向，非官方文档）
+**默认离线**：`quotaProviders` 为空时插件**不发任何网络请求**。配置后每个提供方一次 GET/POST，结果缓存 300 秒。
 
-| 提供方 | 端点 | 关键字段 | 来源 |
-|---|---|---|---|
-| Claude（Pro/Max 订阅） | `GET https://api.anthropic.com/api/oauth/usage`，头 `Authorization: Bearer <~/.claude/.credentials.json 的 claudeAiOauth.accessToken>` + `anthropic-beta: oauth-2025-04-20` | `five_hour` / `seven_day` / `seven_day_opus` / `seven_day_sonnet` 各带 `utilization`（0–100）与 `resets_at`；`extra_usage` 为按量积分池；任一 bucket 可为 `null` | [claudeops-tui 文档](https://github.com/FullFran/claudeops-tui/blob/main/docs/oauth-usage-endpoint.md)、[claude-usage-display](https://github.com/btobiasde/claude-usage-display/blob/main/docs/ANTHROPIC_API.md) |
-| OpenAI Codex（ChatGPT 套餐） | base 含 `/backend-api` 时 `GET {base}/wham/usage`，否则 `GET {base}/api/codex/usage`（官方 base `https://chatgpt.com/backend-api/`） | `plan_type`、`rate_limit.{primary,secondary}_window` 的 `used_percent` / `limit_window_seconds` / `reset_after_seconds` / `reset_at`，`additional_rate_limits[]` 为额外命名额度；窗口语义（5h/周）由时长推导 | [codex 源码引用整理](https://jackin.tailrocks.com/research/product/desktop/usage-provider-apis/02-codex-api/) |
-| 智谱 GLM Coding Plan | 国内 `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit`，国际 `https://api.z.ai/api/monitor/usage/quota/limit` | `data.limits[]` 的 `type`（`CREDIT_LIMIT`/`TOKENS_LIMIT`/`TIME_LIMIT`）、`percentage`、`usage`/`currentValue`/`remaining`、`nextResetTime`（Unix ms），`unit`+`number` 编码窗口（`unit=3,number=5`→5 小时；`unit=6,number=1`→每周） | [dsh-usage-dock 中文文档](https://github.com/baozhadepiqiu/dsh-usage-dock/blob/main/zhipu-coding-plan-balance-query.md)、[coding-plan-usage](https://github.com/since2006/coding-plan-usage) |
+## 支持矩阵
 
-三个端点都**没有官方文档**，属于逆向出来的私有接口，提供方可以随时改动。因此这里的实现原则是：字段对不上就报 `invalid_response`，绝不猜。
+| flavor | 提供方 | 类型 | 端点 | 凭据来源 | 来源出处 |
+|---|---|---|---|---|---|
+| `anthropic-oauth` | Claude 订阅 | 窗口 | `GET /api/oauth/usage`（`claude.ai` 的设置页同源） | `~/.claude/.credentials.json` 的 `claudeAiOauth.accessToken` | dsh-usage-limits、dsh-provider-quota、OpenUsage |
+| `codex-chatgpt` | ChatGPT / Codex 订阅 | 窗口 | `GET {base}/wham/usage`（base 含 `/backend-api`）或 `{base}/api/codex/usage` | `~/.codex/auth.json` 的 `tokens.access_token`（+ `account_id`） | usagenometer、dsh-provider-quota、OpenUsage |
+| `zai-coding-plan` | Z.ai / 智谱编码套餐 | 窗口 | `GET {base}/api/monitor/usage/quota/limit` | `ZAI_API_KEY` / `ZHIPUAI_API_KEY` / `ZHIPU_API_KEY` / `BIGMODEL_API_KEY` | dsh-usage-dock、dsh-quota-monitor、OpenUsage |
+| `command-code` | Command Code | 窗口+积分 | `GET /alpha/billing/credits` | `COMMANDCODE_API_KEY` 或 `~/.commandcode/auth.json` | dsh-provider-quota、OpenUsage |
+| `opencode-go` | OpenCode Go | 窗口 | `GET https://opencode.ai/zen/go/v1/usage` | `OPENCODE_GO_API_KEY` / `OPENCODE_API_KEY` / `ZEN_API_KEY` | dsh-multi-quota、dsh-provider-quota、usagenometer |
+| `minimax-coding-plan` | MiniMax 编码套餐 | 窗口 | `GET {base}/v1/api/openplatform/coding_plan/remains`（国内 `api.minimaxi.com`，国际 `api.minimax.io`） | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY` | dsh-quota-monitor |
+| `gemini-code-assist` | Gemini Code Assist | 窗口 | `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` | `~/.gemini/oauth_creds.json` 的 `access_token` + Google Cloud `project` | dsh-provider-quota、OpenUsage |
+| `github-copilot` | GitHub Copilot | 窗口 | `GET https://api.github.com/copilot_internal/user` | `COPILOT_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`，或 `~/.config/gh/hosts.yml` 的 `oauth_token` | aistat、OpenUsage |
+| `openrouter` | OpenRouter | 余额 | `GET /api/v1/credits` | `OPENROUTER_API_KEY` | OpenUsage、dsh-quota-monitor |
+| `deepseek` | DeepSeek | 余额 | `GET /user/balance` | `DEEPSEEK_API_KEY` | OpenUsage、dsh-quota-monitor |
+| `moonshot` | Moonshot / Kimi API | 余额 | `GET {base}/v1/users/me/balance`（国内 `api.moonshot.cn`，国际 `api.moonshot.ai`） | `MOONSHOT_API_KEY` / `MOONSHOTAI_API_KEY` / `KIMI_API_KEY` | OpenUsage、dsh-quota-monitor |
+| `xai` | xAI / Grok | 余额 | `GET {base}/api-key` | `XAI_API_KEY` | OpenUsage |
+| `xiaomi-mimo` | 小米 MiMo | 余额 | `GET {base}/v1/platform/balance`（`tp-` 开头的套餐密钥走 `/v1/platform/token_plan`） | `XIAOMI_API_KEY` / `MIMO_API_KEY` | dsh-quota-monitor |
 
-## 配置（默认关闭，开启前插件不发任何网络请求）
+`quota.catalog` 会把这张表（不含凭据值）直接返回给页面，所以前端不需要硬编码厂家名单。
+
+> 说明：只有 OpenRouter / DeepSeek / Moonshot / xAI / 智谱 的端点是**公开文档**里的；其余是各家客户端内部接口（网页控制台或 CLI 用的那个），随时可能变。因此解析失败一律返回 `invalid_response`，不会猜一个百分比。
+
+## 配置
 
 ```yaml
 - id: agent-control-center
   config:
     quotaProviders:
-      - id: claude
-        flavor: anthropic-oauth        # 读 ~/.claude/.credentials.json
-        label: Claude Max
-      - id: codex
-        flavor: codex-chatgpt          # 读 ~/.codex/auth.json
-        label: Codex Pro
-      - id: glm
-        flavor: zai-coding-plan        # 需要 key
-        apiKeyEnv: GLM_CODING_PLAN_KEY # 或在配置里写 apiKey（不推荐）
-    quotaCacheSeconds: 300             # 0–3600，默认 300
-    quotaProxy: http://172.30.66.1:1091  # 可选；只在需要 HTTP 代理出网时设置
+      # 本地登录型：不给凭据也能读（用官方客户端登录过即可）
+      - { id: claude, flavor: anthropic-oauth, label: Claude Max }
+      - { id: codex, flavor: codex-chatgpt, label: Codex Pro }
+      - { id: copilot, flavor: github-copilot }
+      # API key 型：从环境变量读，配置里不放明文
+      - { id: or, flavor: openrouter, apiKeyEnv: OPENROUTER_API_KEY }
+      - { id: ds, flavor: deepseek, apiKeyEnv: DEEPSEEK_API_KEY }
+      - { id: glm, flavor: zai-coding-plan, apiKeyEnv: ZAI_API_KEY }
+      - { id: go, flavor: opencode-go, apiKeyEnv: OPENCODE_GO_API_KEY }
+      # 区域/网关由 baseUrl 决定，mock 与自建网关都走这一项
+      - { id: ms, flavor: moonshot, baseUrl: https://api.moonshot.ai, apiKeyEnv: MOONSHOT_API_KEY }
+    quotaCacheSeconds: 300
+    quotaProxy: http://172.30.66.1:1091   # 需要 HTTP 代理出网时才写
 ```
 
-每个提供方还可以写 `baseUrl`（换网关/镜像站）、`credentialsPath`（自定义登录文件）、`organization` + `project`（智谱团队版）、`enabled: false` 临时停用。写错字段名、写错 `flavor`、重复 `id` 都会在**加载时**报错（配置是显式契约，不做静默兜底）。
+每个条目可用字段：`id`、`flavor`、`label`、`enabled`、`baseUrl`、`apiKey`、`apiKeyEnv`、`credentialsPath`、`organization`、`project`（Gemini Code Assist 必填，或用 `GOOGLE_CLOUD_PROJECT`）。写错字段名、未知 `flavor`、重复 `id` 都会在**加载时**报错。
 
 ## 行为与安全边界
 
-- **默认离线**：`quotaProviders` 为空时不发请求，页面说明如何开启。
-- **凭据只在请求头里**：从登录文件或配置读到的 token 只用于 `Authorization`，不出现在任何响应、日志或审计里（单元测试逐字节检查）。
-- **缓存**：成功结果按提供方缓存 `quotaCacheSeconds`；429/5xx/网络失败按 `Retry-After`（上限 300 s）做负缓存，避免面板每次刷新都去打第一方客户端也在用的端点。
-- **失败是状态，不是数字**：`unauthenticated`（没登录/过期，或只有 API key）、`rate_limited`、`not_found`、`provider_error`、`invalid_response`、`unreachable`（含代理配置）。页面按状态渲染徽标与原因，不显示 0%。
-- **不写任何东西**：只 GET；不刷新 token、不改第一方客户端的凭据文件（否则会与其自身写入冲突，见 claudeops 文档的加锁警告）。
+- **默认离线**、每提供方一次请求、300 秒缓存 + 单飞；429/5xx/网络失败按 `Retry-After`（上限 300 秒）负缓存。
+- **凭据只进请求头**：从登录文件或环境变量读出的 token 只用于 `Authorization`，不落盘、不进日志、不回传（单元测试逐字节检查）。
+- **失败是状态不是数字**：`unauthenticated` / `rate_limited` / `not_found` / `provider_error` / `invalid_response` / `unreachable`，页面显示徽标与原因。
+- **不写别人的文件、不刷新 token**：只读登录文件，绝不改写；token 过期就报 `unauthenticated` 并提示重新登录。
+- 唯一需要第二个请求的字段是 Gemini 的窗口（先 `loadCodeAssist` 取项目，再 `retrieveUserQuota`）；本项目把项目 ID 放在配置里，避免多打一次。
 
 ## 界面
 
-![Usage 页的订阅额度块](assets/usage-quota.png)
+![Usage 页的多提供方额度块](assets/usage-quota-all.png)
 
-*0.8.0 实测截图：Claude mock 三个窗口（37% / 67% / 21%）与倒计时；Codex mock 缺凭据文件时显示 `Not signed in` 与原因；底部是限流脚注。*
+*0.9.0 实测截图（mock 数据）：同一块里同时显示窗口型（Claude / Command Code / OpenCode Go / Copilot）与余额型（OpenRouter / DeepSeek / Moonshot / xAI），每行带重置倒计时与已用/总量。*
 
-## 实测（隔离 profile `accverify`，0.8.0）
+## 实测（隔离 profile `accverify`，0.9.0）
 
-用本地 mock 端点验证整条链路（真实 HTTP、真实凭据文件读取、真实浏览器）：
+用本地 mock 端点起了一套「十家提供方」的假响应，走真实 HTTP、真实凭据文件读取、真实浏览器：
 
-| 用例 | 结果 |
+| 提供方 | 结果 |
 |---|---|
-| `quota.list` 命中 mock（Claude payload） | `five_hour 37%` / `seven_day 67%` / `seven_day_sonnet 21%`，窗口时长 18000 / 604800 秒，`resetsIn` 正确 |
-| 缺凭据文件（Codex mock） | `unauthenticated` +「找不到 …先用官方客户端登录」，**没有发请求** |
-| 响应里 token 泄漏检查 | `sk-ant-mock-token` 未出现 |
-| 浏览器 Usage 页 | 块标题、两个提供方、37%/67%、倒计时、`Not signed in`、限速脚注全部渲染，0 console error |
+| Claude | `5 小时窗口 37%`、`7 天窗口 67%`、额外用量 `$12.5` |
+| Command Code | `5 小时窗口 20%`（12/60）、`每周窗口 25%`（150/600）、本月剩余积分 `27.5` |
+| OpenCode Go | `rolling 42.5%`、`weekly 12%`、`monthly 3%` |
+| GitHub Copilot | `Premium 请求 25%`（300 − 225）、`Chat 不限量` |
+| Gemini Code Assist | `Gemini Pro 60%`、`Gemini Flash 10%`（POST 带 project） |
+| Z.ai 编码套餐 | `5 小时窗口 42%`、`每周窗口 13%`（unit 3/5 → 5h，unit 6/1 → 周） |
+| OpenRouter | 余额 `$15.75`（20 − 4.25） |
+| DeepSeek | 余额 `¥12.3`（含赠金/充值拆分） |
+| Moonshot | 余额 `¥88.5`（含代金券） |
+| xAI | 余额 `$7.5`（已用 2.5 / 总额 10） |
 
-单元测试 13 条（tests/quota.test.mjs）覆盖三家字段映射、路径风格切换、401/429/超时/尺寸上限、缓存与负缓存、配置校验。
+`quota.list` 一次调用 10/10 成功、0 失败、0 凭据泄漏；浏览器块渲染全部通过、0 console error。单元测试 20 条覆盖 13 家的 URL/方法/鉴权头/字段映射、401/429/500、缓存与负缓存、配置校验。
+
+## 已知未实现
+
+| 提供方 | 原因 |
+|---|---|
+| Cursor | 额度在 `api2.cursor.sh` 的 gRPC 风格接口，鉴权 token 存在 Cursor 的 SQLite（`state.vscdb`）里；要实现得先读 SQLite。 |
+| Perplexity | 只能靠浏览器会话 cookie（`Cookie` 头），不是 API key。 |
+| Mistral 管理台 | 同上是 cookie + CSRF。 |
+| Kimi 编码套餐 | 端点是 `GET {base}/coding/v1/usages`，但响应字段没有可交叉验证的来源，先不做，免得乱猜。 |
+| Grok Build / Devin / Meta Muse | 端点在 `cli-chat-proxy.grok.com` / `server.codeium.com` / `api.meta.ai`，字段未核实。 |
+| Antigravity CLI | 额度只在本地 statusline 或回环 gRPC 服务里，不是 HTTP 接口。 |
+| 本地日志类（Amp、Codebuff、Crush、Droid、Goose、Kilo、Kiro、Mux、OpenClaw、Pi、Qwen CLI、Roo、Zed、Kimi CLI） | 数据来自各家本地 JSONL/SQLite，不是额度接口；属于「本地用量扫描」，与本期「额度查询」是两条路。 |
+
+如果你手上有其中任一的真实响应样例，加一个 flavor 只需要在 `lib/core/quota.js` 加一条「URL + 凭据 + 解析函数」，其余（缓存、负缓存、鉴权、UI、i18n）都不用动。

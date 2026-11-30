@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.9.0 — 2026-11-30
+
+Three providers was too few. The quota layer is now a catalog of **thirteen**, built
+from the endpoints working DSH plugins and first-party clients actually call, and the
+Usage block renders balances as well as windows.
+
+### Added
+
+- **13 provider flavours** (each entry in `lib/core/quota.js` names its source):
+  - Coding subscriptions: `anthropic-oauth`, `codex-chatgpt`, `zai-coding-plan`,
+    `command-code` (credits + 5h/weekly windows), `opencode-go` (rolling/weekly/monthly),
+    `minimax-coding-plan` (remaining → used), `gemini-code-assist` (Cloud Code POST,
+    grouped by model family), `github-copilot` (`quota_snapshots`, unlimited tiers).
+  - Balances: `openrouter` (total − used), `deepseek` (granted/topped-up split),
+    `moonshot` (voucher/cash split), `xai` (remaining/spent/granted),
+    `xiaomi-mimo` (balance or token-plan quota).
+- `quota.catalog` returns the supported flavours with their credential sources, so the
+  page never hardcodes a vendor list.
+- Balance rendering: a provider whose endpoint reports money/credits shows the amount,
+  currency and used-of-limit, alongside the window gauges.
+- Credential resolution per flavour: explicit `apiKey` → `apiKeyEnv` → the flavour's own
+  environment variables → `credentialsPath` (JSON or `gh` YAML) → its documented login
+  files (`~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`,
+  `~/.config/gh/hosts.yml`, `~/.commandcode/auth.json`).
+- POST support in the outbound helper (Cloud Code is POST-only).
+- Tests: `tests/quota.test.mjs` now has 20 cases and drives a local HTTP server for every
+  flavour — URL, method, auth header, response mapping, 401/429/500, negative cache,
+  credential parsing, config validation.
+
+### Changed
+
+- `quotaProviders[].flavor` accepts the thirteen names above; an unknown flavour, an
+  unknown field or a duplicate id still fails at load.
+- Only the `opencode-go` entry requires an explicit key (it has no login file); every
+  other flavour can resolve a credential on its own or degrade to `unauthenticated` with
+  the exact paths it looked for.
+
+### Verified
+
+- 395 tests green; `verify: ok` with 13 modules.
+- Live on `accverify` / DSH 0.2.3-alpha.3 against a mock that answers all ten configured
+  providers: **10/10 ok**, 0 credential leaks, browser block rendered every provider with
+  0 console errors (Claude 37/67 %, Command Code 20/25 % + 27.5 credits, OpenCode
+  42.5/12/3 %, Copilot 25 % + unlimited chat, Gemini Pro 60 %, Z.ai 42/13 %,
+  OpenRouter $15.75, DeepSeek ¥12.3, Moonshot ¥88.5, xAI $7.5).
+
 ## 0.8.0 — 2026-11-30
 
 The Usage page could tell you how many tokens you burned, never how much of your
