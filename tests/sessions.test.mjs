@@ -467,24 +467,43 @@ test('sessions.list: one corpus scan is reused, invalidated by a write, and forc
   const home = await makeTempHome(t)
   const records = [record('a1'), record('a2')]
   const query = fakeSessionQuery({ records })
+  const persistence = fakePersistence({ a1: { sizeBytes: 2048 } })
+  let persistenceListCalls = 0
+  const countingPersistence = {
+    async list() {
+      persistenceListCalls += 1
+      return persistence.list()
+    },
+    async stat(id) {
+      return persistence.stat(id)
+    },
+  }
   const core = buildCore({
     home,
-    services: { sessionQuery: query, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
+    services: { sessionQuery: query, sessionPersistence: countingPersistence, workspaceRegistry: fakeWorkspaceRegistry(), agents: fakeAgents({}) },
   })
   const module = createSessionsModule(core)
+
+  // The persistence listing is a second full scan with a slower change rate, so
+  // it lives longer than the listing snapshot (both are reported to callers).
+  assert.equal(module.caches.corpus.stats().ttlMs, 2000)
+  assert.equal(module.caches.persistence.stats().ttlMs, 30000)
 
   const first = await module.methods['sessions.list']({})
   assert.equal(first.cached, false, 'the first listing reads the host')
   assert.equal(query.listCalls, 1)
+  assert.equal(persistenceListCalls, 1)
 
   const second = await module.methods['sessions.list']({ page: 2, limit: 1 })
   assert.equal(second.cached, true, 'a listing inside the snapshot lifetime reuses it')
   assert.equal(typeof second.cacheAgeMs, 'number')
   assert.equal(query.listCalls, 1, 'the host corpus is read once inside the snapshot lifetime')
+  assert.equal(persistenceListCalls, 1, 'the persistence facts are read once too')
 
   const forced = await module.methods['sessions.list']({ refresh: true })
   assert.equal(forced.cached, false)
   assert.equal(query.listCalls, 2, 'refresh re-reads the host')
+  assert.equal(persistenceListCalls, 2)
 
   // A write through this module invalidates the snapshot instead of letting the
   // next listing serve state that predates it.
@@ -651,6 +670,29 @@ test('sessions.list: a plain listing never waits on title reads, and the backgro
     assert.equal(row.titleAvailable, false)
     assert.equal(row.updatedAt, T0)
   }
+})
+
+test('sessions.list: a healthy title projection never triggers a fold scan', async (t) => {
+  const home = await makeTempHome(t)
+  const records = [record('t1'), record('t2'), record('t3')]
+  const query = fakeSessionQuery({ records })
+  const core = buildCore({
+    home,
+    services: {
+      sessionQuery: query,
+      sessionProjectionCache: fakeProjectionCache({ t1: '标题一', t2: '标题二', t3: '标题三' }),
+      workspaceRegistry: fakeWorkspaceRegistry(),
+      agents: fakeAgents({}),
+    },
+  })
+  const module = createSessionsModule(core)
+  const data = await module.methods['sessions.list']({})
+  assert.equal(data.search.titleIndex.covered, 3)
+  assert.equal(data.search.titleIndex.complete, true)
+  // Let any scheduled fold start, then prove none did: the projection cache
+  // answered for the whole corpus, so a store scan would only prove absences.
+  await delay(20)
+  assert.equal(query.titleCalls.length, 0, 'no log reads when the projection cache answers for the corpus')
 })
 
 test('sessions.detail: a session created after the snapshot is found by re-reading, not a 404', async (t) => {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.1 — 2026-11-30
+
+### Performance
+
+- **Sessions list**: the corpus listing and the persistence facts now have separate
+  bounded TTLs, so a repeat listing usually pays one store scan instead of two; the
+  title index is served from `sessionProjectionCache.cachedSnapshot(header, ['title',
+  'sessionListMetadata'])`, and background folding only runs when coverage is below the
+  measured useful threshold (folding a nearly-covered corpus read 76 logs and gained no
+  titles). Archive state, pins, workspace membership and live Agent status stay fresh,
+  and every response reports `cached` / `cacheAgeMs`. Measured cold 2593 ms → 62 ms,
+  warm 200–490 ms → 29 ms on a 407-session corpus.
+
+### Notes
+
+- No behavior change in the fields a caller sees: the same rows, the same `null` for a
+  title that is not known yet, the same truncation reporting.
+
 ## 0.10.0 — 2026-11-30
 
 A hard look at performance and latent bugs, plus three more quota providers — including
