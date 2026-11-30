@@ -62,6 +62,7 @@ function fakeSessionQuery(options = {}) {
   const trace = options.trace
   const query = {
     listCalls: 0,
+    readCalls: 0,
     titleCalls: [],
     /** @param {string} id @returns {boolean} */
     hasId(id) {
@@ -85,6 +86,7 @@ function fakeSessionQuery(options = {}) {
       }))
     },
     async readSession(id) {
+      query.readCalls += 1
       if (events[id] === undefined) {
         const error = new Error(`corrupt session ${id}`)
         error.code = 'SESSION_QUERY_CORRUPT_SESSION'
@@ -1183,4 +1185,29 @@ test('client page: no delete entry, no direct fetch/require, archive-only messag
   assert.equal(i18n.includes("'sessions.deleteNotice'"), true)
   assert.equal(i18n.includes("'sessions.tabAll'"), true)
   assert.equal(i18n.includes("'sessions.tabArchived'"), true)
+})
+
+test('sessions.detail: a log past the scan budget degrades honestly instead of reading it', async (t) => {
+  // The cap exists so one huge session cannot block the page for seconds; the
+  // response still answers, says what it did not read, and points at the host's
+  // own view as the alternative.
+  const home = await makeTempHome(t)
+  const query = fakeSessionQuery({ records: [record('big', { headerOverrides: { cwd: '/work/big' } })] })
+  const core = buildCore({
+    home,
+    services: {
+      sessionQuery: query,
+      sessionPersistence: fakePersistence({ big: { sizeBytes: 32 * 1024 * 1024, eventCount: 190000 } }),
+      workspaceRegistry: fakeWorkspaceRegistry(),
+      agents: fakeAgents({}),
+    },
+  })
+  const module = createSessionsModule(core)
+  const detail = await module.methods['sessions.detail']({ sessionId: 'big' })
+  assert.equal(detail.available, true)
+  assert.equal(detail.session.id, 'big')
+  assert.equal(detail.eventScan.available, false)
+  assert.match(String(detail.eventScan.reason), /上限/)
+  assert.ok(detail.caveats.some((line) => line.includes('日志过大')))
+  assert.equal(query.readCalls, 0, 'no full log read happened')
 })

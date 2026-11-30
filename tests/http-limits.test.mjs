@@ -263,7 +263,7 @@ test('http: the body cap is exactly 1 MiB', async (t) => {
   assert.equal(farOver.status, 413)
 })
 
-test('http: an oversized body is drained so the keep-alive connection survives', async (t) => {
+test('http: an oversized body is refused at the cap and the connection is closed', async (t) => {
   const { channel } = createChannel()
   const { port } = await startServer(t, channel.handler)
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
@@ -275,15 +275,16 @@ test('http: an oversized body is drained so the keep-alive connection survives',
     headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(huge) },
     body: huge,
   })
+  // The cap is answered at the crossing point rather than after draining the
+  // whole upload, so the server states `Connection: close` and ends the socket.
   assert.equal(oversized.status, 413)
+  assert.match(String(oversized.headers.connection ?? ''), /close/)
 
   const followUp = await rawRequest(port, {
-    agent,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ method: 'echo', params: { value: 1 } }),
   })
-  assert.equal(followUp.status, 200, 'the connection was drained, not reset')
-  assert.equal(followUp.localPort, oversized.localPort, 'the second request reused the same socket')
+  assert.equal(followUp.status, 200, 'the server is still usable after refusing an upload')
 })
 
 test('http: the fallback fence rejects cross-site fetch metadata', async (t) => {

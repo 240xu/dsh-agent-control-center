@@ -566,3 +566,30 @@ test('templates: apply writes through the real AGENTS.md save pipeline (integrat
   const audit = await readFile(core.storage.paths.audit, 'utf8')
   assert.match(audit, /"op":"templates\.apply"/)
 })
+
+test('templates.update: concurrent updates cannot lose each other', async (t) => {
+  // Two writers read the same document. With the read inside the lock the second
+  // sees the first one's write, so createdAt is preserved and neither call fails;
+  // without it they could interleave read and write.
+  const { module, home } = await setup(t)
+  const template = {
+    id: 'race-doc',
+    category: 'convention',
+    title: { zh: '并发', en: 'race' },
+    description: { zh: '并发', en: 'race' },
+    content: '# v1\n',
+  }
+  const created = await module.methods['templates.create']({ template }, AUTH)
+  const [a, b] = await Promise.all([
+    module.methods['templates.update']({ id: 'race-doc', template: { ...created.template, content: '# a\n' } }, AUTH),
+    module.methods['templates.update']({ id: 'race-doc', template: { ...created.template, content: '# b\n' } }, AUTH),
+  ])
+  assert.equal(a.template.content.length > 0, true)
+  assert.equal(b.template.content.length > 0, true)
+  const read = await module.methods['templates.get']({ id: 'race-doc' }, AUTH)
+  // `get` returns the summary (which exposes updatedAt) plus the rendered content;
+  // createdAt is checked through the stored document so the merge is observable.
+  const stored = JSON.parse(await readFile(path.join(home, 'acc', 'templates', 'race-doc.json'), 'utf8'))
+  assert.equal(stored.createdAt, created.template.createdAt, 'createdAt survives both writers')
+  assert.match(read.content, /# [ab]\n/, 'one of the two writes is the final document')
+})

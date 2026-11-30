@@ -946,3 +946,34 @@ test('config: quota baseUrl must be an absolute http(s) URL', () => {
   const ok = normalizeConfig({ ...base, quotaProviders: [{ id: 'x', flavor: 'deepseek', apiKey: 'k', baseUrl: 'http://127.0.0.1:8080' }] })
   assert.equal(ok.quotaProviders[0].baseUrl, 'http://127.0.0.1:8080')
 })
+
+test('quota credentials: credentialsPath is absolute and never a host secret store', async () => {
+  const { checkCredentialPath } = await import('../lib/core/quota.js')
+  assert.equal(checkCredentialPath('/home/someone/.claude/.credentials.json').ok, true)
+  assert.equal(checkCredentialPath('relative/token.json').ok, false)
+  const hostSecret = checkCredentialPath('/home/someone/.dsh/.credentials.yaml')
+  assert.equal(hostSecret.ok, false)
+  assert.match(hostSecret.detail, /宿主凭据/)
+  assert.equal(checkCredentialPath('/home/someone/.dsh/llm.env').ok, false)
+  assert.equal(checkCredentialPath('/home/someone/.npmrc').ok, false)
+  assert.equal(checkCredentialPath('/home/someone/.workbuddy/token.json').ok, false)
+  assert.equal(checkCredentialPath('/tmp/acc-quota/claude.json').ok, true, 'an explicit test path is still allowed')
+})
+
+test('quota credentials: a denied credentialsPath reports invalid_credentials instead of reading it', async (t) => {
+  const home = await makeTempHome(t)
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'bad', flavor: 'anthropic-oauth', credentialsPath: 'relative/token.json' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers[0]
+  assert.equal(provider.status, 'invalid_credentials')
+  assert.match(String(provider.detail), /绝对路径/)
+  // A host secret store is refused with its own reason, never read.
+  const host = await buildQuota(t, {
+    providers: [{ id: 'secret', flavor: 'anthropic-oauth', credentialsPath: `${home}/.dsh/.credentials.yaml` }],
+  })
+  const secret = (await host.methods['quota.list']({})).providers[0]
+  assert.equal(secret.status, 'invalid_credentials')
+  assert.match(String(secret.detail), /宿主凭据/)
+})

@@ -800,3 +800,23 @@ test('recovery.scan: cacheTtlMs=0 disables caching and the warm-up', async (t) =
   assert.equal(sessions.readSession, 4, 'ttl 0 means every call rescans')
   assert.equal(module.caches.scan.stats().ttlMs, 0)
 })
+
+test('cache: a hung factory times out instead of pinning the key forever', async (t) => {
+  // The real budget is 30 s; the shape under test is "a pending factory is
+  // released, later callers run their own factory, and the timeout is counted".
+  const cache = createCache({ factoryTimeoutMs: 30 })
+  let calls = 0
+  const never = () => {
+    calls += 1
+    return new Promise(() => {})
+  }
+  const first = cache.resolve('hung', never)
+  const second = cache.resolve('hung', never)
+  await assert.rejects(first, /超时/)
+  await assert.rejects(second, /超时/)
+  assert.equal(calls, 1, 'the concurrent caller coalesced on the one factory run')
+  // After the timeout the key is free again: a fresh factory runs and caches.
+  const recovered = await cache.resolve('hung', async () => 'ok')
+  assert.equal(recovered.value, 'ok')
+  assert.equal((await cache.resolve('hung', async () => 'unused')).cached, true)
+})

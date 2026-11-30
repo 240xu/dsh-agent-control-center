@@ -251,3 +251,4 @@ test('http: envelope, method whitelist, media type, fence, and body cap', async 
   const missing = await fetch(`${base}/__acc-test/nope`)
   assert.equal(missing.status, 404)
 })
+

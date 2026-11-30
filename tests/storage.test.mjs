@@ -773,3 +773,22 @@ test('store.audit: rotation keeps the previous generation instead of erasing his
   assert.ok(rotated.length > 4 * 1024 * 1024, 'the previous generation survives intact')
   assert.match(rotated, /"op":"probe"/, 'the rotated file holds the earlier audit trail')
 })
+
+test('store.audit: concurrent appends all survive a rotation', async (t) => {
+  const home = await makeTempHome(t)
+  const root = path.join(home, 'acc')
+  const store = createStore({ root })
+  await mkdir(root, { recursive: true })
+  const auditPath = path.join(root, 'audit.jsonl')
+  const seeded = `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', op: 'probe', result: 'ok', detail: 'x'.repeat(200) })}\n`
+  await writeFile(auditPath, seeded.repeat(21000))
+  // Ten requests audit at the same moment; the rotation happens inside one of
+  // them. Every record must land in exactly one of the two generations.
+  await Promise.all(Array.from({ length: 10 }, (_unused, index) => store.audit({ op: `concurrent-${index}`, result: 'ok' })))
+  const current = await readFile(auditPath, 'utf8')
+  const rotated = await readFile(`${auditPath}.1`, 'utf8')
+  const all = `${rotated}\n${current}`
+  for (let index = 0; index < 10; index += 1) {
+    assert.match(all, new RegExp(`concurrent-${index}`), `record ${index} must survive`)
+  }
+})

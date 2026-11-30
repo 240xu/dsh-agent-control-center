@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.12.0 — 2026-11-30
+
+The remaining core P2s from the audit, each with the behavioural test that pins it.
+
+### Fixed
+
+- **`store.audit` is one transaction.** `stat → rotate → append` now runs inside the
+  `audit` lock, so two concurrent requests cannot rotate away each other's record.
+  Test: ten concurrent appends against a full log, every record present in one of the
+  two generations.
+- **`http` refuses an oversized body at the cap instead of draining it.** A 64 MiB
+  upload used to be read to the end (125 ms) before the 413; now the cap is answered at
+  the crossing point with `Connection: close`, and only a bounded 4 MiB is drained so a
+  client still uploading receives the status instead of a reset. The old
+  “drain so keep-alive survives” contract is retired with its test.
+- **A body that stops arriving gets `408`.** It used to be `request.destroy()`ed with no
+  response at all; the timeout now answers before closing.
+- **`cache` in-flight factories have a deadline** (30 s, `factoryTimeoutMs` for tests): a
+  factory that never settles used to pin its key forever and every later caller awaited a
+  promise nobody would complete. After the deadline the key is released, the error is
+  counted, and the next caller runs its own factory.
+- **Template create/update/delete/import hold one lock across read-modify-write.** The
+  existence check and the `createdAt` merge used to happen outside the lock, so two
+  writers could silently lose each other; the writers are split into a locking entry
+  point and an unlocked core to keep a single acquisition.
+- **`credentialsPath` is bounded**: it must be an absolute path, and a host secret
+  store (`$DSH_HOME/.credentials*`, `llm.env`, `.npmrc`, `.workbuddy/`) is refused with
+  that reason instead of being read and sent to the provider. `~/.claude/.credentials.json`
+  stays readable — that is a provider login, not a host secret.
+- **`sessions.detail` states its scan budget.** A log past the cap answers with
+  projection-based statistics, an explicit “not read” reason and a caveat, and never
+  performs the full read (asserted through a call counter).
+
+### Verified
+
+438 tests (was 434), `verify: ok` (13 modules), and the HTTP body-cap contract now
+covered from both sides (accepted at exactly 1 MiB, refused above it with a closed
+connection and a usable server afterwards).
+
 ## 0.11.0 — 2026-11-30
 
 The quota panel no longer asks you to copy keys it could already see, and the core
