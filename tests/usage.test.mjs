@@ -775,3 +775,40 @@ test('usage: an unchanged log is skipped on the next pass, a changed one is read
   assert.equal(three.source.skippedUnchanged, 1)
   assert.equal(three.day.totals.calls, firstCalls)
 })
+
+test('usage: a pass larger than the read budget continues in the background until covered', async (t) => {
+  // `usageReplaySessions` bounds one pass; a corpus above it would otherwise need
+  // several restarts to be fully folded. The pass chains a follow-up so one start
+  // finishes the job, and the follow-up only reads what the first pass left.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const reads = []
+  const ids = ['a', 'b', 'c']
+  const query = fakeSessionQuery(Object.fromEntries(ids.map((id, index) => [id, { createdAt: now - (60_000 - index * 1000), events: mixedSessionEvents(localNoon(new Date())) }])))
+  const original = query.readSession
+  query.readSession = async (id) => {
+    reads.push(id)
+    return original(id)
+  }
+  const env = buildUsage({
+    home,
+    config: { usageReplaySessions: 1 },
+    services: {
+      sessionQuery: query,
+      sessionPersistence: { list: async () => ids.map((id) => ({ header: { id }, revision: `rev-${id}`, sizeBytes: 1024 })) },
+    },
+  })
+  await env.module.init()
+  const first = await env.module.methods['usage.overview']({})
+  assert.equal(first.pending, false)
+  assert.equal(reads.length, 1, 'the first pass reads one log')
+  assert.equal(first.source.backlog, 2, 'the rest are reported as backlog')
+
+  // The chained pass covers the remaining two without anyone clicking refresh.
+  await new Promise((resolve) => setTimeout(resolve, 2_500))
+  const later = await env.module.methods['usage.overview']({})
+  assert.deepEqual([...reads].sort(), ['a', 'b', 'c'], 'the follow-up reads the remaining logs')
+  assert.equal(later.source.backlog, 0)
+  assert.equal(later.source.skippedUnchanged, 2, 'the folded logs are not read again')
+  assert.equal(later.day.totals.calls, 6, 'all three sessions are in the ledger')
+})

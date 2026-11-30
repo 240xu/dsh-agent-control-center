@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.16.0 — 2026-12-01
+
+### Added
+
+- **One start finishes the window instead of needing several restarts.** The pass reads at
+  most `usageReplaySessions` (default 200) logs, so a larger window left a backlog that the
+  next process start had to read. A pass now reports `backlog` and chains a follow-up pass
+  (1.2 s later, at most 8, stopped on unload) that reads the next batch; already-folded logs
+  are skipped by revision, so a follow-up only touches what the first pass left. `backlog`
+  is persisted in the ledger meta and exposed on `source.backlog`.
+
+### Measured on the real full profile (373 logs in window, revision map cleared first)
+
+| phase | time | logs folded |
+| --- | --- | --- |
+| first answer (`pending: false`) | 80.0 s | 191 |
+| chained follow-up clears the backlog | +61.2 s | +182 |
+| **next process start** | **1.9 s** | 0 read (379 skipped as unchanged) |
+
+The page answers in ~1 s with `pending` in both starts; only the first one ever reads logs.
+
+451 tests, `verify: ok` (13 modules).
+
 ## 0.15.0 — 2026-11-30
 
 ### Added
