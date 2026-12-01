@@ -45,7 +45,7 @@ what the latest acceptance run actually proved (details and evidence levels in
 | **Plugin health** | read-only audit of the plugin inventory, settings namespaces (secrets redacted), `settings.section` id conflicts (static scan of installed client bundles) and the live compatibility verdict | FULL | Live instance: 206 plugin rows (5 unaddressable build-ins), 22 settings namespaces with `redactionVerified` true, section inventory with 0 conflicts, compat `full` @ 0.2.2-rc.5. |
 | **Instruction trend** | size samples recorded whenever a files-side view is generated, grouped by local day (10-minute throttle per directory, 500-sample cap, 180-day retention) | FULL | Live instance: sampling persisted to the plugin state and the trend returned the recorded day. |
 | **Templates** | six bundled templates in five categories, source and rendered preview, variable fill, line-level diff, apply through the AGENTS.md save pipeline, user-template CRUD | FULL | Apply was verified end-to-end through the AGENTS.md pipeline (backup + read-back hash). Templates are data only; executable content is rejected. |
-| **Restart & Resume** | read-only detection of interrupted sessions from recorded event semantics, with evidence and confidence; **manual continuation** (one confirmed click appends a new user turn through `sessionController.prompt`); **automatic continuation switch** (`off` / `notify` / `auto`) with one bounded pass per boot | PARTIAL | Detection and the manual path were verified on the real corpus (candidates classified, subagent sessions refused). The automatic pass was verified in `notify` mode on the live host; the crash-and-reboot scene that would make `auto` act was not reproduced (it needs an isolated profile and explicit authorization). Every write is confirm-gated, attempt-capped and audited. |
+| **Restart & Resume** | detection of interrupted and failed sessions; **failed turns use the official empty resume**, **crash-interrupted turns copy the host's own retry action** (empty retry message, not fabricated text), **queued input is left to the host restore path**; automatic switch (`off`/`notify`/`auto`) with one bounded pass per boot | PARTIAL | Verified on a real host: projection-based classification (1 failure, 1 interruption, 4 subagents refused) and one empty retry message written per continuation. The full crash→reboot→auto scene still needs an isolated profile; every write is confirm-gated, attempt-capped and audited. |
 
 Legend: **FULL** = verified end-to-end on a real deployment. **PARTIAL** = works
 but a documented part is limited by the host or could not be fully verified.
@@ -63,7 +63,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) from a packed tarball
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.21.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.22.0.tgz
 
 # 3) from a local checkout
 dsh plugin --profile web add /absolute/path/to/dsh-agent-control-center
@@ -74,7 +74,7 @@ Then restart the Web GUI (the Host half mounts its HTTP route at boot) and open
 
 ```bash
 curl -s http://127.0.0.1:<gui-port>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.21.1", …, "modules":[ … 14 entries … ]}}
+# → {"ok":true,"value":{"version":"0.22.0", …, "modules":[ … 14 entries … ]}}
 ```
 
 Uninstall with `dsh plugin --profile web remove dsh-agent-control-center`.
@@ -237,7 +237,7 @@ version cannot land.
 
 | Item | Value |
 |---|---|
-| Plugin version | `0.21.1` |
+| Plugin version | `0.22.0` |
 | DSH range | `>=0.2.1-rc.1 <0.3.0` (`engines.dsh` and `dsh.compatibility.dsh`) |
 | Verified against | DSH `0.2.2-rc.5` (web profile), Node `v24.22.2`, Linux x86_64 |
 | Node | `>=22.19` (CI: 22 and 24) |

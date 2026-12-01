@@ -379,3 +379,24 @@ node scripts/verify.mjs              # 契约自检：禁用项、文件存在�
 | 10 | `tools`：`definitions()` 含函数不可序列化；`when` 条件工具在 `get()` 可见但 `executable()` 不可执行 | 模块 B 的「三层状态」按这三种口径实现并在 UI 标注依据 |
 
 **未确认项**（继续标 UNKNOWN 并写验证方法）：agent-scoped 订阅能否收到事件、投影键 `wire` 可见性、归档是否广播、历史格式 `sizeBytes` 语义、`currentBatchPublication` 公开性、`LoggerType` 全集、`PluginEntryId` 序列化、CRLF 字节往返。
+
+## 10. 宿主接口来源（续跑相关，2026-12-01 核对 0.2.3-alpha.3）
+
+插件不 import 任何宿主包，全部按运行时服务名取用；下表记录每个续跑相关调用的**声明位置**，
+用于判断它属于 typed contract 还是运行时接口。
+
+| 调用 | 声明位置 | 性质 |
+| --- | --- | --- |
+| `ctx.get('sessionController').prompt(request, signal)` | `@deepseek-ai/dsh-api-session-controller/lib/types/index.d.ts:166` | typed 公共 API；`content: []` = 官方失败续跑 |
+| `ctx.get('sessionController').resolveAgent(sessionId)` | 同文件 `:74` | typed 公共 API（`ApiSessionAgentResult`） |
+| `agent.followup(message)` | `@deepseek-ai/dsh-agent/lib/types/runtime-types.d.ts:220` | 运行时 Agent 接口（非 controller contract） |
+| `prompt` 请求字段 | `.../lib/types/types.d.ts:308-320` | `SessionPromptRequest`：`requestId`/`mode`/`content`/`clientTimeZone` |
+| 空 content 的资格投影 | `.../lib/index.js:471-530`；类型 `continuation.d.ts` | 官方 `conversationContinuation` 投影 |
+| `ctx.get('sessionProjectionCache').coldSnapshot(header, inherited, events)` | `@deepseek-ai/dsh-session-projection-cache/lib/types/index.d.ts:152` | typed 公共 API |
+| `cachedSnapshot(header, keys)` | 同文件 `:94` | typed 公共 API（零 I/O，可能 stale） |
+| `ctx.get('sessionQuery').listSessions/readSession/observeSession` | `@deepseek-ai/dsh-session-query/lib/types/index.d.ts:76,83` | typed 公共 API |
+| `ctx.get('agents').get(sessionId).status` | `@deepseek-ai/dsh-agent` | typed 公共 API |
+| `ctx.get('pluginInventory')` | **不在 Context 声明中**（官方入口是 `readPluginInventory(ctx)`） | 回退路径：诊断模块报 `unavailable`，不伪造 |
+
+约束：续跑只允许走 `prompt` 与「`resolveAgent` + `followup`」两条路径；不做 session 日志 append、
+不使用 `sessionPersistence` 写入、不调用任何未在 d.ts 中声明的服务方法。

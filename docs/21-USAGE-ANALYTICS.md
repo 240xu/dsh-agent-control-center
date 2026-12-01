@@ -110,54 +110,73 @@
 - 逐请求明细（当前台账是日桶聚合，逐请求需要新的明细层与保留策略）。
 - 供应商侧账单接入（见 §7：只有少数供应商能用推理 key 拿到，且多数不支持按模型）。
 
-## 7. 外部用量接口调研（2026-12-01）
+## 7. 外部接口：额度可查，用量报表多数不可查（2026-12-01）
 
-结论先行：**能用「推理 key」直接拿到用量/账单的供应商很少**；大部分要管理员 key
-或根本没有 API。这也印证了本插件的选择：**本地台账是默认口径，外部接口只作可选补充**。
+> **决定（写在这里，避免再被误读）：本页的用量数字一律来自本地会话台账（`usage.byProvider` /
+> `usage.byModel` / 日表），不调用任何远程用量接口。** 远程接口只用于「额度窗口」那一块
+> （`quota.list`，供应商自己报「还允许多少」）。两者是不同问题，不能互相替代。
 
-### 7.1 有 API 的
+### 7.1 两件事，分清
 
-| 供应商 | 端点 | key 要求 | 按模型 | 可信度 |
+| | 额度窗口（插件已实现） | 用量/成本报表（本插件只用本地） |
+| --- | --- | --- |
+| 问题 | 「这个套餐/账户还剩多少」 | 「过去 N 天，每个供应商、每个模型用了多少」 |
+| 来源 | 供应商接口（key 可查，很多是客户端私有端点） | **本地会话事件**（`assistant/message.usage`） |
+| 插件方法 | `quota.list` / `quota.summary` | `usage.byProvider` / `usage.byModel` / `usage.overview` |
+| 覆盖 | 16 种 flavour：Claude 订阅、Codex、Z.ai coding plan、Command Code、opencode-go、MiniMax coding plan、Gemini Code Assist、GitHub Copilot、OpenRouter、DeepSeek、Moonshot、xAI、小米 MiMo、OpenDesign/Vela、Sub2API、New-API | 所有 provider（含中转、免费池） |
+
+**上一版文档写过「xAI / Cohere / Groq / Gemini 按 key / Z.ai / MiniMax / command-code /
+opencode-go / Vela / Sub2API —— 这些只能本地记账」，把「额度接口」误当成「用量报表接口」，
+是错的。** 事实是：这些供应商里大多数**能用 key 查额度窗口**（插件已实现并实测：
+opencode-go 5h/周/月、Z.ai coding plan、MiniMax coding plan、Command Code credits、
+Copilot、Gemini Code Assist 等）；但**按模型的用量/账单报表**多数没有公开 API，
+所以用量仍由本地台账计算。
+
+### 7.2 本轮实测（2026-12-01，本机真实凭据，只读 GET）
+
+| 中转 | `/v1/models` | `/api/log/token`（sk- Key） | `/v1/usage`（sub2api） | 结论 |
 | --- | --- | --- | --- | --- |
-| OpenAI | `GET /v1/organization/usage/completions`（`group_by[]=model`）、`/v1/organization/costs` | **管理员 key**（`sk-admin-`） | 用量是；成本 `group_by` **不支持 model** | 已验证（官方 OpenAPI 规范） |
-| Anthropic | `GET /v1/organizations/usage_report/messages`、`/cost_report` | **管理员 key**（Enterprise 需 Analytics key） | 是（含 `cache_creation`/`cache_read`/`uncached_input`） | 已验证 |
-| OpenRouter | `GET /api/v1/key`、`/api/v1/generation?id=`（推理 key 可用）；`/api/v1/activity`、`POST /api/v1/analytics/query`（`dimensions:["model"]`，管理 key） | 推理 key / 管理 key | `/generation` 单请求；`/analytics/query` 是聚合 | 已验证（openapi.json） |
-| Fireworks | `GET /v1/accounts/{account_id}/billingUsage` | 账户 key | **是**（`modelName`、`costNanoUsd`、缓存 token 分列） | 已验证 |
-| New-API / one-api | `GET /api/log/token`（`TokenAuthReadOnly`，**推理 key 可用**）；`/api/log/self/stat` | 推理 key（部分端点要用户会话） | **是**（`model_name`/`quota`） | 已验证（源码） |
-| LiteLLM proxy | `GET /spend/logs`、`/global/spend/report?group_by=model` | 代理 master/管理 key | 是（`model_group`） | 已验证 |
-| DeepSeek / Moonshot | `/user/balance`、`/v1/users/me/balance` | 推理 key | 否（只有余额） | 已验证 |
-| Mistral | `/v1/admin/usage` | 管理员 key，**仅 Enterprise** | 否（按类别） | 已验证 |
-| GitHub Copilot | `/orgs/{org}/copilot/metrics` | 组织管理员 + 策略开关 | 否（席位聚合） | 已验证 |
+| `straitapi.com`（New-API） | 200 | **200，返回按模型日志**（`model_name`/`prompt_tokens`/`completion_tokens`/`quota`） | 404 | 用量可查，但本插件**不使用**（§7.0 决定） |
+| `workbuddy.sepic.space` | 200 | 404 | 404 | 仅 OpenAI 兼容，无额度/用量接口 |
+| `amr-link.open-design.ai` | 200 | 404 | 404 | 仅 OpenAI 兼容 |
+| `zen.sepic.space` | 401（key 未通过） | 401 | 401 | 未证实 |
 
-### 7.2 没有任何 API 的（本插件的真实覆盖范围）
+> 记录这些是为了说明「为什么不做远程用量」：即使某个中转能查，口径、单位、分页、
+> 计费规则各不相同，混进本地台账会污染口径；本地台账对所有 provider 一致。
 
-xAI、Cohere、Groq（普通 key）、Google Gemini（按 key）、Together（文档被 Cloudflare 挡，
-未证实）、Z.ai coding plan、MiniMax、command-code、opencode-go、OpenDesign Vela、Sub2API。
+### 7.3 若将来要接远程用量（未实现，明确边界）
 
-⇒ 这些**只能本地记账**。本插件的台账正是这么做的：从会话事件的 `usage` 折叠，
-再用 `usagePrices` 折算成本。不要为了「看起来有接口」去猜一个远程端点。
+只考虑能用**推理 key** 拿到、且**按模型**给数的端点，并单独标注来源：
 
-### 7.3 标准与数据模型
+- OpenRouter `/api/v1/generation?id=`（单请求）、`/api/v1/key`（key 级）
+- New-API `/api/log/token`（按模型日志，sk- Key 可用）
+- Fireworks `/v1/accounts/{id}/billingUsage`（`modelName`、`costNanoUsd`）
+- 其余（OpenAI / Anthropic / Mistral）需要管理员 key，不作为 BYO-key 的默认能力
 
-- **OpenTelemetry GenAI semconv**（仍为 Development）：`gen_ai.provider.name`、
-  `gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.usage.input_tokens`、
-  `gen_ai.usage.output_tokens`、`gen_ai.usage.cache_read.input_tokens`、
-  `gen_ai.usage.cache_write.input_tokens`。**没有标准化的 cost 属性** —— 成本永远要算或查账单。
-- **LiteLLM `spend/logs`** 是事实标准形状：`model_group` + `prompt/completion/total_tokens` + `spend`，
-  外加 `metadata.original_model_group`（回退/中转会改 group，两个都要记）。
-- **Langfuse** 把 `usageDetails` 与 `costDetails` 分开，按 usage type 建键，
-  并且**拒绝估算 token**：没有 usage 就没有成本。
-- **Fireworks 用 `costNanoUsd` 整数**存金额，避免浮点累加误差（本插件目前用 1e-6 舍入的数值，
-  量级够用，若要长期累计建议改整数微元）。
-- 金额与成本口径：**记录值**（供应商账单）与**计算值**（单价×token）必须分开标注，
-  本插件当前只有后者，UI 上也明确写「估算」。
+接入时必须满足：独立字段 `source: 'provider'`、不并入本地总额、UI 明示来源与时间窗。
 
-### 7.4 据此的产品取舍
+### 7.4 标准与数据模型（本地台账对齐这些命名）
 
-1. **不新增远程用量面板**（除已实现的额度窗口外）：管理员 key 不属于 BYO-key 用户的常态，
-   强行做会让面板在多数部署里是空的。
-2. **保留扩展点**：`usage.byProvider` 的返回结构已按「本地台账 + 可选外部补充」设计，
-   未来接 OpenRouter `/key`、New-API `/api/log/token`、Fireworks `billingUsage` 时
-   只需增加一个 `source: 'local' | 'provider'` 标记行，不影响现有聚合。
-3. **价格表外部化**：后续可提供「从 LiteLLM `model_prices_and_context_window.json`
-   生成 `usagePrices` 片段」的辅助命令，但价格仍由用户确认后才写入配置。
+- **OpenTelemetry GenAI semconv**：`gen_ai.usage.input_tokens` / `output_tokens` /
+  `cache_read.input_tokens` / `cache_write.input_tokens`；**没有标准 cost 属性**。
+- **LiteLLM spend-log**：`model_group` + `prompt/completion/total_tokens` + `spend`；
+  回退/中转会改 group，需同时记录 `metadata.original_model_group`。
+- **Langfuse**：`usageDetails` 与 `costDetails` 分开，按 usage type 建键，拒绝估算 token。
+- **Fireworks**：金额用整数 `costNanoUsd`，避免浮点累加误差。
+- 本插件对应：`inputTokens`（未缓存）/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`/
+  `reasoningTokens`（展示子集，不重复计）；成本=单价×token，显式标注「估算」。
+
+### 7.5 同类项目可借鉴的展示
+
+- ccusage：缓存读/写是一等列；`└─` 内联子行；记录值 vs 计算值分开。
+- OpenRouter Activity：只暴露 Spend / Tokens / Requests；`cache_hit_rate` 是核心指标。
+- LiteLLM UI：行级 requests / success-rate / tokens / spend。
+- Portkey / Helicone：明细保留期可配（30/365/无限），与汇总分离。
+- 明确不做：总 token 大标题、按请求数排模型占比、分钟级默认粒度、排行榜/年度总结。
+
+### 7.6 已知限制
+
+- 宿主未发路由事件时归入 `unknown/unknown`（本机台账约 1,097 次调用），面板照实显示。
+- 模型别名不合并（`deepseek-v4.1-flash` ≠ `deepseek/deepseek-v4.1-flash`）。
+- `calls` 只统计成功提交且带 usage 的消息；失败重试的 `assistant/attempt` 不计。
+- 多币种分别求和，单一币种才给总额。

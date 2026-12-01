@@ -428,6 +428,20 @@
     )
   }
 
+  /** Continuation kinds the host/plugin can execute. */
+  const KIND_KEYS = {
+    failed: 'recovery.kindFailed',
+    interrupted: 'recovery.kindInterrupted',
+    queued: 'recovery.kindQueued',
+    none: 'recovery.kindNone',
+  }
+  /** Strategy labels shown under the state badge. */
+  const STRATEGY_KEYS = {
+    official: 'recovery.strategyOfficial',
+    retry: 'recovery.strategyRetry',
+    text: 'recovery.strategyText',
+  }
+
   /**
    * Manual continuation. The table is the read-only plan (`recovery.resumePlan`);
    * the button writes one new user turn after an explicit confirmation. Nothing
@@ -501,6 +515,7 @@
               t('recovery.resumeAccepted', {
                 sessionId: result.sessionId,
                 requestId: String(result.value !== null && typeof result.value === 'object' && result.value.requestId ? result.value.requestId : ''),
+                strategy: String(result.value !== null && typeof result.value === 'object' && result.value.strategy ? t(STRATEGY_KEYS[String(result.value.strategy)] || 'recovery.strategyOfficial') : ''),
               }),
             )
           : null,
@@ -520,6 +535,21 @@
                     ),
                 },
                 {
+                  key: 'kind',
+                  label: t('recovery.resumeColumnKind'),
+                  render: (row) =>
+                    h(
+                      'span',
+                      { style: { display: 'inline-flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
+                      h(
+                        C.Badge,
+                        { tone: row.kind === 'failed' ? 'success' : row.kind === 'interrupted' ? 'warn' : 'neutral' },
+                        t(KIND_KEYS[String(row.kind || 'none')] || 'recovery.kindNone'),
+                      ),
+                      h('span', { style: MUTED_STYLE }, t('recovery.resumeSignal', { turn: String(row.turn ?? '?'), seq: String(row.lastEventSeq ?? '?') })),
+                    ),
+                },
+                {
                   key: 'eligible',
                   label: t('recovery.resumeColumnState'),
                   render: (row) =>
@@ -531,7 +561,9 @@
                         { tone: row.eligible === true ? 'success' : 'neutral', title: String(row.reason || '') },
                         row.eligible === true ? t('recovery.resumeReady') : t('recovery.resumeNotReady', { reason: String(row.reason || row.code || '') }),
                       ),
-                      h('span', { style: MUTED_STYLE }, t('recovery.resumeSignal', { turn: String(row.turn ?? '?'), seq: String(row.lastEventSeq ?? '?') })),
+                      row.strategy === null || row.strategy === undefined
+                        ? null
+                        : h('span', { style: MUTED_STYLE }, t(STRATEGY_KEYS[String(row.strategy)] || 'recovery.resumeActionHint')),
                     ),
                 },
                 {
@@ -617,6 +649,14 @@
         .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
         .finally(() => setBusy(''))
     }
+    const setToggle = (key, value) => {
+      setBusy('toggle')
+      setNotice(null)
+      ACC.api('recovery.autoContinue.set', { enabled, mode, [key]: value })
+        .then(() => reload())
+        .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
+        .finally(() => setBusy(''))
+    }
     const runPass = (runMode) => {
       if (runMode === 'auto') {
         setConfirm(true)
@@ -697,6 +737,39 @@
             { label: t('recovery.autoBootId'), value: h(C.Mono, { text: String(data.bootId || '') }) },
           ],
         }),
+        h(C.KeyValues, {
+          items: [
+            {
+              label: t('recovery.autoCopyRetry'),
+              value: h(
+                C.Btn,
+                {
+                  tone: data.copyRetry === true ? 'primary' : 'ghost',
+                  role: 'switch',
+                  'aria-checked': data.copyRetry === true ? 'true' : 'false',
+                  disabled: busy !== '',
+                  onClick: () => setToggle('copyRetry', data.copyRetry !== true),
+                },
+                data.copyRetry === true ? t('recovery.autoOn') : t('recovery.autoOff'),
+              ),
+            },
+            {
+              label: t('recovery.autoTextFallback'),
+              value: h(
+                C.Btn,
+                {
+                  tone: data.textFallback === true ? 'primary' : 'ghost',
+                  role: 'switch',
+                  'aria-checked': data.textFallback === true ? 'true' : 'false',
+                  disabled: busy !== '',
+                  onClick: () => setToggle('textFallback', data.textFallback !== true),
+                },
+                data.textFallback === true ? t('recovery.autoOn') : t('recovery.autoOff'),
+              ),
+            },
+          ],
+        }),
+        h('div', { style: MUTED_STYLE }, t('recovery.autoStrategyHint')),
         h(
           'div',
           { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
@@ -717,6 +790,7 @@
                 h(C.Badge, { tone: Number(lastCounts.continued ?? 0) > 0 ? 'success' : 'neutral' }, t('recovery.autoCountContinued', { count: String(lastCounts.continued ?? 0) })),
                 h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountSkipped', { count: String(lastCounts.skipped ?? 0) })),
                 h(C.Badge, { tone: Number(lastCounts.failed ?? 0) > 0 ? 'danger' : 'neutral' }, t('recovery.autoCountFailed', { count: String(lastCounts.failed ?? 0) })),
+                h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountStrategies', { official: String(lastCounts.official ?? 0), retry: String(lastCounts.retry ?? 0), text: String(lastCounts.text ?? 0) })),
               ),
             ),
         records.length === 0
@@ -732,6 +806,17 @@
                       C.Badge,
                       { tone: row.status === 'continued' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'detected' ? 'info' : 'neutral', title: String(row.reason || '') },
                       String(row.status || ''),
+                    ),
+                },
+                {
+                  key: 'kind',
+                  label: t('recovery.resumeColumnKind'),
+                  render: (row) =>
+                    h(
+                      'span',
+                      { style: { display: 'inline-flex', flexDirection: 'column', gap: '1px' } },
+                      h(C.Badge, { tone: 'neutral' }, t(KIND_KEYS[String(row.kind || 'none')] || 'recovery.kindNone')),
+                      row.strategy ? h('span', { style: MUTED_STYLE }, t(STRATEGY_KEYS[String(row.strategy)] || 'recovery.strategyOfficial')) : null,
                     ),
                 },
                 { key: 'attempts', label: t('recovery.autoColumnAttempts'), render: (row) => ACC.fmt.num(row.attempts ?? 0) },

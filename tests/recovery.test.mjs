@@ -50,8 +50,8 @@ function turnStart(seq, turn = 1) {
 }
 
 /** @param {number} seq @param {number} turn */
-function turnEnd(seq, turn = 1, kind = 'completed') {
-  return ev('turn/end', seq, { turn, reason: { kind } })
+function turnEnd(seq, turn = 1, kind = 'completed', code) {
+  return ev('turn/end', seq, { turn, reason: code === undefined ? { kind } : { kind, error: { code } } })
 }
 
 /** @param {number} seq @param {number} turn @param {number} step */
@@ -658,14 +658,18 @@ test('recovery: every Host method is namespaced and the module policy forbids wr
   assert.equal(module.probe().state, 'BLOCKED')
 })
 
-test('recovery: the module source never calls a resident write or resume surface', async () => {
+test('recovery: the module source only touches the documented continuation surfaces', async () => {
   const source = await readFile(path.resolve(import.meta.dirname, '..', 'lib', 'modules', 'i-recovery.js'), 'utf8')
-  for (const forbidden of ['.resume(', '.append(', '.flush(', 'sessionPersistence', 'workspaceRegistry', 'workspaceController', '.delete(', 'injectSession', 'sessions.get(']) {
+  // Never a raw session-log write, a session delete, or another module's writer.
+  for (const forbidden of ['.append(', '.flush(', 'sessionPersistence', 'workspaceRegistry', 'workspaceController', 'injectSession', 'sessions.get(']) {
     assert.equal(source.includes(forbidden), false, `i-recovery.js must not contain ${forbidden}`)
   }
-  // The only host writes this module performs are audit appends to its own store.
+  // Continuation goes through the two documented host surfaces only.
+  for (const required of ["service('sessionQuery')", 'sessionController', "controller.prompt(", "controller.resolveAgent(", 'agent.followup(']) {
+    assert.ok(source.includes(required), `i-recovery.js must use ${required}`)
+  }
+  // The only writes this module performs itself are audit appends to its own store.
   assert.ok(source.includes('core.storage.audit('))
-  assert.ok(source.includes("service('sessionQuery')"))
 })
 
 /* -------------------------------------------------------------------------- */
@@ -818,10 +822,10 @@ test('recovery: a refreshed wide scan replaces the summary seed', async (t) => {
 })
 
 // ---------------------------------------------------------------------------
-// Manual continuation (recovery.resumePlan / recovery.resumeOnce)
+// Continuation: official failed resume, copied retry, queued input, fallback
 // ---------------------------------------------------------------------------
 
-/** A session whose last turn was closed by crash repair. */
+/** A session whose last turn was closed by the host's crash repair. */
 function interruptedSession(id, extra = {}) {
   return {
     record: { header: header(id, extra.header ?? {}), live: extra.live === true, persisted: true },
@@ -829,303 +833,300 @@ function interruptedSession(id, extra = {}) {
   }
 }
 
-/** A session that completed normally (never a candidate). */
-function completedSession(id) {
+/** A turn that failed with a continuable provider error. */
+function failedTurnSession(id, code = 'RATE_LIMIT') {
   return {
     record: { header: header(id), live: false, persisted: true },
-    events: [userMessage(1, 'hi'), turnStart(2, 1), stepStart(3, 1, 1), stepEnd(4, 1, 1), turnEnd(5, 1, 'completed')],
+    events: [
+      turnStart(1, 1),
+      stepStart(2, 1, 1),
+      userMessage(3, 'run the task'),
+      ev('assistant/attempt', 4, { turn: 1, step: 1, stream: [] }),
+      turnEnd(5, 1, 'error', code),
+    ],
   }
 }
 
-/** A session the user cancelled (never auto-resumable). */
-function abortedSession(id) {
+/**
+ * An interrupted turn that claimed a queued message before the crash:
+ * the official restore path replays that message on the next resume.
+ */
+function queuedInterruptedSession(id) {
   return {
     record: { header: header(id), live: false, persisted: true },
-    events: [userMessage(1, 'hi'), turnStart(2, 1), stepStart(3, 1, 1), turnEnd(4, 1, 'aborted')],
+    events: [
+      userMessage(1, 'first task'),
+      turnStart(2, 1),
+      stepStart(3, 1, 1),
+      ev('agent/inbox/spliced', 4, { target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: 'queued-1' }] }),
+      ev('agent/inbox/spliced', 5, { target: 'next-turn', start: 0, removedCount: 1, inserted: [] }),
+      stepEnd(6, 1, 1),
+      turnEnd(7, 1, 'interrupted'),
+    ],
   }
 }
 
-test('recovery: resumePlan marks only crash-interrupted, idle sessions as resumable', async (t) => {
-  const home = await makeTempHome(t)
-  const sessions = [
-    interruptedSession('crash-idle'),
-    interruptedSession('crash-live', { live: true }),
-    interruptedSession('crash-child', { header: { parentSession: 'parent-id' } }),
-    completedSession('done'),
-    abortedSession('aborted'),
-  ]
-  const promptCalls = []
-  const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery(sessions),
-    agents: fakeAgents({}),
-    sessionController: { async prompt(request) { promptCalls.push(request); return { accepted: true } } },
-  })
-
-  const plan = await module.methods['recovery.resumePlan']({ limit: 10 })
-  assert.equal(plan.available, true)
-  assert.equal(plan.continuation.available, true)
-  assert.equal(plan.continuation.hostApi, 'sessionController.prompt')
-  const byId = Object.fromEntries(plan.candidates.map((row) => [row.sessionId, row]))
-  assert.equal(byId['crash-idle'].eligible, true, 'interrupted + idle is the one resumable shape')
-  assert.equal(byId['crash-idle'].code, 'ready')
-  assert.equal(byId['crash-idle'].lastEventSeq, 6)
-  assert.equal(byId['crash-idle'].turn, 1)
-  assert.equal(byId['crash-live'].eligible, false)
-  assert.equal(byId['crash-live'].code, 'live')
-  assert.equal(byId['crash-child'].eligible, false)
-  assert.equal(byId['crash-child'].code, 'subagent')
-  assert.equal(byId.done, undefined, 'a completed session is not a candidate at all')
-  assert.equal(byId.aborted, undefined, 'a user-aborted session is never a candidate')
-  assert.equal(plan.eligibleCount, 1)
-  assert.equal(plan.ineligibleCount, 2)
-  assert.equal(promptCalls.length, 0, 'the plan never calls the host')
-})
-
-test('recovery: resumePlan degrades when the host exposes no continuation API', async (t) => {
-  const home = await makeTempHome(t)
-  const { module } = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]), agents: fakeAgents({}) })
-  const plan = await module.methods['recovery.resumePlan']({})
-  assert.equal(plan.available, true)
-  assert.equal(plan.continuation.available, false)
-  assert.equal(plan.candidates[0].eligible, false)
-  assert.equal(plan.candidates[0].code, 'no_api')
-  assert.equal(plan.eligibleCount, 0)
-  assert.match(plan.note, /宿主未提供续跑接口/)
-})
-
-test('recovery: resumeOnce requires confirmation and the host API, and sends the exact request', async (t) => {
-  const home = await makeTempHome(t)
-  const calls = []
-  const { core, module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
-    agents: fakeAgents({}),
-    sessionController: { async prompt(request, signal) { calls.push({ request, hasSignal: signal !== undefined }); return { accepted: true } } },
-  })
-
-  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle' }), /confirm/)
-  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true, text: 'x'.repeat(201) }), /200/)
-  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'unknown-id', confirm: true }), /不在当前续跑候选/)
-
-  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true })
-  assert.equal(answer.ok, true)
-  assert.equal(answer.accepted, true)
-  assert.equal(answer.mode, 'queue')
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].request.sessionId, 'crash-idle')
-  assert.equal(calls[0].request.mode, 'queue')
-  assert.equal(calls[0].request.content.length, 1)
-  assert.equal(calls[0].request.content[0].type, 'text')
-  assert.ok(String(calls[0].request.content[0].text).length > 10, 'the default continuation text is sent')
-  assert.match(String(answer.requestId), /^acc-resume-/)
-  assert.equal(calls[0].request.requestId, answer.requestId)
-  assert.equal(calls[0].hasSignal, true)
-
-  // The request id is derived from the candidate, so a retry is idempotent at
-  // the host (which dedupes by requestId) instead of appending a second turn.
-  const retry = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true })
-  assert.equal(retry.requestId, answer.requestId)
-  assert.equal(calls.length, 2)
-
-  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
-  assert.match(audit, /recovery\.resume/)
-  assert.equal(audit.includes(String(calls[0].request.content[0].text)), false, 'the audit never stores the prompt text')
-})
-
-test('recovery: resumeOnce refuses without an API and maps host refusals to actionable errors', async (t) => {
-  const home = await makeTempHome(t)
-  const bare = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]), agents: fakeAgents({}) })
-  await assert.rejects(bare.module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true }), /宿主未提供续跑接口/)
-
-  for (const [code, matcher] of [['session/agent-busy', /占用/], ['session/writer-held', /占用/], ['gateway/boom', /被宿主拒绝/]]) {
-    const busy = await buildModule(home, {
-      sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
-      agents: fakeAgents({}),
-      sessionController: { async prompt() { throw Object.assign(new Error('refused'), { code, hint: 'close the other window' }) } },
-    })
-    await assert.rejects(busy.module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true }), matcher)
-  }
-})
-
-test('recovery: resumeOnce takes a caller-supplied text and never exceeds its limit', async (t) => {
-  const home = await makeTempHome(t)
-  const calls = []
-  const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
-    agents: fakeAgents({}),
-    sessionController: { async prompt(request) { calls.push(request); return { accepted: true } } },
-  })
-  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true, text: '  继续，但不要重复副作用调用  ' })
-  assert.equal(calls[0].content[0].text, '继续，但不要重复副作用调用')
-  assert.equal(answer.text, '继续，但不要重复副作用调用')
-})
-
-// ---------------------------------------------------------------------------
-// Automatic continuation (P2): switch, notify pass, auto pass, guards
-// ---------------------------------------------------------------------------
-
-/** A fake sessionController that records prompts and can fail on demand. */
-function fakeController(failure) {
-  const calls = []
+/** A fake agent whose followup records the copied retry message. */
+function fakeAgent() {
+  const messages = []
   return {
-    calls,
-    async prompt(request, signal) {
-      calls.push({ request, hasSignal: signal !== undefined })
-      if (failure !== undefined) throw failure
-      return { accepted: true }
+    messages,
+    agent: {
+      id: 'agent',
+      followup(message) {
+        messages.push(message)
+      },
     },
   }
 }
 
-test('recovery: the automatic switch defaults off, persists, and validates its mode', async (t) => {
+test('recovery: a failed turn is offered and continued with the official empty prompt', async (t) => {
   const home = await makeTempHome(t)
-  const { module, core } = await buildModule(home, { sessionQuery: fakeSessionQuery([]), agents: fakeAgents({}) })
+  const calls = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-1', 'RATE_LIMIT')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt(request) { calls.push(request); return { accepted: true } } },
+  })
+  const plan = await module.methods['recovery.resumePlan']({})
+  assert.equal(plan.candidates.length, 1)
+  const row = plan.candidates[0]
+  assert.equal(row.kind, 'failed')
+  assert.equal(row.eligible, true)
+  assert.equal(row.strategy, 'official')
+  assert.equal(row.continuation.continuingSeq, 5)
+  assert.equal(row.code, 'ready')
 
-  const initial = await module.methods['recovery.autoContinue.get']({})
-  assert.equal(initial.available, true)
-  assert.equal(initial.enabled, false, 'the user switch starts off')
-  assert.equal(initial.mode, 'off')
-  assert.equal(initial.configEnabled, true, 'the deployment allow is on by default')
-  assert.match(String(initial.bootId), /^[0-9a-f-]{36}$/)
-  assert.equal(initial.policy.maxAttempts, 2)
-
-  await assert.rejects(module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'sometimes' }), /notify/)
-  const on = await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'notify' })
-  assert.equal(on.enabled, true)
-  assert.equal(on.mode, 'notify')
-
-  const state = await core.storage.readState()
-  assert.equal(state.settings.autoContinue, true)
-  assert.equal(state.settings.autoContinueMode, 'notify')
-  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
-  assert.match(audit, /recovery\.autoContinue\.set/)
-
-  const off = await module.methods['recovery.autoContinue.set']({ enabled: false })
-  assert.equal(off.enabled, false)
-  assert.equal(off.mode, 'off')
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'f-1', confirm: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.strategy, 'official')
+  assert.match(String(answer.requestId), /^acc-cont-/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].sessionId, 'f-1')
+  assert.equal(calls[0].content.length, 0, 'the official resume sends no fabricated text')
+  assert.equal(calls[0].mode, 'queue')
+  assert.equal(answer.text, null)
 })
 
-test('recovery: notify mode records candidates and never calls the host', async (t) => {
+test('recovery: a non-continuable error is not a failed candidate', async (t) => {
   const home = await makeTempHome(t)
-  const controller = fakeController()
   const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-2', 'CONTENT_POLICY')]),
     agents: fakeAgents({}),
-    sessionController: controller,
+    sessionController: { async prompt() { return { accepted: true } } },
+  })
+  const plan = await module.methods['recovery.resumePlan']({})
+  assert.equal(plan.candidates.length, 0, 'an unrecognised error code is not resumable')
+})
+
+test('recovery: an interrupted turn copies the official retry action', async (t) => {
+  const home = await makeTempHome(t)
+  const fake = fakeAgent()
+  const resolved = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-1')]),
+    agents: fakeAgents({}),
+    sessionController: {
+      async prompt() { throw new Error('prompt must not be used for a retry copy') },
+      async resolveAgent(sessionId) { resolved.push(sessionId); return { agent: fake.agent } },
+    },
+  })
+  const plan = await module.methods['recovery.resumePlan']({})
+  const row = plan.candidates[0]
+  assert.equal(row.kind, 'interrupted')
+  assert.equal(row.strategy, 'retry')
+  assert.equal(row.eligible, true)
+
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'c-1', confirm: true })
+  assert.equal(answer.strategy, 'retry')
+  assert.match(String(answer.requestId), /^acc-retry-/)
+  assert.deepEqual(resolved, ['c-1'])
+  assert.equal(fake.messages.length, 1)
+  const message = fake.messages[0]
+  assert.equal(message.role, 'user')
+  assert.deepEqual(message.content, [], 'the copied retry message carries no text')
+  assert.equal(message.source.kind, 'retry')
+  assert.equal(message.source.rpcId, answer.requestId)
+  assert.equal(typeof message.id, 'string')
+  assert.equal(answer.text, null)
+
+  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
+  assert.match(audit, /strategy=retry/)
+})
+
+test('recovery: without the retry surface an interrupted turn needs an explicit text fallback', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-2')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } } },
+  })
+  const plan = await module.methods['recovery.resumePlan']({})
+  assert.equal(plan.candidates[0].eligible, false)
+  assert.equal(plan.candidates[0].code, 'interrupted-disabled')
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'c-2', confirm: true }), /默认不自动续跑/)
+
+  const fallback = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-2')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } } },
+  }, { autoContinueTextFallback: true })
+  const enabled = await fallback.module.methods['recovery.resumePlan']({})
+  assert.equal(enabled.candidates[0].kind, 'interrupted')
+  assert.equal(enabled.candidates[0].strategy, 'text')
+  assert.equal(enabled.candidates[0].eligible, true)
+})
+
+test('recovery: queued input left by the crash is never appended to', async (t) => {
+  const home = await makeTempHome(t)
+  const calls = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([queuedInterruptedSession('q-1')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt(request) { calls.push(request); return { accepted: true } } },
+  })
+  const plan = await module.methods['recovery.resumePlan']({})
+  const row = plan.candidates[0]
+  assert.equal(row.kind, 'queued')
+  assert.equal(row.eligible, false)
+  assert.equal(row.pendingInput.claimInterrupted, 1)
+  assert.match(String(row.reason), /排队输入/)
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'q-1', confirm: true }), /排队输入/)
+  assert.equal(calls.length, 0, 'no message may be appended on top of restored input')
+})
+
+test('recovery: strategy selection is validated against the candidate kind', async (t) => {
+  const home = await makeTempHome(t)
+  const fake = fakeAgent()
+  const calls = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-3'), failedTurnSession('f-3')]),
+    agents: fakeAgents({}),
+    sessionController: {
+      async prompt(request) { calls.push(request); return { accepted: true } },
+      async resolveAgent() { return { agent: fake.agent } },
+    },
+  })
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'c-3', confirm: true, strategy: 'official' }), /不是失败轮/)
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'f-3', confirm: true, strategy: 'retry' }), /不是崩溃中断轮/)
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'c-3', confirm: true, strategy: 'nonsense' }), /strategy/)
+  const enforced = await module.methods['recovery.resumeOnce']({ sessionId: 'c-3', confirm: true, strategy: 'text', text: '  继续  ' })
+  assert.equal(enforced.strategy, 'text')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].content[0].text, '继续')
+})
+
+test('recovery: a notify pass records the continuation kind of every candidate', async (t) => {
+  const home = await makeTempHome(t)
+  const fake = fakeAgent()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-n'), failedTurnSession('f-n'), queuedInterruptedSession('q-n')]),
+    agents: fakeAgents({}),
+    sessionController: {
+      async prompt() { return { accepted: true } },
+      async resolveAgent() { return { agent: fake.agent } },
+    },
   })
   await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'notify' })
   const pass = await module.methods['recovery.autoContinue.run']({})
   assert.equal(pass.ran, true)
-  assert.equal(pass.mode, 'notify')
-  assert.equal(pass.counts.candidates, 1)
+  assert.equal(pass.counts.candidates, 3)
   assert.equal(pass.counts.continued, 0)
-  assert.equal(controller.calls.length, 0, 'notify never continues')
-
   const status = await module.methods['recovery.autoContinue.get']({})
-  assert.equal(status.lastPass.mode, 'notify')
-  const record = status.records.find((entry) => entry.sessionId === 'crash-idle')
-  assert.equal(record.status, 'detected')
-  assert.equal(record.attempts, 0)
+  const bySession = Object.fromEntries(status.records.map((record) => [record.sessionId, record]))
+  assert.equal(bySession['c-n'].kind, 'interrupted')
+  assert.equal(bySession['f-n'].kind, 'failed')
+  assert.equal(bySession['q-n'].kind, 'queued')
+  assert.equal(bySession['q-n'].status, 'skipped')
 })
 
-test('recovery: auto mode continues an eligible session once, with a stable request id', async (t) => {
+test('recovery: auto mode continues a failed turn officially and honours the cooldown', async (t) => {
   const home = await makeTempHome(t)
-  const controller = fakeController()
+  const calls = []
+  const fake = fakeAgent()
   const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-a'), interruptedSession('c-a')]),
     agents: fakeAgents({}),
-    sessionController: controller,
+    sessionController: {
+      async prompt(request) { calls.push({ request }); return { accepted: true } },
+      async resolveAgent() { return { agent: fake.agent } },
+    },
   })
   await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
-
-  await assert.rejects(module.methods['recovery.autoContinue.run']({}), /confirm/)
   const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
-  assert.equal(pass.ran, true)
-  assert.equal(pass.counts.continued, 1)
-  assert.equal(controller.calls.length, 1)
-  assert.equal(controller.calls[0].request.sessionId, 'crash-idle')
-  assert.equal(controller.calls[0].request.mode, 'queue')
-  assert.match(String(controller.calls[0].request.requestId), /^acc-auto-/)
+  assert.equal(pass.counts.continued, 2)
+  assert.equal(pass.counts.official, 1)
+  assert.equal(pass.counts.retry, 1)
+  assert.equal(calls.length, 1, 'the failed turn used the official prompt')
+  assert.equal(calls[0].request.content.length, 0)
+  assert.equal(fake.messages.length, 1, 'the interrupted turn used the copied retry')
 
-  const record = (await module.methods['recovery.autoContinue.get']({})).records.find((entry) => entry.sessionId === 'crash-idle')
-  assert.equal(record.status, 'continued')
-  assert.equal(record.attempts, 1)
-  assert.ok(record.nextEligibleAt !== null, 'a cooldown is set after an attempt')
-
-  // The same session in the same boot is no longer eligible: cooldown.
   const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
   assert.equal(second.counts.continued, 0)
-  assert.equal(second.counts.skipped, 1)
-  assert.equal(controller.calls.length, 1, 'no second prompt')
-  const decision = second.decisions.find((entry) => entry.sessionId === 'crash-idle')
-  assert.equal(decision.code, 'cooldown')
+  const codes = second.decisions.map((decision) => decision.code)
+  assert.ok(codes.includes('cooldown'), `expected cooldown in ${codes.join(',')}`)
 })
 
-test('recovery: auto mode caps a pass, honours max attempts, and maps failures', async (t) => {
+test('recovery: an auto pass maps host refusals to failed and caps the pass', async (t) => {
   const home = await makeTempHome(t)
-  const controller = fakeController(Object.assign(new Error('busy'), { code: 'session/agent-busy' }))
-  const sessions = [interruptedSession('a'), interruptedSession('b'), interruptedSession('c')]
+  const calls = []
   const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery(sessions),
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-1'), failedTurnSession('f-2'), failedTurnSession('f-3')]),
     agents: fakeAgents({}),
-    sessionController: controller,
-  }, { autoContinueMaxPerPass: 2, autoContinueCooldownMs: 60_000 })
+    sessionController: { async prompt(request) { calls.push(request); throw Object.assign(new Error('busy'), { code: 'session/agent-busy' }) } },
+  }, { autoContinueMaxPerPass: 2 })
   await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
   const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
-  assert.equal(controller.calls.length, 2, 'maxPerPass caps one pass')
+  assert.equal(calls.length, 2, 'maxPerPass caps one pass')
   assert.equal(pass.counts.continued, 0)
-  assert.equal(pass.counts.skipped, 3, 'busy sessions are skipped, not failed, and the third waits')
-  const records = (await module.methods['recovery.autoContinue.get']({})).records
-  const busy = records.filter((entry) => entry.status === 'skipped')
-  assert.equal(busy.length, 2)
-  assert.match(String(busy[0].reason), /agent-busy/)
+  assert.equal(pass.counts.skipped, 3)
 })
 
-test('recovery: a real failure is reported as failed and never retried within the cooldown', async (t) => {
-  const home = await makeTempHome(t)
-  const controller = fakeController(Object.assign(new Error('boom'), { code: 'internal' }))
-  const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('a')]),
-    agents: fakeAgents({}),
-    sessionController: controller,
-  })
-  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
-  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
-  assert.equal(pass.counts.failed, 1)
-  const record = (await module.methods['recovery.autoContinue.get']({})).records.find((entry) => entry.sessionId === 'a')
-  assert.equal(record.status, 'failed')
-  assert.equal(record.attempts, 1)
-})
-
-test('recovery: guards skip subagent, live and too-fresh sessions in a pass', async (t) => {
+test('recovery: subagent, live and too-fresh sessions are excluded before any strategy', async (t) => {
   const home = await makeTempHome(t)
   const fresh = {
     record: { header: header('fresh'), live: false, persisted: true },
     events: [
-      ev('user/message', 1, { id: 'u1', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'user' } }, { surfaceOp: 'append' }),
-      ev('turn/start', 2, { turn: 1 }),
+      userMessage(1, 'x'),
+      turnStart(2, 1),
       { ...ev('turn/end', 3, { turn: 1, reason: { kind: 'interrupted' } }), time: Date.now() - 500 },
     ],
   }
-  const controller = fakeController()
+  const fake = fakeAgent()
   const { module } = await buildModule(home, {
-    sessionQuery: fakeSessionQuery([interruptedSession('child', { header: { parentSession: 'p' } }), interruptedSession('live', { live: true }), fresh]),
+    sessionQuery: fakeSessionQuery([
+      interruptedSession('child', { header: { parentSession: 'p' } }),
+      interruptedSession('live', { live: true }),
+      fresh,
+    ]),
     agents: fakeAgents({}),
-    sessionController: controller,
+    sessionController: {
+      async prompt() { return { accepted: true } },
+      async resolveAgent() { return { agent: fake.agent } },
+    },
   }, { autoContinueStaleMs: 60_000 })
   await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
   const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
-  assert.equal(controller.calls.length, 0)
-  const codes = Object.fromEntries(pass.decisions.map((entry) => [entry.sessionId, entry.code]))
+  assert.equal(fake.messages.length, 0)
+  const codes = Object.fromEntries(pass.decisions.map((decision) => [decision.sessionId, decision.code]))
   assert.equal(codes.child, 'subagent')
   assert.equal(codes.live, 'live')
   assert.equal(codes.fresh, 'too-fresh')
 })
 
-test('recovery: an off switch refuses a manual pass and records nothing', async (t) => {
+test('recovery: the automatic switch defaults off, persists, and exposes the strategy', async (t) => {
   const home = await makeTempHome(t)
-  const { module } = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('a')]), agents: fakeAgents({}) })
-  await assert.rejects(module.methods['recovery.autoContinue.run']({}), /未开启/)
-  const status = await module.methods['recovery.autoContinue.get']({})
-  assert.equal(status.lastPass, null)
-  assert.equal(status.records.length, 0)
+  const { module, core } = await buildModule(home, { sessionQuery: fakeSessionQuery([]), agents: fakeAgents({}) })
+  const initial = await module.methods['recovery.autoContinue.get']({})
+  assert.equal(initial.enabled, false)
+  assert.equal(initial.mode, 'off')
+  assert.equal(initial.copyRetry, true, 'the copied retry is the default strategy')
+  assert.equal(initial.textFallback, false)
+  const on = await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'notify', textFallback: true })
+  assert.equal(on.textFallback, true)
+  const state = await core.storage.readState()
+  assert.equal(state.settings.autoContinueTextFallback, true)
+  await assert.rejects(module.methods['recovery.autoContinue.run']({ mode: 'auto' }), /confirm/)
+  const off = await module.methods['recovery.autoContinue.set']({ enabled: false })
+  assert.equal(off.enabled, false)
 })

@@ -1,6 +1,7 @@
 # 20 · 自动续跑（重启后继续）设计方案
 
-> 状态：**P0 + P1 + P2 已实现（v0.21.0）**：只读计划、手动续跑、自动续跑开关（off/notify/auto + boot sweep）。本文所有宿主 API 事实均来自对
+> 状态：**v0.22.0**：三档续跑已实现 —— 失败轮用官方空续跑、崩溃中断轮**复刻官方 retry**、
+> 有排队输入交给宿主恢复；自动开关（off/notify/auto + boot sweep）默认关闭。本文所有宿主 API 事实均来自对
 > `/opt/dsh-0233`（DSH 0.2.3-alpha.3）源码的阅读，未在本仓库运行验证；
 > 实现时必须逐条按 capability 探测，而不是假定存在。
 >
@@ -16,6 +17,27 @@
 | 每会话尝试次数上限 + 跨启动退避 + 可见计数 | 自动批准审批请求、绕过权限/沙箱 |
 | 只处理 crash 造成的 `interrupted` 尾巴 | 处理用户主动 `aborted`、正常 `completed`、`error`、子代理会话 |
 | 手动「立即续跑一次」与自动共用同一代码路径 | 静默重放可能有外部副作用的工具调用 |
+
+## 1.5 官方续跑能力矩阵（2026-12-01 逐行核对源码后的结论）
+
+| 场景 | 官方是否支持 | 官方入口 | 本插件做法 |
+| --- | --- | --- | --- |
+| 最后一步**失败**（可续错误码） | ✅ 支持 | `sessionController.prompt({content: []})`；资格由 `conversationContinuation` 投影给出；原生 UI 显示「继续生成」 | 直接用官方空续跑 |
+| 崩溃/关机**中断**轮（`turn/end{kind:'interrupted'}`） | ❌ 不支持 | 无（`interrupted` 不进可续集合） | **复刻官方 retry**：`resolveAgent` + `agent.followup` 空 retry 消息 |
+| 崩溃时已有**排队输入** | ⚠️ 部分 | `restoreInterrupted()` 在恢复 agent 时把已 claim 未消费的消息放回 `next-turn`；**不唤醒** | 不追加；提示打开会话即由宿主恢复 |
+| 会话级恢复 | ✅ 支持 | `resolveAgent` / `agentLoop.resume` | 复刻 retry 时使用 |
+
+关键源码位置（0.2.3-alpha.3）：
+- 空续跑实现：`@deepseek-ai/dsh-api-session-controller/lib/index.js:919-931`
+  —— 门禁通过后执行 `agent.followup(createUserMessage({ content: [], source }))`
+- 资格投影：`lib/index.js:471-530`（`turn/end.reason.kind === 'error'` + 7 个可续码 +
+  已有人类输入 + 最后一步 `assistant/attempt`）
+- retry 消息源：`lib/types/types.d.ts:379-386`（`{kind:'retry', rpcId, clientTimeZone?}`）
+- 官方 UI：`dsh-client-ui-conversation/lib/client.js`（`retryableFailure = useProjection('conversationContinuation')` → 「继续生成」）
+- inbox 恢复：`dsh-agent-loop/lib/index.js:186,1583`；`wakeDriver` 仅由 `followup/steer` 触发
+
+**结论**：官方没有「断点续跑」；失败续跑的**动作**（空 retry 消息）可以复刻到中断轮，
+但资格门禁必须由插件自己承担（会话闲置、非子代理、尝试上限、冷却、审计）。
 
 ## 2. 宿主事实（已核实）
 
@@ -90,20 +112,23 @@
 
 ## 4. 设计
 
-### 4.1 配置（`normalizeConfig` 白名单新增，加载期校验，全部默认 OFF）
+### 4.1 配置（`normalizeConfig` 白名单，加载期校验）
 
 | 字段 | 类型 | 默认 | 范围 | 含义 |
 | --- | --- | --- | --- | --- |
-| `autoContinue` | bool | `false` | — | 部署级总闸（插件 UI 开关再与之取与） |
-| `autoContinueMode` | string | `'off'` | `off`/`notify`/`auto` | `notify` 只记候选不续跑；`auto` 续跑 |
+| `autoContinue` | bool | `true` | — | 部署级允许（默认允许）；实际是否运行由 UI 开关决定 |
+| `autoContinueMode` | string | `'off'` | `off`/`notify`/`auto` | `notify` 只记候选；`auto` 续跑 |
+| `autoContinueCopyRetry` | bool | `true` | — | 中断轮复刻官方 retry（空 retry 消息），UI 可再关 |
+| `autoContinueTextFallback` | bool | `false` | — | 复刻不可用时是否退回追加可见文本 |
 | `autoContinueMaxAttempts` | int | `2` | 1..10 | 每会话每次启动最多尝试 |
-| `autoContinueCooldownMs` | int | `120000` | 60000..86400000 | 失败后的跨启动退避 |
-| `autoContinueStaleMs` | int | `300000` | 60000..86400000 | 只处理闲置超过该时长的会话 |
-| `autoContinueTurnTimeoutMs` | int | `600000` | 60000..3600000 | 单次尝试看门狗 |
-| `autoContinueMaxPerPass` | int | `3` | 1..20 | 每次 sweep 上限 |
-| `autoContinuePrompt` | string | 「（中文默认）继续未完成的任务；不要重复已经产生外部影响的工具调用。」 | ≤200 字符 | 续跑消息文本 |
+| `autoContinueCooldownMs` | int | `120000` | 60000..86400000 | 失败后的退避 |
+| `autoContinueStaleMs` | int | `300000` | 60000..86400000 | 会话至少闲置这么久才考虑 |
+| `autoContinueTurnTimeoutMs` | int | `600000` | 60000..3600000 | 单次续跑等待上限（官方入口带 AbortSignal） |
+| `autoContinueMaxPerPass` | int | `3` | 1..20 | 单次 sweep 最多续跑几条 |
+| `autoContinuePrompt` | string | 中文提示 | ≤200 字符 | **仅文本回退**使用 |
 
-生效条件：`config.autoContinue && state.settings.autoContinue` 且 `mode !== 'off'`。
+UI 开关持久化在 `state.settings`：`autoContinue` / `autoContinueMode` /
+`autoContinueCopyRetry` / `autoContinueTextFallback` / `autoContinuePrompt`。
 
 ### 4.2 持久状态（独立文档，不改 `state.json` 版本语义）
 
@@ -130,37 +155,31 @@
 
 同时把开关镜像到 `state.settings.autoContinue`（和 usage 开关同一套 `updateState` 约定）。
 
-### 4.3 资格判定表（每条都在 `resume` 之前重新读一遍）
+### 4.3 分类与资格（每次执行前重新扫描）
 
-| 条件 | 结论 |
-| --- | --- |
-| 尾事件是 `turn/end` 且 `reason.kind === 'interrupted'` | 候选（高置信） |
-| 原始尾巴是 `turn/start` 无 `step/start` 之后的内容、且 `agents.get(id)` 不存在 | 候选（中置信，仅在 persistence 可读时） |
-| `reason.kind` ∈ `aborted`（用户/父级取消） | 跳过，且**永不**自动续跑 |
-| `reason.kind` ∈ `completed` / `error` / `max-tokens` / `blocked` | 跳过（`error` 交给 llm-retry 的正常重试） |
-| `lastTurnEndReason === 'forked'` | 跳过（继承历史） |
-| `parentSession !== null`（子代理） | 跳过 |
-| `live === true` 或 `agents.get(id)` 有效 或 `sessions.get(id)` 有效（写租约被占） | 跳过 |
-| `cwd` 缺失 / 工作目录不可读 | 跳过并记原因 |
-| 最后事件时间距现在 < `autoContinueStaleMs` | 跳过（可能只是正在跑） |
-| 上次记录的 `lastEventSeq` 已推进 | 跳过（别人已经续过） |
-| 同会话 `attempts >= maxAttempts` 或 `Date.now() < nextEligibleAt` | 跳过（退避/放弃） |
-| 每次 sweep 超过 `maxPerPass` | 剩余留到下一次 |
+| 顺序 | 条件 | kind | 资格 | 动作 |
+| --- | --- | --- | --- | --- |
+| 1 | 会话 live / 活动未知 / 子代理 | — | 否 | 跳过 |
+| 2 | `conversationContinuation` 命中或本地折叠出可续错误结束 | `failed` | 是 | `prompt({content: []})`（官方空续跑） |
+| 3 | inbox 有排队消息或 `claim.interrupted > 0` | `queued` | 否 | 不追加；等宿主恢复 |
+| 4 | `turn/end{kind:'interrupted'}` 且 copyRetry | `interrupted` | 是 | `resolveAgent` + `agent.followup(空 retry)` |
+| 5 | 同上但 textFallback 开 | `interrupted` | 是 | `prompt({content:[text]})` |
+| 6 | 同上且两者都关 | `interrupted` | 否 | `interrupted-disabled` |
+| 7 | 其它 | — | 否 | `not-interrupted` |
+
+附加护栏（与 kind 独立）：冷却中、本启动尝试已达上限、中断太新（< `staleMs`）、
+上次检测后会话有新事件（`progressed`）→ 一律跳过。
+
+`requestId` 前缀：`acc-cont-`（官方空续跑）/ `acc-retry-`（复刻 retry）/ `acc-text-`（文本）。
 
 ### 4.4 执行流程（一次 sweep）
 
-1. 生成 `bootId`，`appReady.onReady`（或退化轮询）后延迟 5–10 s ± 抖动触发第一次。
-2. capability 探测：`sessionController.prompt` + `sessionQuery.listSessions` +
-   `agents.get` 任一缺失 → 功能 `unavailable`，**一次都不写**。
-3. `withLock('recoveryResume')` 取跨进程锁（防两个 DSH 实例同时扫）。
-4. 列表取最新 ≤50 个会话 → 逐个 capability 读尾 → 按 4.3 判资格。
-5. 对每个候选：`prompt`（`mode:'queue'`，`requestId` 用「bootId+sessionId+seq」派生，
-   幂等键）→ 成功则记录 `continued`，失败按错误码记 `skipped`/`failed`
-   （`session/agent-busy`、`session/writer-held` 一律视为「别人在处理」跳过）。
-6. 看门狗：`autoContinueTurnTimeoutMs` 到点仍未出现新的 `turn/start` 后再观察
-   `turn/end`，则 `agent.cancel({kind:'hook', reason})`，记 `timeout`，
-   该轮以 `aborted` 收尾 → **永不再自动续跑**。
-7. 结果写入 `lastPassResult`，审计只记计数。
+1. 读设置（部署允许 + UI 开关 + 策略）。
+2. `scanValue(30, force)` 取候选（复用只读扫描缓存；候选极少，只有候选才做官方投影读取）。
+3. 逐个分类，记录决策（含 kind / strategy / code / reason）。
+4. `notify`：只写 `state.recoveryResume` 的记录；`auto`：按策略执行，最多 `maxPerPass` 条。
+5. 审计一行：`mode / candidates / continued / skipped / failed`，不含正文。
+6. 失败按 code 归类：写租约/占用 → `skipped`；其它 → `failed` + 冷却。
 
 ### 4.5 安全护栏
 

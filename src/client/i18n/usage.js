@@ -1,7 +1,8 @@
 ACC.addI18n({
   zh: {
     'usage.byProviderTitle': '供应商与模型用量',
-    'usage.byProviderSubtitle': '{from} → {to} 的本地台账聚合；同一份数据按供应商和按模型各看一遍',
+    'usage.byProviderSubtitle': '{from} → {to}：由本地会话日志计算（不查询任何远程接口），同一份数据按供应商和按模型各看一遍',
+    'usage.byProviderLocalNote': '数据来源：本机会话事件里的 usage 字段（本地日 → 供应商 → 模型）。成本仅在配置 usagePrices 后按单价估算，不读供应商账单。',
     'usage.byProviderDays': '近 {count} 天',
     'usage.byProviderPeriod': '统计窗口',
     'usage.byProviderRefresh': '刷新',
@@ -57,7 +58,7 @@ ACC.addI18n({
     'usage.unitHour': '小时',
     'usage.unitMinute': '分',
     'usage.quotaTitle': '订阅额度窗口',
-    'usage.quotaSubtitle': '套餐自己报的 5 小时 / 每周窗口（与上面的本地台账互相独立）',
+    'usage.quotaSubtitle': '由供应商接口上报的套餐窗口（与上方本地台账互相独立：这里是「还允许多少」，上面是「用掉多少」）',
     'usage.quotaRefresh': '刷新额度',
     'usage.quotaLoading': '正在查询提供方…',
     'usage.quotaFailed': '额度查询失败',
@@ -179,7 +180,8 @@ ACC.addI18n({
   },
   en: {
     'usage.byProviderTitle': 'Usage by provider and model',
-    'usage.byProviderSubtitle': 'Ledger aggregate for {from} → {to}: the same data grouped by provider and by model',
+    'usage.byProviderSubtitle': '{from} → {to}: computed from local session logs (no remote API call), grouped by provider and by model',
+    'usage.byProviderLocalNote': 'Source: the usage field of local session events (local day → provider → model). Cost is estimated from usagePrices only when configured; provider bills are never read.',
     'usage.byProviderDays': 'last {count} days',
     'usage.byProviderPeriod': 'Window',
     'usage.byProviderRefresh': 'Refresh',
@@ -235,7 +237,7 @@ ACC.addI18n({
     'usage.unitHour': 'h',
     'usage.unitMinute': 'm',
     'usage.quotaTitle': 'Subscription windows',
-    'usage.quotaSubtitle': 'The 5-hour and weekly windows the plan reports about itself (independent of the local ledger above)',
+    'usage.quotaSubtitle': 'Windows reported by the provider API (independent of the local ledger above: this is “how much is left”, that one is “how much was used”)',
     'usage.quotaRefresh': 'Refresh quotas',
     'usage.quotaLoading': 'Querying the provider…',
     'usage.quotaFailed': 'Quota query failed',

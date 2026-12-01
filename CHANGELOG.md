@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.22.0 — 2026-12-02
+
+### Added
+
+- **Continuation now copies the host's own retry action for crash-interrupted turns.**
+  `recovery.resumeOnce` on a `turn/end{kind:'interrupted'}` session calls the official
+  `sessionController.resolveAgent`, then `agent.followup` with the message shape the host builds
+  for its own retry (`{role:'user', content: [], source:{kind:'retry', rpcId}}`). The session log
+  therefore records an **empty retry message**, not fabricated instructions, and the model
+  continues from the real transcript. Verified on a real session: the log gained
+  `user/message source={kind:'retry', rpcId:'acc-retry-…'} content=[]` and a new turn started.
+- **Failed turns use the official empty resume.** A session whose last step failed with one of the
+  seven continuable error codes is now a candidate and is continued with
+  `sessionController.prompt({content: []})` — the same path as the native “Continue generating”
+  button; eligibility is read from the host's `conversationContinuation` projection (via
+  `sessionProjectionCache`) and labelled when the local fold had to be used instead.
+- **Queued input is never appended to.** The official restore path (`restoreInterrupted`) replays
+  messages a crash left claimed but unconsumed; the plugin folds the host's inbox projection and
+  marks those sessions `queued`, leaving them to the host instead of stacking another turn.
+- `recovery.resumePlan` rows now carry `kind` (`failed` / `interrupted` / `queued`), `strategy`
+  (`official` / `retry` / `text`), the eligibility source and pending-input counts;
+  `recovery.resumeOnce` accepts `strategy` and returns it; the Recovery page shows a kind badge,
+  the strategy per row, and two strategy switches (copy retry / text fallback, default off).
+- New config: `autoContinueCopyRetry` (default true), `autoContinueTextFallback` (default false).
+
+### Changed
+
+- **Usage is documented and labelled as local-only.** `docs/21-USAGE-ANALYTICS.md` §7 was wrong to
+  claim those providers have “no API”: most can report quota windows with an inference key (the
+  plugin already queries 16 flavours), but per-model usage/billing reports mostly do not exist.
+  The panel now states in both languages that the numbers are computed from local session logs and
+  that cost is an estimate from `usagePrices`.
+- `docs/01-CONTRACT.md` gained a host-interface table (typed contract vs runtime interface) for
+  every continuation call; `docs/20-AUTO-CONTINUE.md` gained the verified capability matrix.
+
+### Notes
+
+- The host has no “breakpoint resume”: a restart closes the turn as `interrupted`, which is not in
+  the continuable error set, so the official empty resume cannot serve it. The copied retry is the
+  documented workaround, gated by the plugin's own guards (idle check, attempt cap, cooldown,
+  audit) because it runs outside the host's eligibility gate.
+- Verification on a real host classified 6 candidates (1 failure, 1 interruption, 4 subagents
+  refused) and appended exactly one empty retry message per continuation; both test continuations
+  then failed at the provider adapter because those sessions' recorded route no longer exists —
+  an environmental error outside the continuable set, so no retry loop.
+- 479 tests, `verify: ok`.
+
 ## 0.21.2 — 2026-12-01
 
 ### Docs
