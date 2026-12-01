@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.20.2 — 2026-12-01
+
+### Changed
+
+- **The continuation candidate table fits the settings panel.** It had four columns in a
+  576px pane, so the session id wrapped across lines and the action was clipped. It is now
+  three columns: session (title plus a truncated id), state (badge plus `turn · seq`), action.
+
+### Notes
+
+- Rendering the real panel caught this; the earlier card was functional but unreadable at the
+  deployment width.
+- 471 tests, `verify: ok`.
+
 ## 0.20.1 — 2026-12-01
 
 ### Fixed

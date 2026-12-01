@@ -508,29 +508,29 @@
           : h(C.Table, {
               columns: [
                 {
-                  key: 'title',
+                  key: 'sessionId',
                   label: t('recovery.resumeColumnSession'),
                   render: (row) =>
                     h(
-                      'div',
-                      { style: STACK_STYLE },
+                      'span',
+                      { title: String(row.sessionId), style: { display: 'inline-flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
                       h('span', null, row.title ? String(row.title) : t('recovery.untitled')),
-                      h('span', { style: { ...MUTED_STYLE, ...MONO_STYLE } }, String(row.sessionId)),
+                      h('span', { style: { ...MUTED_STYLE, ...MONO_STYLE } }, `${String(row.sessionId).slice(0, 12)}…`),
                     ),
-                },
-                {
-                  key: 'signal',
-                  label: t('recovery.resumeColumnSignal'),
-                  render: (row) => h('span', { style: MUTED_STYLE }, t('recovery.resumeSignal', { turn: String(row.turn ?? '?'), seq: String(row.lastEventSeq ?? '?') })),
                 },
                 {
                   key: 'eligible',
                   label: t('recovery.resumeColumnState'),
                   render: (row) =>
                     h(
-                      C.Badge,
-                      { tone: row.eligible === true ? 'success' : 'neutral', title: String(row.reason || '') },
-                      row.eligible === true ? t('recovery.resumeReady') : t('recovery.resumeNotReady', { reason: String(row.reason || row.code || '') }),
+                      'span',
+                      { style: { display: 'inline-flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
+                      h(
+                        C.Badge,
+                        { tone: row.eligible === true ? 'success' : 'neutral', title: String(row.reason || '') },
+                        row.eligible === true ? t('recovery.resumeReady') : t('recovery.resumeNotReady', { reason: String(row.reason || row.code || '') }),
+                      ),
+                      h('span', { style: MUTED_STYLE }, t('recovery.resumeSignal', { turn: String(row.turn ?? '?'), seq: String(row.lastEventSeq ?? '?') })),
                     ),
                 },
                 {
