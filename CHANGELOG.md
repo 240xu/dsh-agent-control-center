@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.1 — 2026-12-01
+
+### Fixed
+
+- **The access card's host-layer probe now returns a real verdict.** Calling the host
+  `connection.admit()` from the plugin failed with `cannot get property
+  "connection.authentication" without inject`, so the probe reported `Unknown` for every
+  address. It now makes one loopback request through the plugin's own prefix with the probed
+  `Host`/`Origin`, which is exactly the deployment's path: `403` = refused before the plugin,
+  `401` = trusted but no credential, `200` = allowed. Probe requests are marked with
+  `x-acc-probe: 1` and are not written to the recent-decision trail.
+
+### Notes
+
+- The card states the limitation honestly: a host-layer 403 happens before the plugin, so it
+  never appears in the trail — the probe is how that class is reproduced on demand.
+- 454 tests, `verify: ok` (13 modules).
+
 ## 0.18.0 — 2026-12-01
 
 ### Added

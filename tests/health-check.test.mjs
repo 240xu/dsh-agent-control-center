@@ -698,18 +698,18 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   const origin = 'https://dsh.sepic.space'
   const { core, module } = await setup(t, {
     services: {
-      connection: {
-        // The host layer trusts the declared pair and answers 401 because the
-        // synthetic probe carries no cookie; anything else is a 403.
-        admit: (request) => (request.headers.host === 'dsh.sepic.space' && request.headers.origin === origin
-          ? { rejection: 401 }
-          : { rejection: 403 }),
-      },
-      webServer: { host: '127.0.0.1', protocol: 'http' },
+      webServer: { host: '127.0.0.1', protocol: 'http:' },
       webApp: { getAdvertisedUrl: () => `${origin}/` },
     },
   })
   core.config.allowedOrigins = [origin]
+  // The startup wiring owns the real loopback probe; here it is a stub that
+  // answers like the host layer does: 401 for the declared pair, 403 otherwise.
+  const probed = []
+  core.accessProbe = async ({ host, origin: requestOrigin }) => {
+    probed.push({ host, origin: requestOrigin })
+    return requestOrigin === undefined ? { status: 401, detail: '' } : { status: host === 'dsh.sepic.space' && requestOrigin === origin ? 401 : 403, detail: '' }
+  }
   core.recordAccess({
     path: '/__agent-control-center/api',
     method: 'POST',
@@ -741,18 +741,20 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   assert.match(answer.recent[0].verdict, /Origin/)
   assert.equal(answer.counts.rejected403, 1)
   assert.equal(answer.probes.length, 2)
-  assert.deepEqual(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')
+  assert.equal(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')
+  assert.equal(answer.probes[0].hostLayer.status, 401)
   assert.equal(answer.probes[0].pluginLayer.accepted, true, 'the declared pair passes the plugin fence too')
   assert.deepEqual(answer.probes[1].hostLayer.verdict, 'untrusted')
   assert.equal(answer.probes[1].pluginLayer.accepted, false)
+  assert.equal(probed.length, 2, 'each probe is one real loopback request')
   assert.ok(answer.notes.some((note) => note.includes('--trusted-host')), 'the host-layer ownership is stated')
 
-  // The plugin fence still decides alone when the host exposes no connection.
+  // Without the startup probe the layer is unknown, never guessed.
   const standalone = await setup(t, { services: {} })
   standalone.core.config.allowedOrigins = [origin]
   const fenceAnswer = await standalone.module.methods['health.origins']({ probe: [{ host: 'dsh.sepic.space', origin }] })
   assert.equal(fenceAnswer.enforcement, 'plugin-fallback')
   assert.equal(fenceAnswer.probes[0].hostLayer.verdict, 'unknown')
   assert.equal(fenceAnswer.probes[0].pluginLayer.accepted, true)
-  assert.ok(fenceAnswer.notes.some((note) => note.includes('connection.admit')))
+  assert.ok(fenceAnswer.notes.some((note) => note.includes('插件未提供宿主层探测')))
 })

@@ -1071,6 +1071,7 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
                   rows: results,
                   empty: null,
                 }),
+            h(NoteLine, { t, text: t('health.originsHostDenialNote') }),
             recent.length === 0
               ? h(C.Empty, { title: t('health.originsRecentEmpty'), hint: t('health.originsRecentEmptyHint'), icon: 'inbox' })
               : h(C.Table, {

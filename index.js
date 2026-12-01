@@ -15,7 +15,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.18.0'
+export const VERSION = '0.18.1'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -166,7 +166,10 @@ export function apply(ctx, rawConfig) {
           return undefined
         }
       },
-      onRequest: (info) => core.recordAccess(info),
+      onRequest: (info) => {
+        if (info.probe === true) return
+        core.recordAccess(info)
+      },
       onRejected: (info) => {
         void core.storage
           .audit({ op: 'http.rejected', result: 'rejected', target: info.path, detail: `${info.method} ${info.status} from ${info.address}` })
@@ -205,5 +208,30 @@ export function apply(ctx, rawConfig) {
       'agent-control-center: http route',
     )
     log.info(`http channel mounted at ${HTTP_PREFIX}`)
+    /**
+     * Ask the host layer about one (Host, Origin) pair by making a real loopback
+     * request through the mounted prefix. The answer is the deployment's own
+     * verdict: 403 = refused before the plugin, 401 = trusted minus a credential,
+     * 200 = allowed. Used by the health page's "test this address" action only.
+     * @param {{ host: string, origin?: string }} input
+     * @returns {Promise<{ status: number | null, detail: string }>}
+     */
+    core.accessProbe = async (input) => {
+      let origin
+      try {
+        origin = routeCtx.get('webServer').getOrigin()
+      } catch (error) {
+        return { status: null, detail: `读取监听地址失败：${String(error?.message ?? error)}` }
+      }
+      const url = new URL(`${HTTP_PREFIX}/health`, origin)
+      const headers = { host: input.host, 'x-acc-probe': '1' }
+      if (typeof input.origin === 'string' && input.origin.length > 0) headers.origin = input.origin
+      try {
+        const response = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) })
+        return { status: response.status, detail: '' }
+      } catch (error) {
+        return { status: null, detail: `探测请求失败：${String(error?.message ?? error)}` }
+      }
+    }
   })
 }
