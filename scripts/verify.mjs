@@ -117,6 +117,7 @@ const MODULES = [
   ['export', 'lib/modules/k-export.js', 'src/client/pages/export.js', 'src/client/i18n/export.js', 'tests/export.test.mjs'],
   ['health', 'lib/modules/l-health.js', 'src/client/pages/health.js', 'src/client/i18n/health.js', 'tests/health-check.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
+  ['remote', 'lib/modules/n-remote.js', 'src/client/pages/remote.js', 'src/client/i18n/remote.js', 'tests/remote.test.mjs'],
 ]
 
 const present = []
@@ -125,6 +126,30 @@ for (const [id, host, page, i18n, test] of MODULES) {
   const done = files.host && files.page && files.i18n && files.test
   present.push({ id, ...files, done })
   if (!done) notes.push(`module ${id}: ${Object.entries(files).filter(([, value]) => !value).map(([key]) => key).join(', ')} incomplete`)
+}
+
+// Every literal `t('key')` / `ACC.t('key')` in a page or the shell must exist in
+// the dictionaries. A typo used to surface only as a raw key in the rendered
+// panel, so this gate turns it into a build failure.
+{
+  const sources = [
+    ...MODULES.map(([, , page]) => page),
+    'src/client/app.js',
+  ]
+  const i18nFiles = ['src/client/i18n/common.js', ...MODULES.map(([, , , i18n]) => i18n)]
+  const known = new Set()
+  for (const file of i18nFiles) {
+    if (!(await exists(file))) continue
+    for (const match of (await text(file)).matchAll(/^\s*'([A-Za-z0-9_.-]+)':/gm)) known.add(match[1])
+  }
+  for (const file of sources) {
+    if (!(await exists(file))) continue
+    const code = stripComments(await text(file))
+    for (const match of code.matchAll(/\bt\(\s*'([A-Za-z0-9_.-]+)'/g)) {
+      const key = match[1]
+      if (!known.has(key)) problems.push(`${file}: translated key "${key}" is missing from the dictionaries`)
+    }
+  }
 }
 
 if (await exists('client.js')) {

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.19.0 — 2026-12-01
+
+### Added
+
+- **Remote access page (module N): one-click Cloudflare Tunnel for this listener.** A
+  deployment bound to `127.0.0.1` has no address another device can use, which is exactly why
+  the host's own Remote connection panel reports it as unreachable. The new page closes that
+  gap end to end: store a Cloudflare API token (or use `CLOUDFLARE_API_TOKEN`), list the zones
+  it can edit, preview the exact writes for one hostname, then create or reuse the named
+  tunnel, write its ingress rules, upsert the CNAME and receive the connector token plus a
+  runnable command, a Docker command and a systemd unit. A verify action makes one HTTPS
+  request to the public hostname and distinguishes `200/401/302` (path works) from anything
+  else.
+- **The plugin starts no process.** The connector stays the deployment's job: `apply` hands
+  back the token and the command, so nothing a browser request triggers can execute code.
+  This keeps the plugin's "no subprocess" invariant intact while still removing the runbook.
+- **Honest read/write split.** `remote.status` performs no network request; `remote.preview`
+  performs reads only and reports `writesNothing: true`; `remote.apply` requires
+  `confirm: true`, is serialised by the plugin's cross-process lock, and appends an audit
+  record with counts but never the token. `remote.apply` also joins the compatibility gate, so
+  an unverified host refuses external writes.
+- Config field `remoteProxy` (`http(s)` URL, default empty = use `HTTPS_PROXY`/`HTTP_PROXY`),
+  validated at load. Token validation rejects short/whitespace values; the stored token lives
+  in the plugin's own `state.json` (mode 600) and is never echoed.
+
+### Notes
+
+- Cloudflare failures are mapped to actionable copy (`1000` invalid token, `9109` missing
+  permission, `10405` DNS exists, `1061` duplicate tunnel name, `1224` hostname bound
+  elsewhere), and the raw message is redacted before it reaches the page.
+- 466 tests (12 new in `tests/remote.test.mjs`, all through a fake Cloudflare transport), the
+  new page is verified through `scripts/verify.mjs` (14 modules, 13 pages).
+
 ## 0.18.3 — 2026-12-01
 
 ### Fixed

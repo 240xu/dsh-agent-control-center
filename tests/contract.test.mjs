@@ -30,6 +30,7 @@ import createInstruction from '../lib/modules/j-instruction.js'
 import createExport from '../lib/modules/k-export.js'
 import createHealth from '../lib/modules/l-health.js'
 import createQuota from '../lib/modules/m-quota.js'
+import createRemote from '../lib/modules/n-remote.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** Module id → factory + file, in registry order. */
@@ -47,13 +48,14 @@ const MODULES = [
   ['export', createExport, '../lib/modules/k-export.js'],
   ['health', createHealth, '../lib/modules/l-health.js'],
   ['quota', createQuota, '../lib/modules/m-quota.js'],
+  ['remote', createRemote, '../lib/modules/n-remote.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health', 'quota']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health', 'quota', 'remote']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'recovery', 'export']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'recovery', 'export']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -69,6 +71,7 @@ const EMPTY_STATES = {
   instruction: 'BLOCKED',
   export: 'BLOCKED',
   health: 'FULL',
+  remote: 'FULL',
 }
 
 const FULL_STATES = {
@@ -85,6 +88,7 @@ const FULL_STATES = {
   instruction: 'FULL',
   export: 'FULL',
   health: 'FULL',
+  remote: 'FULL',
 }
 
 const ALLOWED_STATES = new Set(['FULL', 'PARTIAL', 'BLOCKED'])
@@ -294,7 +298,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 90, 110],
+    [10, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 85, 90, 110],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -388,7 +392,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 13 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 14 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -526,7 +530,7 @@ test('registry: refresh() derives a state before probe() has run for an in-fligh
 // /health aggregate through the real plugin
 // ---------------------------------------------------------------------------
 
-test('health: aggregate exposes version, storage, 21 capabilities and twelve modules', async (t) => {
+test('health: aggregate exposes version, storage, 21 capabilities and fourteen modules', async (t) => {
   const harness = await startPlugin(t, { services: fullServices(), live: true })
   const health = await settledHealth(harness.base)
 
@@ -607,7 +611,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 13 })
+  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 14 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)

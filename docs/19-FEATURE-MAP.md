@@ -36,7 +36,8 @@
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
-| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` | 13 家订阅额度与余额（默认离线） |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` | 16 家订阅额度与余额（默认离线） |
+| `remote` (N) | `remote.summary` `remote.status` `remote.setToken` `remote.clearToken` `remote.zones` `remote.tunnels` `remote.preview` `remote.apply` `remote.connector` `remote.verify` | Cloudflare Tunnel 一键搭建（不启动进程） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
 
@@ -48,7 +49,7 @@
 
 ## 四、配置字段（14）
 
-`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`。
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`、`remoteProxy`。
 写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
 
 ### 4.1 访问白名单 `allowedOrigins`

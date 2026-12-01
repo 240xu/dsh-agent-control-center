@@ -1,7 +1,7 @@
 /**
  * DSH Agent Control Center — Host half.
  *
- * One row, one HTTP channel (`/__agent-control-center`), nine feature modules.
+ * One row, one HTTP channel (`/__agent-control-center`), fourteen feature modules.
  * The row never blocks activation: no host service is a hard dependency, the
  * route mounts only where a Web carrier exists, and every module reports its
  * own FULL/PARTIAL/BLOCKED state through `/health`.
@@ -17,15 +17,16 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.18.3'
+export const VERSION = '0.19.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
 /**
- * Methods that write host-owned data (instruction files, session archive,
- * templates applied to disk, diagnostics repairs). A compatibility verdict of
- * readOnly refuses them; plugin-owned storage keeps working so the user can
- * still inspect and repair the plugin itself.
+ * Methods that write outside the plugin's own storage: host-owned data
+ * (instruction files, session archive, templates applied to disk, diagnostics
+ * repairs) and external resources (Cloudflare tunnel/DNS via remote.apply). A
+ * compatibility verdict of readOnly refuses them; plugin-owned storage keeps
+ * working so the user can still inspect and repair the plugin itself.
  */
 const HOST_WRITE_METHODS = Object.freeze([
   'agents.save',
@@ -39,6 +40,7 @@ const HOST_WRITE_METHODS = Object.freeze([
   'templates.import',
   'meta.importApply',
   'diagnostics.fix',
+  'remote.apply',
 ])
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []
@@ -62,6 +64,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'export', load: () => import('./lib/modules/k-export.js') },
   { id: 'health', load: () => import('./lib/modules/l-health.js') },
   { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
+  { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
 ])
 
 /**
