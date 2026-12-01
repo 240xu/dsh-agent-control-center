@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.20.0 — 2026-12-01
+
+### Added
+
+- **Manual continuation on the Recovery page (auto-continue P0 + P1).** The page now answers
+  "which interrupted sessions could be continued from here, and why not the others", and can
+  continue one on an explicit click. `recovery.resumePlan` is read-only: it reuses the scan and
+  classifies every candidate as `ready` / `live` / `liveness-unknown` / `subagent` /
+  `not-interrupted` / `no_api`. `recovery.resumeOnce` requires `confirm: true`, calls the host's
+  `sessionController.prompt` (the same path the native UI uses: it resolves the agent from
+  persistence, composes the session preset, repairs the interrupted tail, then appends a new
+  user turn), derives a stable `requestId` from `sessionId + lastEventSeq + turn` so a retry is
+  idempotent, maps writer/agent contention to a conflict, and audits the attempt without
+  storing the prompt text. `recovery.resumeOnce` joins the compatibility write gate.
+- **No more folding on the Recovery page.** Evidence, the last user message, running sessions,
+  scan errors and the capability block are always visible; the accordion component was removed
+  from the page. The new continuation card is flat too: capability badges, the text that will
+  be sent, a candidate table with per-row state/reason and one confirm-gated action.
+
+### Notes
+
+- The automatic switch (config + boot sweep + attempt budget) stays the next stage (P2); the
+  design and verified host facts live in `docs/20-AUTO-CONTINUE.md`.
+- `sessionController.prompt` is probed at runtime; a host without it shows the candidate table
+  as read-only and refuses the action with an actionable message.
+- 471 tests (5 new for continuation: eligibility truth table, missing API, confirmation,
+  exact request, idempotent requestId, contention mapping, caller-supplied text), `verify: ok`.
+
 ## 0.19.0 — 2026-12-01
 
 ### Added

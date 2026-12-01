@@ -17,7 +17,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.19.0'
+export const VERSION = '0.20.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -41,6 +41,7 @@ const HOST_WRITE_METHODS = Object.freeze([
   'meta.importApply',
   'diagnostics.fix',
   'remote.apply',
+  'recovery.resumeOnce',
 ])
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []

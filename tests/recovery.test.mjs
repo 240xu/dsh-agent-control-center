@@ -816,3 +816,145 @@ test('recovery: a refreshed wide scan replaces the summary seed', async (t) => {
   assert.equal(counts.readSession, 24, 'the summary must take the refreshed counts, not re-read')
   assert.deepEqual(summary.candidates, { available: true, value: 3 })
 })
+
+// ---------------------------------------------------------------------------
+// Manual continuation (recovery.resumePlan / recovery.resumeOnce)
+// ---------------------------------------------------------------------------
+
+/** A session whose last turn was closed by crash repair. */
+function interruptedSession(id, extra = {}) {
+  return {
+    record: { header: header(id, extra.header ?? {}), live: extra.live === true, persisted: true },
+    events: [userMessage(1, 'do the thing'), turnStart(2, 1), stepStart(3, 1, 1), assistantToolCall(4, 1, 1, 'call-1', 'read'), stepEnd(5, 1, 1), turnEnd(6, 1, 'interrupted')],
+  }
+}
+
+/** A session that completed normally (never a candidate). */
+function completedSession(id) {
+  return {
+    record: { header: header(id), live: false, persisted: true },
+    events: [userMessage(1, 'hi'), turnStart(2, 1), stepStart(3, 1, 1), stepEnd(4, 1, 1), turnEnd(5, 1, 'completed')],
+  }
+}
+
+/** A session the user cancelled (never auto-resumable). */
+function abortedSession(id) {
+  return {
+    record: { header: header(id), live: false, persisted: true },
+    events: [userMessage(1, 'hi'), turnStart(2, 1), stepStart(3, 1, 1), turnEnd(4, 1, 'aborted')],
+  }
+}
+
+test('recovery: resumePlan marks only crash-interrupted, idle sessions as resumable', async (t) => {
+  const home = await makeTempHome(t)
+  const sessions = [
+    interruptedSession('crash-idle'),
+    interruptedSession('crash-live', { live: true }),
+    interruptedSession('crash-child', { header: { parentSession: 'parent-id' } }),
+    completedSession('done'),
+    abortedSession('aborted'),
+  ]
+  const promptCalls = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery(sessions),
+    agents: fakeAgents({}),
+    sessionController: { async prompt(request) { promptCalls.push(request); return { accepted: true } } },
+  })
+
+  const plan = await module.methods['recovery.resumePlan']({ limit: 10 })
+  assert.equal(plan.available, true)
+  assert.equal(plan.continuation.available, true)
+  assert.equal(plan.continuation.hostApi, 'sessionController.prompt')
+  const byId = Object.fromEntries(plan.candidates.map((row) => [row.sessionId, row]))
+  assert.equal(byId['crash-idle'].eligible, true, 'interrupted + idle is the one resumable shape')
+  assert.equal(byId['crash-idle'].code, 'ready')
+  assert.equal(byId['crash-idle'].lastEventSeq, 6)
+  assert.equal(byId['crash-idle'].turn, 1)
+  assert.equal(byId['crash-live'].eligible, false)
+  assert.equal(byId['crash-live'].code, 'live')
+  assert.equal(byId['crash-child'].eligible, false)
+  assert.equal(byId['crash-child'].code, 'subagent')
+  assert.equal(byId.done, undefined, 'a completed session is not a candidate at all')
+  assert.equal(byId.aborted, undefined, 'a user-aborted session is never a candidate')
+  assert.equal(plan.eligibleCount, 1)
+  assert.equal(plan.ineligibleCount, 2)
+  assert.equal(promptCalls.length, 0, 'the plan never calls the host')
+})
+
+test('recovery: resumePlan degrades when the host exposes no continuation API', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]), agents: fakeAgents({}) })
+  const plan = await module.methods['recovery.resumePlan']({})
+  assert.equal(plan.available, true)
+  assert.equal(plan.continuation.available, false)
+  assert.equal(plan.candidates[0].eligible, false)
+  assert.equal(plan.candidates[0].code, 'no_api')
+  assert.equal(plan.eligibleCount, 0)
+  assert.match(plan.note, /宿主未提供续跑接口/)
+})
+
+test('recovery: resumeOnce requires confirmation and the host API, and sends the exact request', async (t) => {
+  const home = await makeTempHome(t)
+  const calls = []
+  const { core, module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt(request, signal) { calls.push({ request, hasSignal: signal !== undefined }); return { accepted: true } } },
+  })
+
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle' }), /confirm/)
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true, text: 'x'.repeat(201) }), /200/)
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'unknown-id', confirm: true }), /不在当前续跑候选/)
+
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.accepted, true)
+  assert.equal(answer.mode, 'queue')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].request.sessionId, 'crash-idle')
+  assert.equal(calls[0].request.mode, 'queue')
+  assert.equal(calls[0].request.content.length, 1)
+  assert.equal(calls[0].request.content[0].type, 'text')
+  assert.ok(String(calls[0].request.content[0].text).length > 10, 'the default continuation text is sent')
+  assert.match(String(answer.requestId), /^acc-resume-/)
+  assert.equal(calls[0].request.requestId, answer.requestId)
+  assert.equal(calls[0].hasSignal, true)
+
+  // The request id is derived from the candidate, so a retry is idempotent at
+  // the host (which dedupes by requestId) instead of appending a second turn.
+  const retry = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true })
+  assert.equal(retry.requestId, answer.requestId)
+  assert.equal(calls.length, 2)
+
+  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
+  assert.match(audit, /recovery\.resume/)
+  assert.equal(audit.includes(String(calls[0].request.content[0].text)), false, 'the audit never stores the prompt text')
+})
+
+test('recovery: resumeOnce refuses without an API and maps host refusals to actionable errors', async (t) => {
+  const home = await makeTempHome(t)
+  const bare = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]), agents: fakeAgents({}) })
+  await assert.rejects(bare.module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true }), /宿主未提供续跑接口/)
+
+  for (const [code, matcher] of [['session/agent-busy', /占用/], ['session/writer-held', /占用/], ['gateway/boom', /被宿主拒绝/]]) {
+    const busy = await buildModule(home, {
+      sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+      agents: fakeAgents({}),
+      sessionController: { async prompt() { throw Object.assign(new Error('refused'), { code, hint: 'close the other window' }) } },
+    })
+    await assert.rejects(busy.module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true }), matcher)
+  }
+})
+
+test('recovery: resumeOnce takes a caller-supplied text and never exceeds its limit', async (t) => {
+  const home = await makeTempHome(t)
+  const calls = []
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt(request) { calls.push(request); return { accepted: true } } },
+  })
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'crash-idle', confirm: true, text: '  继续，但不要重复副作用调用  ' })
+  assert.equal(calls[0].content[0].text, '继续，但不要重复副作用调用')
+  assert.equal(answer.text, '继续，但不要重复副作用调用')
+})

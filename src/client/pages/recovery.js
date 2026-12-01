@@ -103,55 +103,6 @@
     return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
   }
 
-  /** Collapsible block with a real button header (keyboard + ARIA). */
-  function Disclosure(props) {
-    return h(
-      'div',
-      { style: STACK_STYLE },
-      h(
-        'button',
-        {
-          type: 'button',
-          onClick: props.onToggle,
-          'aria-expanded': props.open,
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '2px 0',
-            border: 0,
-            background: 'transparent',
-            color: 'inherit',
-            font: 'inherit',
-            cursor: 'pointer',
-            textAlign: 'left',
-          },
-        },
-        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
-        h('span', { style: MUTED_STYLE }, props.label),
-      ),
-      props.open ? props.children : null,
-    )
-  }
-
-  /** Prominent "detect only" banner: this page cannot and will not resume. */
-  function PolicyBanner(props) {
-    const { t } = props
-    return h(
-      C.Notice,
-      { tone: 'warn' },
-      h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-        h('strong', null, t('recovery.detectOnlyTitle')),
-        h('div', null, t('recovery.detectOnlyBody')),
-        h('ul', { style: { margin: '2px 0 0', paddingLeft: '18px' } },
-          h('li', null, t('recovery.detectOnlyBullet1')),
-          h('li', null, t('recovery.detectOnlyBullet2')),
-          h('li', null, t('recovery.detectOnlyBullet3')),
-        ),
-      ),
-    )
-  }
-
   /** @param {{ title?: unknown, candidate: Record<string, unknown>, t: Function }} props */
   function CandidateCard(props) {
     const candidate = props.candidate
@@ -221,8 +172,9 @@
       ),
       evidence.length > 0
         ? h(
-            Disclosure,
-            { open: openEvidence, onToggle: () => setOpenEvidence((value) => !value), label: t('recovery.evidenceToggle', { count: evidence.length }) },
+            'div',
+            { style: STACK_STYLE },
+            h('span', { style: FACT_LABEL_STYLE }, t('recovery.evidenceLabel', { count: evidence.length })),
             h(C.Code, { text: evidenceText_ }),
             typeof candidate.evidenceTruncated === 'number' && candidate.evidenceTruncated > 0
               ? h('div', { style: MUTED_STYLE }, t('recovery.evidenceTruncated', { count: ACC.fmt.num(candidate.evidenceTruncated) }))
@@ -231,8 +183,9 @@
         : null,
       hasMessage
         ? h(
-            Disclosure,
-            { open: openMessage, onToggle: () => setOpenMessage((value) => !value), label: t('recovery.messageToggle') },
+            'div',
+            { style: STACK_STYLE },
+            h('span', { style: FACT_LABEL_STYLE }, t('recovery.messageLabel')),
             h(C.Code, { text: String(message.text) }),
           )
         : h('div', { style: MUTED_STYLE }, t('recovery.noUserMessage')),
@@ -381,8 +334,9 @@
         data.budgetExceeded === true ? h(C.Notice, { tone: 'warn' }, t('recovery.budget')) : null,
         active.length > 0
           ? h(
-              Disclosure,
-              { open: openActive, onToggle: () => setOpenActive((value) => !value), label: `${t('recovery.activeTitle')}（${active.length}）` },
+              'div',
+              { style: STACK_STYLE },
+              h('h4', { style: { margin: 0 } }, `${t('recovery.activeTitle')}（${active.length}）`),
               h(C.Notice, { tone: 'neutral' }, t('recovery.activeNotice', { count: ACC.fmt.num(active.length) })),
               h(
                 'ul',
@@ -395,8 +349,9 @@
           : null,
         errors.length > 0
           ? h(
-              Disclosure,
-              { open: openErrors, onToggle: () => setOpenErrors((value) => !value), label: `${t('recovery.errorsTitle')}（${errors.length}）` },
+              'div',
+              { style: STACK_STYLE },
+              h('h4', { style: { margin: 0 } }, `${t('recovery.errorsTitle')}（${errors.length}）`),
               h(C.Notice, { tone: 'warn' }, t('recovery.errorsNotice', { count: ACC.fmt.num(errors.length) })),
               h(
                 'ul',
@@ -406,6 +361,7 @@
             )
           : null,
       ),
+      h(ResumeCard, { t, limit: props.limit, onDone: props.reload }),
       candidates.length === 0
         ? h(C.Empty, {
             title: t('recovery.empty'),
@@ -427,8 +383,8 @@
         C.Card,
         { title: t('recovery.capabilityTitle') },
         h(
-          Disclosure,
-          { open: openCapability, onToggle: () => setOpenCapability((value) => !value), label: t('recovery.capabilityToggle') },
+          'div',
+          { style: STACK_STYLE },
           h(C.KeyValues, {
             items: [
               {
@@ -451,6 +407,158 @@
           }),
         ),
       ),
+    )
+  }
+
+  /**
+   * Manual continuation. The table is the read-only plan (`recovery.resumePlan`);
+   * the button writes one new user turn after an explicit confirmation. Nothing
+   * here runs automatically: the automatic switch is the next stage.
+   * @param {{ t: Function, onDone: Function, limit: number }} props
+   */
+  function ResumeCard(props) {
+    const t = props.t
+    const state = ACC.useAsync((context) => ACC.api('recovery.resumePlan', { limit: props.limit }, context), [props.limit, props.reloadKey])
+    const [pending, setPending] = ACC.useState(null)
+    const [busy, setBusy] = ACC.useState('')
+    const [result, setResult] = ACC.useState(null)
+    const [failure, setFailure] = ACC.useState(null)
+
+    if (state.status === 'loading') return h(C.Card, { title: t('recovery.resumeTitle') }, h(C.Loading, { label: t('recovery.resumeLoading') }))
+    if (state.status === 'error') return h(C.Card, { title: t('recovery.resumeTitle') }, h(C.ErrorBox, { error: state.error, onRetry: state.reload }))
+    const data = state.data !== null && typeof state.data === 'object' && !Array.isArray(state.data) ? state.data : {}
+    if (data.available === false) {
+      return h(
+        C.Card,
+        { title: t('recovery.resumeTitle') },
+        h(C.Empty, { title: String(data.reason || t('recovery.resumeUnavailable')), hint: String(data.hint || ''), icon: 'info' }),
+      )
+    }
+    const continuation = data.continuation !== null && typeof data.continuation === 'object' ? data.continuation : {}
+    const rows = Array.isArray(data.candidates) ? data.candidates : []
+    const run = () => {
+      const target = pending
+      setPending(null)
+      setBusy(String(target.sessionId))
+      setFailure(null)
+      ACC.api('recovery.resumeOnce', { sessionId: target.sessionId, confirm: true, limit: props.limit })
+        .then((value) => {
+          setResult({ sessionId: String(target.sessionId), value })
+          state.reload()
+          if (typeof props.onDone === 'function') props.onDone()
+        })
+        .catch((error) => setFailure({ message: String(error.message || error), hint: error.hint }))
+        .finally(() => setBusy(''))
+    }
+    return h(
+      C.Card,
+      {
+        title: t('recovery.resumeTitle'),
+        subtitle: t('recovery.resumeSubtitle'),
+        actions: h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: state.reload, title: t('recovery.resumeRefresh') }, t('recovery.resumeRefresh')),
+      },
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+          h(
+            C.Badge,
+            { tone: continuation.available === true ? 'success' : 'warn' },
+            continuation.available === true ? t('recovery.resumeApiReady') : t('recovery.resumeApiMissing'),
+          ),
+          h(C.Badge, { tone: 'neutral' }, t('recovery.resumeModeNewTurn')),
+          h(C.Badge, { tone: 'neutral' }, t('recovery.resumeCounts', { eligible: ACC.fmt.num(data.eligibleCount ?? 0), total: ACC.fmt.num(rows.length) })),
+        ),
+        h('div', { style: MUTED_STYLE }, String(continuation.note || data.note || '')),
+        h('div', { style: MUTED_STYLE }, t('recovery.resumeTextLabel', { text: String(data.text || '') })),
+        failure !== null
+          ? h(C.Notice, { tone: 'danger' }, `${failure.message}${failure.hint ? ` — ${failure.hint}` : ''}`)
+          : null,
+        result !== null
+          ? h(
+              C.Notice,
+              { tone: 'success' },
+              t('recovery.resumeAccepted', {
+                sessionId: result.sessionId,
+                requestId: String(result.value !== null && typeof result.value === 'object' && result.value.requestId ? result.value.requestId : ''),
+              }),
+            )
+          : null,
+        rows.length === 0
+          ? h(C.Empty, { title: t('recovery.resumeEmpty'), hint: t('recovery.resumeEmptyHint'), icon: 'inbox' })
+          : h(C.Table, {
+              columns: [
+                {
+                  key: 'title',
+                  label: t('recovery.resumeColumnSession'),
+                  render: (row) =>
+                    h(
+                      'div',
+                      { style: STACK_STYLE },
+                      h('span', null, row.title ? String(row.title) : t('recovery.untitled')),
+                      h('span', { style: { ...MUTED_STYLE, ...MONO_STYLE } }, String(row.sessionId)),
+                    ),
+                },
+                {
+                  key: 'signal',
+                  label: t('recovery.resumeColumnSignal'),
+                  render: (row) => h('span', { style: MUTED_STYLE }, t('recovery.resumeSignal', { turn: String(row.turn ?? '?'), seq: String(row.lastEventSeq ?? '?') })),
+                },
+                {
+                  key: 'eligible',
+                  label: t('recovery.resumeColumnState'),
+                  render: (row) =>
+                    h(
+                      C.Badge,
+                      { tone: row.eligible === true ? 'success' : 'neutral', title: String(row.reason || '') },
+                      row.eligible === true ? t('recovery.resumeReady') : t('recovery.resumeNotReady', { reason: String(row.reason || row.code || '') }),
+                    ),
+                },
+                {
+                  key: 'action',
+                  label: t('recovery.resumeColumnAction'),
+                  render: (row) =>
+                    h(
+                      C.Btn,
+                      {
+                        tone: 'primary',
+                        disabled: row.eligible !== true || busy !== '',
+                        onClick: () => setPending(row),
+                        title: row.eligible === true ? t('recovery.resumeActionHint') : String(row.reason || ''),
+                      },
+                      busy === String(row.sessionId) ? t('recovery.resumeRunning') : t('recovery.resumeAction'),
+                    ),
+                },
+              ],
+              rows,
+              rowKey: 'sessionId',
+              empty: null,
+            }),
+      ),
+      pending === null
+        ? null
+        : h(
+            C.Modal,
+            {
+              title: t('recovery.resumeConfirmTitle'),
+              tone: 'warning',
+              onClose: () => setPending(null),
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: () => setPending(null) }, t('common.cancel')),
+                h(C.Btn, { tone: 'primary', onClick: run }, t('recovery.resumeConfirmAction')),
+              ),
+            },
+            h(
+              'div',
+              { style: STACK_STYLE },
+              h('div', null, t('recovery.resumeConfirmBody', { sessionId: String(pending.sessionId), turn: String(pending.turn ?? '?') })),
+              h('div', { style: MUTED_STYLE }, t('recovery.resumeConfirmText', { text: String(data.text || '') })),
+            ),
+          ),
     )
   }
 
