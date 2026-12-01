@@ -103,6 +103,23 @@
     return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
   }
 
+  function PolicyBanner(props) {
+    const { t } = props
+    return h(
+      C.Notice,
+      { tone: 'warn' },
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        h('strong', null, t('recovery.detectOnlyTitle')),
+        h('div', null, t('recovery.detectOnlyBody')),
+        h('ul', { style: { margin: '2px 0 0', paddingLeft: '18px' } },
+          h('li', null, t('recovery.detectOnlyBullet1')),
+          h('li', null, t('recovery.detectOnlyBullet2')),
+          h('li', null, t('recovery.detectOnlyBullet3')),
+        ),
+      ),
+    )
+  }
+
   /** @param {{ title?: unknown, candidate: Record<string, unknown>, t: Function }} props */
   function CandidateCard(props) {
     const candidate = props.candidate

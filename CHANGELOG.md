@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.20.1 — 2026-12-01
+
+### Fixed
+
+- **The Recovery section crashed with `PolicyBanner is not defined`.** Removing the accordion
+  0.20.0 also removed the read-only policy banner that lived next to it, so the settings
+  section threw at mount and the panel rendered empty. The banner is restored, and its copy now
+  states the split honestly: detection stays read-only, and the new “Continue once” action is
+  the one write the page can perform (confirmed, appended as a new user turn).
+
+### Notes
+
+- Caught by rendering the real settings panel in a browser, not by the unit tests: a missing
+  client-side function is a runtime reference, invisible to the build. The page check is now
+  part of this release's evidence.
+- 0.20.0 is superseded; use 0.20.1.
+- 471 tests, `verify: ok`.
+
 ## 0.20.0 — 2026-12-01
 
 ### Added
