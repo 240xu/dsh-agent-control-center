@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.18.0 — 2026-12-01
+
+### Added
+
+- **`allowedOrigins` allow-list for the plugin HTTP channel.** The fence used to compare
+  `Origin` with `Host` as raw strings, so a tunnel domain, an SSH port-forward or a TLS
+  terminator (default port omitted, `x-forwarded-proto` present) produced a 403 even when the
+  deployment was legitimate. The fence now canonicalises the authority and accepts a declared
+  pair: an `Origin` and `Host` that both resolve to a configured origin. Anything undeclared
+  stays refused, `Sec-Fetch-Site: cross-site` stays refused, and a non-loopback peer stays
+  refused. Config validation rejects paths, queries, credentials, non-http(s) schemes and
+  more than 20 entries at load.
+- **“Access allow-list and 403 diagnosis” card on the Health page.** It lists the configured
+  origins, tests the current page address against both layers (`connection.admit` for the
+  host, the plugin fence for this channel), and shows the recent 401/403 decisions with the
+  host/origin/layer that produced them. A 401 from the probe is reported as *trusted, only a
+  credential is missing*, which is the distinction that made these 403s hard to attribute.
+- `health.origins` (13th method of module L) returns that evidence; the HTTP channel now keeps
+  a bounded trail of 50 decisions (method, path, status, layer, host, origin, fetch site, peer).
+
+### Notes
+
+- Host-layer trust is owned by the deployment (`--trusted-host`, `web-runtime` `publicUrl`);
+  the plugin allow-list cannot and does not widen it. The card states which layer decided.
+- 454 tests, `verify: ok` (13 modules).
+
 ## 0.17.0 — 2026-12-01
 
 ### Changed

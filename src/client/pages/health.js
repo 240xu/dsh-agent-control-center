@@ -926,6 +926,181 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
     )
   }
 
+
+  /**
+   * Access fence: the configured origin whitelist, what the host layer says for
+   * the address this page runs on, and the recent 401/403 decisions the HTTP
+   * channel recorded. A test uses the page's own `location` so the answer is
+   * about the deployment the user is actually looking at.
+   * @param {{ t: Function }} props
+   */
+  function OriginsCard(props) {
+    const t = props.t
+    const [probes, setProbes] = ACC.useState([])
+    const state = ACC.useAsync(
+      (context) => ACC.api('health.origins', probes.length === 0 ? {} : { probe: probes }, context),
+      [probes],
+    )
+    const testSelf = () => {
+      try {
+        setProbes([{ host: String(window.location.host ?? ''), origin: String(window.location.origin ?? '') }])
+      } catch {
+        setProbes([])
+      }
+    }
+    const snippet = 'allowedOrigins:\n  - https://dsh.example.com'
+    return h(
+      BlockCard,
+      {
+        t,
+        title: t('health.originsTitle'),
+        subtitle: t('health.originsSubtitle'),
+        loading: state.status === 'loading',
+        onRefresh: state.reload,
+        refreshLabel: t('health.refresh.origins'),
+      },
+      h(BlockContent, {
+        t,
+        state,
+        render: (data) => {
+          const view = isRecord(data) ? data : {}
+          const configured = Array.isArray(view.configured) ? view.configured : []
+          const recent = Array.isArray(view.recent) ? view.recent : []
+          const results = Array.isArray(view.probes) ? view.probes : []
+          const counts = isRecord(view.counts) ? view.counts : {}
+          const notes = Array.isArray(view.notes) ? view.notes : []
+          const enforcement = textOf(view.enforcement)
+          const listener = isRecord(view.listener) ? view.listener : null
+          return h(
+            'div',
+            { style: STACK_STYLE },
+            h(
+              'div',
+              { className: 'acc-row', style: FLEX_WRAP_STYLE },
+              h(
+                C.Badge,
+                { tone: enforcement === 'host-connection' ? 'info' : 'neutral' },
+                enforcement === 'host-connection' ? t('health.originsEnforcementHost') : t('health.originsEnforcementPlugin'),
+              ),
+              listener === null
+                ? null
+                : h(C.Mono, { text: `${textOf(listener.host) || EMPTY_VALUE}:${textOf(listener.protocol) || EMPTY_VALUE}` }),
+              view.advertisedUrl
+                ? h(C.Mono, { text: textOf(view.advertisedUrl) })
+                : h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.originsNoAdvertised')),
+              h(
+                'span',
+                { className: 'acc-muted', style: SMALL_STYLE },
+                t('health.originsCounts', {
+                  total: ACC.fmt.num(counts.total ?? 0),
+                  rejected: ACC.fmt.num(counts.rejected403 ?? 0),
+                  unauthorized: ACC.fmt.num(counts.unauthorized401 ?? 0),
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'acc-row', style: { alignItems: 'center', gap: '8px' } },
+              h('span', { className: 'acc-muted', style: SMALL_STYLE }, `${t('health.originsConfigured')}:`),
+              configured.length === 0
+                ? h('span', { className: 'acc-muted', style: SMALL_STYLE }, t('health.originsConfiguredEmpty'))
+                : h(
+                    'span',
+                    { style: { display: 'inline-flex', flexWrap: 'wrap', gap: '4px' } },
+                    configured.map((entry, index) =>
+                      h(C.Mono, {
+                        key: `origin-${index}`,
+                        text: textOf(isRecord(entry) ? entry.origin : ''),
+                        title: isRecord(entry) ? `${textOf(entry.scheme)} · ${textOf(entry.authority)}` : undefined,
+                      }),
+                    ),
+                  ),
+              h(C.Btn, { tone: 'ghost', onClick: testSelf, title: t('health.originsTestHint') }, t('health.originsTest')),
+            ),
+            configured.length === 0
+              ? h(C.Empty, { title: t('health.originsSnippetTitle'), hint: t('health.originsSnippetHint'), icon: 'info' })
+              : null,
+            configured.length === 0
+              ? h('pre', { className: 'acc-mono', style: { margin: 0, padding: '8px', background: 'var(--acc-hover)', borderRadius: '6px', fontSize: '11px', whiteSpace: 'pre-wrap' } }, snippet)
+              : null,
+            results.length === 0
+              ? null
+              : h(C.Table, {
+                  columns: [
+                    { key: 'host', label: t('health.originsColumnHost'), truncate: true },
+                    { key: 'origin', label: t('health.originsColumnOrigin'), truncate: true },
+                    {
+                      key: 'hostLayer',
+                      label: t('health.originsColumnHostLayer'),
+                      render: (row) => {
+                        const layer = isRecord(row.hostLayer) ? row.hostLayer : {}
+                        const verdict = textOf(layer.verdict)
+                        const tone = verdict === 'trusted' ? 'success' : verdict === 'untrusted' ? 'danger' : 'warn'
+                        const label = verdict === 'trusted'
+                          ? t('health.originsLayerTrusted')
+                          : verdict === 'untrusted'
+                            ? t('health.originsLayerUntrusted')
+                            : t('health.originsLayerUnknown')
+                        return h(C.Badge, { tone, title: textOf(layer.detail) }, label)
+                      },
+                    },
+                    {
+                      key: 'pluginLayer',
+                      label: t('health.originsColumnPluginLayer'),
+                      render: (row) => {
+                        const layer = isRecord(row.pluginLayer) ? row.pluginLayer : {}
+                        const accepted = layer.accepted === true
+                        return h(
+                          C.Badge,
+                          { tone: accepted ? 'success' : 'danger', title: textOf(layer.hint) },
+                          accepted ? t('health.originsAccepted') : t('health.originsRefused'),
+                        )
+                      },
+                    },
+                    {
+                      key: 'hint',
+                      label: t('health.originsColumnHint'),
+                      render: (row) => {
+                        const pluginLayer = isRecord(row.pluginLayer) ? row.pluginLayer : {}
+                        const hostLayer = isRecord(row.hostLayer) ? row.hostLayer : {}
+                        const text = textOf(pluginLayer.hint) || textOf(hostLayer.detail) || EMPTY_VALUE
+                        return h('span', { className: 'acc-muted', style: SMALL_STYLE, ...BREAK_STYLE }, text)
+                      },
+                    },
+                  ],
+                  rows: results,
+                  empty: null,
+                }),
+            recent.length === 0
+              ? h(C.Empty, { title: t('health.originsRecentEmpty'), hint: t('health.originsRecentEmptyHint'), icon: 'inbox' })
+              : h(C.Table, {
+                  columns: [
+                    { key: 'at', label: t('health.originsColumnTime'), render: (row) => h('span', { className: 'acc-muted', style: SMALL_STYLE }, ACC.fmt.relTime(row.at)) },
+                    { key: 'request', label: t('health.originsColumnRequest'), render: (row) => h(C.Mono, { text: `${textOf(row.method)} ${textOf(row.path)}` }) },
+                    {
+                      key: 'status',
+                      label: t('health.originsColumnStatus'),
+                      render: (row) => h(
+                        C.Badge,
+                        { tone: row.status === null ? 'success' : row.status === 403 ? 'danger' : 'warn' },
+                        row.status === null ? t('health.originsStatusOk') : String(row.status),
+                      ),
+                    },
+                    { key: 'layer', label: t('health.originsColumnLayer'), render: (row) => h('span', { className: 'acc-muted', style: SMALL_STYLE }, textOf(row.layer)) },
+                    { key: 'host', label: t('health.originsColumnHost'), truncate: true },
+                    { key: 'origin', label: t('health.originsColumnOrigin'), truncate: true },
+                    { key: 'verdict', label: t('health.originsColumnVerdict'), truncate: true },
+                  ],
+                  rows: recent,
+                  empty: null,
+                }),
+            ...notes.map((note, index) => h(NoteLine, { key: `note-${index}`, t, text: note })),
+          )
+        },
+      }),
+    )
+  }
+
   /**
    * Page shell. The plugin's own health endpoint is probed once to learn which
    * modules the running host actually loaded: a host that predates the health
@@ -985,6 +1160,7 @@ const DRIFT_TONE = { 'startup-failed': 'danger', 'enabled-not-running': 'warn', 
       h(SectionsCard, { t, gate: gateView, onGateRefresh: gate.reload }),
       h(DriftCard, { t, gate: gateView, onGateRefresh: gate.reload }),
       h(CompatCard, { t, gate: gateView, onGateRefresh: gate.reload }),
+      h(OriginsCard, { t }),
     )
   }
 

@@ -28,6 +28,14 @@ test('normalizeConfig: defaults, overrides, and loud failures', () => {
   assert.throws(() => normalizeConfig({ maxBackups: 0 }), /maxBackups/)
   assert.throws(() => normalizeConfig({ usageRetentionDays: 1 }), /usageRetentionDays/)
   assert.throws(() => normalizeConfig({ storageDir: 'relative/path' }), /absolute/)
+  // allowedOrigins: canonicalised list of origins, never paths or credentials.
+  assert.deepEqual(normalizeConfig({ allowedOrigins: ['https://DSH.sepic.space/', 'https://dsh.sepic.space'] }).allowedOrigins, ['https://dsh.sepic.space'])
+  assert.throws(() => normalizeConfig({ allowedOrigins: 'https://dsh.sepic.space' }), /must be an array/)
+  assert.throws(() => normalizeConfig({ allowedOrigins: ['dsh.sepic.space'] }), /not an absolute URL/)
+  assert.throws(() => normalizeConfig({ allowedOrigins: ['ftp://dsh.sepic.space'] }), /http or https/)
+  assert.throws(() => normalizeConfig({ allowedOrigins: ['https://dsh.sepic.space/path'] }), /must be an origin/)
+  assert.throws(() => normalizeConfig({ allowedOrigins: ['https://user:pw@dsh.sepic.space'] }), /must not carry credentials/)
+  assert.throws(() => normalizeConfig({ allowedOrigins: Array.from({ length: 21 }, (_, index) => `https://h${index}.example`) }), /at most 20/)
   assert.throws(() => normalizeConfig({ enabled: 'yes' }), /enabled/)
 })
 

@@ -9,14 +9,14 @@ import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
 import { ApiError } from '../lib/core/errors.js'
-import { createHttp } from '../lib/core/http.js'
+import { createHttp, evaluateFallbackTrust } from '../lib/core/http.js'
 import { apply as applyPlugin, HTTP_PREFIX } from '../index.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
 /** Channel with a deterministic stub dispatcher; every call is recorded. */
-function createChannel({ dispatch, health } = {}) {
+function createChannel({ dispatch, health, allowedOrigins } = {}) {
   const calls = []
   const logs = []
   const channel = createHttp({
@@ -53,6 +53,7 @@ function createChannel({ dispatch, health } = {}) {
       }
     },
     health: health ?? (() => ({ ok: true })),
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
   })
   return { channel, calls, logs }
 }
@@ -564,4 +565,41 @@ test('http: a 0.2.3 connection service answers through admit() instead of reques
   assert.equal(allowed.status, 200, 'an admission without a rejection is allowed through')
   assert.equal(admissions, 2)
   assert.equal(logs.some((line) => line.includes('connection.admit failed')), false)
+})
+
+test('http: the fallback fence admits a declared deployment origin', async (t) => {
+  const origin = 'https://dsh.example.com'
+  const { channel } = createChannel({ allowedOrigins: [origin] })
+  const { base } = await startServer(t, channel.handler)
+  const post = JSON.stringify({ method: 'echo', params: {} })
+
+  // The pure decision is what the health page explains; assert its codes too.
+  const same = evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] })
+  assert.deepEqual(same, { code: 'ok' })
+  assert.equal(evaluateFallbackTrust({ headers: { host: 'evil.example', origin: 'https://evil.example' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'untrusted_host')
+  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin: 'https://other.example' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'origin_mismatch')
+  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'ok', 'no Origin is fine once the Host is declared')
+  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin }, remoteAddress: '10.0.0.9', allowedOrigins: [origin] }).code, 'loopback_peer')
+  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin, 'sec-fetch-site': 'cross-site' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'cross_site')
+
+  // A real request: the proxy presents the public Host and Origin, the socket
+  // peer is still loopback, so the declared pair reaches the dispatcher.
+  const declared = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: origin }, body: post })
+  assert.equal(declared.status, 200, 'declared origin is admitted')
+  const undeclared = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'evil.example', Origin: 'https://evil.example' }, body: post })
+  assert.equal(undeclared.status, 403, 'anything outside the allow-list stays refused')
+  const wrongOrigin = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: 'https://other.example' }, body: post })
+  assert.equal(wrongOrigin.status, 403, 'a declared Host does not admit an undeclared Origin')
+})
+
+test('http: the fallback fence honours x-forwarded-proto for a TLS-terminating proxy', async (t) => {
+  const origin = 'https://dsh.example.com'
+  const { channel } = createChannel({ allowedOrigins: [origin] })
+  const { base } = await startServer(t, channel.handler)
+  const forwarded = await fetch(`${base}/acc/api`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: origin, 'x-forwarded-proto': 'https' },
+    body: JSON.stringify({ method: 'echo', params: {} }),
+  })
+  assert.equal(forwarded.status, 200)
 })

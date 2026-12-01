@@ -35,7 +35,7 @@
 | `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` | 中断检测（只读） |
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
-| `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` | 插件/设置体检 |
+| `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
 | `quota` (M) | `quota.summary` `quota.list` `quota.catalog` | 13 家订阅额度与余额（默认离线） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
@@ -46,10 +46,29 @@
 余额型：OpenRouter、DeepSeek、Moonshot、xAI、Xiaomi MiMo、**New-API 家族**。
 详见 `docs/18-SUBSCRIPTION-QUOTAS.md`（含端点与出处）。
 
-## 四、配置字段（13）
+## 四、配置字段（14）
 
-`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`。
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`。
 写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
+
+### 4.1 访问白名单 `allowedOrigins`
+
+插件自己的 HTTP 通道默认只信任与监听地址同源、同 Host 的页面。通过隧道域名或反代
+（`https://dsh.sepic.space`、SSH 端口转发、`http://192.168.0.5:3080`）访问时，把**页面
+使用的 origin** 写进 `allowedOrigins`，插件 fence 才会把该 Host/Origin 当成自己的一部分：
+
+```yaml
+- id: agent-control-center
+  config:
+    allowedOrigins:
+      - https://dsh.sepic.space
+```
+
+- 只接受 `http(s)://host[:port]`；带路径、查询、userinfo 或非 http(s) 协议在加载时报错。
+- 去重并规范化（大小写、默认端口）；最多 20 条。
+- 宿主层仍然独立判定：`--trusted-host <域名>` 与 `publicUrl` 由 DSH 启动参数/`web-runtime`
+  行决定，插件白名单不会绕过它。
+- Health 页的「访问白名单与 403 诊断」用当前页面地址实测两层判定，并列出最近 401/403。
 
 ## 五、写路径（唯一会改文件的四类动作）
 

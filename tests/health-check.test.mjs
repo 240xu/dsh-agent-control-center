@@ -22,7 +22,7 @@ import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const SECRET = 'sk-abcdefghijklmnopqrstuvwxyz'
 const STATIC_SCAN_NOTE = '静态扫描：只覆盖构建产物内的字面量注册，可能漏检动态生成的 id'
-const METHODS = ['health.compat', 'health.drift', 'health.plugins', 'health.sections', 'health.settings', 'health.summary']
+const METHODS = ['health.compat', 'health.drift', 'health.origins', 'health.plugins', 'health.sections', 'health.settings', 'health.summary']
 
 /**
  * Isolate `$DSH_HOME` for one test and build a real core around a fake Cordis
@@ -692,4 +692,67 @@ test('health.drift: a throwing plugin manager is contained', async (t) => {
   assert.equal(drift.available, true, 'the editor side still answers')
   assert.equal(drift.mountedRows, 1)
   assert.equal(drift.notes.some((note) => note.includes('ipc closed')), true)
+})
+
+test('health: the access allow-list explains host and plugin verdicts from real decisions', async (t) => {
+  const origin = 'https://dsh.sepic.space'
+  const { core, module } = await setup(t, {
+    services: {
+      connection: {
+        // The host layer trusts the declared pair and answers 401 because the
+        // synthetic probe carries no cookie; anything else is a 403.
+        admit: (request) => (request.headers.host === 'dsh.sepic.space' && request.headers.origin === origin
+          ? { rejection: 401 }
+          : { rejection: 403 }),
+      },
+      webServer: { host: '127.0.0.1', protocol: 'http' },
+      webApp: { getAdvertisedUrl: () => `${origin}/` },
+    },
+  })
+  core.config.allowedOrigins = [origin]
+  core.recordAccess({
+    path: '/__agent-control-center/api',
+    method: 'POST',
+    status: 403,
+    layer: 'host',
+    code: 'origin_mismatch',
+    host: 'dsh.sepic.space:38085',
+    origin,
+    site: 'same-origin',
+    address: '127.0.0.1',
+  })
+
+  const answer = await module.methods['health.origins']({
+    probe: [
+      { host: 'dsh.sepic.space', origin },
+      { host: 'evil.example', origin: 'https://evil.example' },
+    ],
+  })
+  assert.equal(answer.available, true)
+  assert.equal(answer.enforcement, 'host-connection')
+  assert.equal(answer.configured.length, 1)
+  assert.equal(answer.configured[0].origin, origin)
+  assert.equal(answer.configured[0].authority, 'dsh.sepic.space')
+  assert.equal(answer.listener.host, '127.0.0.1')
+  assert.equal(answer.advertisedUrl, `${origin}/`)
+  assert.equal(answer.recent.length, 1)
+  assert.equal(answer.recent[0].status, 403)
+  assert.equal(answer.recent[0].layer, 'host')
+  assert.match(answer.recent[0].verdict, /Origin/)
+  assert.equal(answer.counts.rejected403, 1)
+  assert.equal(answer.probes.length, 2)
+  assert.deepEqual(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')
+  assert.equal(answer.probes[0].pluginLayer.accepted, true, 'the declared pair passes the plugin fence too')
+  assert.deepEqual(answer.probes[1].hostLayer.verdict, 'untrusted')
+  assert.equal(answer.probes[1].pluginLayer.accepted, false)
+  assert.ok(answer.notes.some((note) => note.includes('--trusted-host')), 'the host-layer ownership is stated')
+
+  // The plugin fence still decides alone when the host exposes no connection.
+  const standalone = await setup(t, { services: {} })
+  standalone.core.config.allowedOrigins = [origin]
+  const fenceAnswer = await standalone.module.methods['health.origins']({ probe: [{ host: 'dsh.sepic.space', origin }] })
+  assert.equal(fenceAnswer.enforcement, 'plugin-fallback')
+  assert.equal(fenceAnswer.probes[0].hostLayer.verdict, 'unknown')
+  assert.equal(fenceAnswer.probes[0].pluginLayer.accepted, true)
+  assert.ok(fenceAnswer.notes.some((note) => note.includes('connection.admit')))
 })
