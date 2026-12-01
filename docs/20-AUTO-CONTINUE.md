@@ -1,0 +1,236 @@
+# 20 · 自动续跑（重启后继续）设计方案
+
+> 状态：**方案已调研，尚未实现**。本文所有宿主 API 事实均来自对
+> `/opt/dsh-0233`（DSH 0.2.3-alpha.3）源码的阅读，未在本仓库运行验证；
+> 实现时必须逐条按 capability 探测，而不是假定存在。
+>
+> 目标：给「中断恢复检测」（模块 I `recovery`，只读）加一个**开关**，
+> 在终端/DSH 进程重启后自动继续被中断的工作，形态参考 opencode v2。
+
+## 1. 目标与非目标
+
+| 做 | 不做 |
+| --- | --- |
+| 开关默认关闭；打开后，插件在**下一次宿主启动**时扫描并续跑被中断的会话 | 重启 DSH 进程/终端本身（插件没有进程控制能力） |
+| 续跑 = 追加一条**新的 user turn**（可审计、模型可见） | 「复活」原来那一轮（宿主语义里旧轮已终结） |
+| 每会话尝试次数上限 + 跨启动退避 + 可见计数 | 自动批准审批请求、绕过权限/沙箱 |
+| 只处理 crash 造成的 `interrupted` 尾巴 | 处理用户主动 `aborted`、正常 `completed`、`error`、子代理会话 |
+| 手动「立即续跑一次」与自动共用同一代码路径 | 静默重放可能有外部副作用的工具调用 |
+
+## 2. 宿主事实（已核实）
+
+### 2.1 如何判定「被中断」
+
+- 会话持久化为 JSONL，header 无 in-flight 标记、无 watermark。
+  `interruption` 完全由**不平衡的尾巴**推导：最后一个 `turn/start` 没有对应 `turn/end`。
+- `TurnEndReasonMap` 中 `interrupted: { kind: 'interrupted' }` 的文档含义：
+  崩溃遗留轮由 `agent-loop` 续接时补写，或由 `session-query` 冷读时合成；
+  **活着的 loop 从不发这个标记**（`dsh-session/src/types.ts`）。
+- 修复工具：`interruptedTurnClosers(events)` / `openTurnClosers()` /
+  `ToolCallRecovery`（`dsh-session/src/repair.ts`，会合成 `TOOL_OUTCOME_UNKNOWN`/
+  `TOOL_NOT_STARTED`）。
+- 只读读法（模块 I 已在用）：`sessionQuery.listSessions()`、`readSession(id)`
+  （冷读返回已平衡事件）、`observeSession`；原始尾巴走 `sessionPersistence.open(id,'read')`。
+
+### 2.2 如何「续跑」（公开 API）
+
+优先级从高到低，实现时按 capability 探测：
+
+1. `ctx.sessionController.resolveAgent(sessionId)` → `{ agent }` 或错误
+   （`session/agent-busy` 子代理占用、`session/writer-held` 写租约冲突）。
+   **这是正确路径**：它从持久化恢复，并按会话预设组装 agent。
+2. `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`（`.agent`）；
+   会拿写租约、补 `interruptedTurnClosers`、恢复 inbox claim，**但不启动任何轮**。
+   缺点：`setup`（预设工具/模型组成）是 `@deepseek-ai/dsh-api-session-controller` 私有，
+   直接用它可能得到「没有预设工具」的 agent。
+3. 起轮：`agent.followup(createUserMessage({ content: [{type:'text',text}], source:{kind:'user'} }))`
+   （`createUserMessage` 来自 `@deepseek-ai/dsh-llm`，本插件未声明该依赖 →
+   需要用 `ctx.sessionController.prompt(...)` 作为等价公开入口，见下）。
+4. `ctx.sessionController.prompt({ requestId, sessionId, mode: 'queue', content })`
+   —— `@Remote('prompt')` 公共 API，与原生 UI 走同一路径（先 resolveAgent 再起轮）。
+   **优先用这个**：不需要插件 import 宿主内部包，也不需要自己持有 agent 句柄。
+
+### 2.3 启动时机
+
+- `ctx.appReady.onReady(listener)`：由 launcher 提供，在 `boot()` 完成、
+  `loader.await()` 与 `auditStartupEntries` 之后触发；此时 WebServer 已绑定端口。
+- 插件当前 `inject: []`（所有服务可选）；实现时用 `ctx.get('appReady')` 探测，
+  缺失则退化为「延迟轮询 + 首次 `recovery.scan` 时补跑」。
+
+### 2.4 宿主现有先例
+
+- `dsh-schedule` 的 `recoverOutstandingExecution()` 就是重启续跑范本：
+  `resolveAgent(sessionId)` → `agent.inbox.remove(id)` → `agent.followup(message)`，
+  with 注释「restored inbox 不会自己唤醒空闲 agent，必须把同一身份重新排到下一轮」。
+- `dsh-purge` 的 `continue-retry` 只在**活进程内**生效（内存 tracker），重启即失效。
+- `dsh-goal` 重启后自动 `disarmed`（continuation 权限是 process-local 的）。
+- 结论：宿主**没有**面向插件的「自动续跑」开关实现；本功能是插件侧的受控封装。
+
+### 2.5 明确不可行（无宿主支持）
+
+- 续接**同一轮**（只能是第 N+1 轮）。
+- 续跑用户主动 `aborted` 的轮（设计上永不）。
+- 重启/拉起 DSH 进程或终端。
+- 自动解决审批。
+- 可靠的「宿主 boot 完成」事件（`appReady` 存在但不在插件 compat 表里，需运行时探测）。
+- 免宿主内部 import 的消息工厂（改用 `sessionController.prompt` 规避）。
+
+## 3. 与 opencode v2 的对照
+
+| opencode v2 做法 | 我们是否抄 | 理由 |
+| --- | --- | --- |
+| 每轮开始写 durable execution claim（写前意图），终止事件才释放 | **抄**（用 `turn/end{interrupted}` 作等价信号） | 不需要扫描历史就能判定「死在轮中」 |
+| 每次启动做一次 sweep，自动续跑 | **抄**，但默认关 + 开关 | 无人在场时烧 token 是真实风险 |
+| 续跑时注入一条「服务器重启了，从未完成的继续，不要重复已完成工作」的**可见消息** | **抄** | DSH 要求「模型可见 ⟺ 已记录」，用新 user turn 承载 |
+| 每轮 attempt 计数 + 上限（默认 10）→ 超限终止 | **抄**，默认 2，范围 1..10 | 防崩溃循环 |
+| 单 owner sweep（锁 + 死 PID 检查） | **抄** | 多 DSH 实例共享存储目录 |
+| 用户取消/完成/失败的会话不续跑 | **抄** | 尊重用户意图 |
+| 无常驻用户开关（无条件 sweep） | **不抄** | 我们默认 OFF + 三档模式 |
+| 同轮内工具结果对账（不确定的标为 backgrounded，不重放） | **部分抄** | 续跑提示词明确禁止重复副作用调用；不自动重放 |
+
+## 4. 设计
+
+### 4.1 配置（`normalizeConfig` 白名单新增，加载期校验，全部默认 OFF）
+
+| 字段 | 类型 | 默认 | 范围 | 含义 |
+| --- | --- | --- | --- | --- |
+| `autoContinue` | bool | `false` | — | 部署级总闸（插件 UI 开关再与之取与） |
+| `autoContinueMode` | string | `'off'` | `off`/`notify`/`auto` | `notify` 只记候选不续跑；`auto` 续跑 |
+| `autoContinueMaxAttempts` | int | `2` | 1..10 | 每会话每次启动最多尝试 |
+| `autoContinueCooldownMs` | int | `120000` | 60000..86400000 | 失败后的跨启动退避 |
+| `autoContinueStaleMs` | int | `300000` | 60000..86400000 | 只处理闲置超过该时长的会话 |
+| `autoContinueTurnTimeoutMs` | int | `600000` | 60000..3600000 | 单次尝试看门狗 |
+| `autoContinueMaxPerPass` | int | `3` | 1..20 | 每次 sweep 上限 |
+| `autoContinuePrompt` | string | 「（中文默认）继续未完成的任务；不要重复已经产生外部影响的工具调用。」 | ≤200 字符 | 续跑消息文本 |
+
+生效条件：`config.autoContinue && state.settings.autoContinue` 且 `mode !== 'off'`。
+
+### 4.2 持久状态（独立文档，不改 `state.json` 版本语义）
+
+新文档 `recovery-resume.json`（`withLock('recoveryResume')`，原子写，mode 600）：
+
+```jsonc
+{
+  "version": 1,
+  "bootId": "uuid-per-plugin-load",
+  "lastPassAt": "iso",
+  "lastPassResult": { "scanned": 0, "eligible": 0, "attempted": 0, "continued": 0, "skipped": 0, "failed": 0 },
+  "sessions": {
+    "<sessionId>": {
+      "turn": 12, "lastEventSeq": 345, "lastEventType": "turn/end",
+      "status": "detected|skipped|attempting|continued|failed|gave-up|timeout",
+      "attempts": 1, "lastAttemptAt": "iso", "nextEligibleAt": "iso",
+      "bootId": "uuid", "reason": "short-code"
+    }
+  }
+}
+```
+
+约束：≤200 条会话记录，按 `lastAttemptAt` 修剪；**不存正文、不存提示词、不存会话标题**。
+
+同时把开关镜像到 `state.settings.autoContinue`（和 usage 开关同一套 `updateState` 约定）。
+
+### 4.3 资格判定表（每条都在 `resume` 之前重新读一遍）
+
+| 条件 | 结论 |
+| --- | --- |
+| 尾事件是 `turn/end` 且 `reason.kind === 'interrupted'` | 候选（高置信） |
+| 原始尾巴是 `turn/start` 无 `step/start` 之后的内容、且 `agents.get(id)` 不存在 | 候选（中置信，仅在 persistence 可读时） |
+| `reason.kind` ∈ `aborted`（用户/父级取消） | 跳过，且**永不**自动续跑 |
+| `reason.kind` ∈ `completed` / `error` / `max-tokens` / `blocked` | 跳过（`error` 交给 llm-retry 的正常重试） |
+| `lastTurnEndReason === 'forked'` | 跳过（继承历史） |
+| `parentSession !== null`（子代理） | 跳过 |
+| `live === true` 或 `agents.get(id)` 有效 或 `sessions.get(id)` 有效（写租约被占） | 跳过 |
+| `cwd` 缺失 / 工作目录不可读 | 跳过并记原因 |
+| 最后事件时间距现在 < `autoContinueStaleMs` | 跳过（可能只是正在跑） |
+| 上次记录的 `lastEventSeq` 已推进 | 跳过（别人已经续过） |
+| 同会话 `attempts >= maxAttempts` 或 `Date.now() < nextEligibleAt` | 跳过（退避/放弃） |
+| 每次 sweep 超过 `maxPerPass` | 剩余留到下一次 |
+
+### 4.4 执行流程（一次 sweep）
+
+1. 生成 `bootId`，`appReady.onReady`（或退化轮询）后延迟 5–10 s ± 抖动触发第一次。
+2. capability 探测：`sessionController.prompt` + `sessionQuery.listSessions` +
+   `agents.get` 任一缺失 → 功能 `unavailable`，**一次都不写**。
+3. `withLock('recoveryResume')` 取跨进程锁（防两个 DSH 实例同时扫）。
+4. 列表取最新 ≤50 个会话 → 逐个 capability 读尾 → 按 4.3 判资格。
+5. 对每个候选：`prompt`（`mode:'queue'`，`requestId` 用「bootId+sessionId+seq」派生，
+   幂等键）→ 成功则记录 `continued`，失败按错误码记 `skipped`/`failed`
+   （`session/agent-busy`、`session/writer-held` 一律视为「别人在处理」跳过）。
+6. 看门狗：`autoContinueTurnTimeoutMs` 到点仍未出现新的 `turn/start` 后再观察
+   `turn/end`，则 `agent.cancel({kind:'hook', reason})`，记 `timeout`，
+   该轮以 `aborted` 收尾 → **永不再自动续跑**。
+7. 结果写入 `lastPassResult`，审计只记计数。
+
+### 4.5 安全护栏
+
+- 默认 OFF：无开关就完全没有行为（0 读 0 写）。
+- 循环防护：attempts 上限 + 退避 + 全局 `maxPerPass` + 「续跑后依旧 `interrupted`
+  且无 `assistant/message`/`tool/result` 进展 → 计失败」。
+- 双实例：跨进程锁 + 写租约冲突跳过。
+- 审批：自动续跑**绝不**自动批准；被中断的工具调用若需要审批，续跑后的轮照常弹审批。
+- 幂等：`requestId` 稳定派生，重复 sweep 不会双发。
+- 可见性：Recovery 页显示开关、模式、上限、上一轮结果、每会话 attempts/状态；
+  Overview 只显示「上次续跑结果」。
+
+### 4.6 UI（复用现有 Recovery 页，不加页面）
+
+「中断恢复检测」页新增卡片「自动续跑」：
+
+- 开关（`off` / `notify` / `auto` 三档；宿主无 Switch 原语，用 `C.Btn` + `C.Badge`
+  与 usage 页的开关一致）；
+- 策略回显：maxAttempts / cooldown / stale / timeout / 当前 `bootId`；
+- 「立即扫描一次」与「对某候选续跑一次」（手动路径与自动共用，先 dry-run 展示将发送的文本）；
+- 候选表每行显示：信号、置信度、attempts、状态、原因码；
+- 现有「只读」横幅改为条件文案（`off` 时仍是只读；`auto` 时明确「会写会话日志并消耗 token」）。
+
+新增方法（`recovery.*` 命名空间）：`recovery.autoContinue.get` / `set` /
+`recovery.autoContinue.run`（手动 sweep） / `recovery.autoContinue.resume`（单会话）。
+
+### 4.7 审计
+
+`op: 'recovery.autoContinue'`，`target: sessionId`（截断/脱敏），
+`result: 'ok|skipped|failed|timeout'`，`detail` 只含计数与原因码，**不含提示词与会话内容**。
+
+## 5. 测试计划（`tests/recovery.test.mjs` 扩展 + 新文件按需）
+
+1. 配置：默认 OFF、未知字段拒绝、范围边界、`mode` 枚举。
+2. 资格真值表：`interrupted` vs `aborted`/`completed`/`error`/`forked`；
+   live/running/写租约/parentSession/cwd 缺失/stale/seq 推进。
+3. 开关持久化：读回、镜像 `state.settings`、`recovery-resume.json` 不越界修剪。
+4. `maxAttempts` + 退避 + `bootId` 重置 + 全局 `maxPerPass`。
+5. `prompt` 调用参数精确（sessionId、mode、requestId 派生稳定、文本 = 配置值）。
+6. `SessionAlreadyOwned` / `writer-held` / capability 缺失 → 逐会话降级，不抛出、不写入。
+7. 超时 → `cancel({kind:'hook'})` → 后续 `aborted` 永不再自动续跑。
+8. 「续跑后仍 interrupted」→ 失败计数 → 放弃。
+9. 审计只含计数，响应与日志不含会话正文/提示词。
+10. `readOnly` 兼容性判定下拒绝 `remote` 式的外写（`HOST_WRITE_METHODS` 扩展点）。
+
+## 6. 风险与失败模式
+
+| 风险 | 处理 |
+| --- | --- |
+| 崩溃循环（同一 bug 反复中断） | attempts + 退避 + 放弃 + 页面可见 |
+| 无人在场烧 token | 默认 OFF + 三档模式 + 每次 sweep 上限 |
+| 预设工具缺失导致续跑能力下降 | 优先 `sessionController.prompt`（走原生组装）；探测不到就 `unavailable` |
+| 重复副作用（工具调用歧义） | 提示词禁止重复 + 候选卡显示 `unknownCallCount`/工具列表 |
+| 多实例双发 | 跨进程锁 + 写租约跳过 + 稳定 requestId |
+| 宿主 schema 漂移 | 运行时 capability 探测 + 失败大声报错，不静默 |
+
+## 7. 分阶段实施
+
+| 阶段 | 内容 | 风险 | 交付 |
+| --- | --- | --- | --- |
+| **P0** | 只读统计：`recovery.resumeCandidates`（复用现有 scan，输出「可续跑」布尔与原因码）+ 页面提示 | 零 | 一个只读方法 + 文案 |
+| **P1** | 手动「续跑一次」按钮：`recovery.resumeOnce`（`prompt` 一次，带确认对话框） | 低（人点） | 用户可立即用 |
+| **P2** | 开关 + 自动 sweep（本文 4.1–4.7 全量） | 中 | 目标形态 |
+
+建议顺序：P0 → P1 先在真实 GUI 验证 `prompt` 路径（这是唯一需要在真机确认的未知），
+再开 P2。这样「自动」不会建立在没跑通的调用路径上。
+
+## 8. 需要拍板的点
+
+1. 续跑消息文本：默认中文；是否允许用户自定义（当前设计允许，≤200 字符）。
+2. 默认模式：建议 `auto` 仍需显式打开总闸；`notify` 可作为首次开启的默认档。
+3. 是否允许对「子代理会话」续跑：建议否。
+4. 是否在 Overview 页显示续跑结果：建议只显示一行摘要。
