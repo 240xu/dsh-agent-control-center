@@ -440,9 +440,9 @@
     const statCell = (label, value, hint) =>
       h(
         'div',
-        { className: 'acc-stat' },
-        h('span', { className: 'acc-stat-value' }, value),
+        { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' } },
         h('span', { className: 'acc-stat-label' }, label),
+        h('span', { className: 'acc-stat-value' }, value),
         hint ? h('span', { className: 'acc-stat-label', style: { fontSize: '11px' } }, hint) : null,
       )
     const providerRow = (row) =>

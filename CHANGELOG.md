@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.21.1 — 2026-12-01
+
+### Fixed
+
+- **The usage stat cards rendered their value and label on one line.** The new provider/model
+  card used the bare `.acc-stat` grid-child class instead of the card style the existing stat
+  cells use, so "no price list / config.usagePrices is empty…" collapsed into one wrapping line.
+  It now uses the shared card-plus-column layout.
+- **A notify pass listed counts but no rows.** Only eligible candidates were recorded, so a pass
+  that found two sessions it refused to continue showed "2 skipped" above an empty table. Notify
+  now records every candidate with its state and reason, which is what makes the count
+  inspectable.
+- Zero counters no longer render as a green "0 continued" or a red "0 failed" badge.
+
+### Notes
+
+- Both found by rendering the real panel; the API responses were already correct.
+- 480 tests, `verify: ok`.
+
 ## 0.21.0 — 2026-12-01
 
 ### Added

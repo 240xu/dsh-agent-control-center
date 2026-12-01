@@ -714,9 +714,9 @@
                 'div',
                 { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
                 h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountCandidates', { count: String(lastCounts.candidates ?? 0) })),
-                h(C.Badge, { tone: 'success' }, t('recovery.autoCountContinued', { count: String(lastCounts.continued ?? 0) })),
+                h(C.Badge, { tone: Number(lastCounts.continued ?? 0) > 0 ? 'success' : 'neutral' }, t('recovery.autoCountContinued', { count: String(lastCounts.continued ?? 0) })),
                 h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountSkipped', { count: String(lastCounts.skipped ?? 0) })),
-                h(C.Badge, { tone: 'danger' }, t('recovery.autoCountFailed', { count: String(lastCounts.failed ?? 0) })),
+                h(C.Badge, { tone: Number(lastCounts.failed ?? 0) > 0 ? 'danger' : 'neutral' }, t('recovery.autoCountFailed', { count: String(lastCounts.failed ?? 0) })),
               ),
             ),
         records.length === 0
