@@ -27,12 +27,12 @@
 | `agents` (A) | `agents.summary` `agents.files` `agents.list` `agents.read` `agents.save` `agents.restore` `agents.backups` `agents.diff` `agents.validate` `agents.render` `agents.ignored` | 指令文件读写、备份、校验、渲染 |
 | `tools` (B) | `tools.summary` `tools.list` `tools.detail` | 工具清单 + 历史统计（首屏可 `includeHistory:false`） |
 | `sessions` (C) | `sessions.summary` `sessions.list` `sessions.detail` `sessions.trace` `sessions.archive` `sessions.unarchive` | 会话浏览与归档 |
-| `usage` (D) | `usage.summary` `usage.overview` `usage.recompute` `usage.setEnabled` `usage.diagnose` | token 台账（幂等回放 + 实时采集） |
+| `usage` (D) | `usage.summary` `usage.overview` `usage.recompute` `usage.setEnabled` `usage.diagnose` `usage.byProvider` `usage.byModel` | token 台账（幂等回放 + 实时采集）+ 供应商/模型维度与成本 |
 | `meta` (E) | `meta.summary` `meta.agents` `meta.presets` `meta.preset` `meta.export` `meta.importPreview` `meta.importApply` | Agent 元信息与脱敏导出 |
 | `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` | 22 探针诊断 |
 | `templates` (G) | `templates.summary` `templates.list` `templates.get` `templates.preview` `templates.render` `templates.apply` `templates.create` `templates.update` `templates.delete` `templates.export` `templates.import` | 模板 CRUD + 应用 |
 | `overview` (H) | `overview.summary` `overview.summary.short` | 聚合首页 |
-| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` `recovery.resumePlan` `recovery.resumeOnce` | 中断检测（只读）+ 手动续跑（确认后写一轮） |
+| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` `recovery.resumePlan` `recovery.resumeOnce` `recovery.autoContinue.get` `recovery.autoContinue.set` `recovery.autoContinue.run` | 中断检测 + 手动续跑 + 自动续跑开关 |
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |

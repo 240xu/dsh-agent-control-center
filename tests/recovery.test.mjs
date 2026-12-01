@@ -958,3 +958,174 @@ test('recovery: resumeOnce takes a caller-supplied text and never exceeds its li
   assert.equal(calls[0].content[0].text, '继续，但不要重复副作用调用')
   assert.equal(answer.text, '继续，但不要重复副作用调用')
 })
+
+// ---------------------------------------------------------------------------
+// Automatic continuation (P2): switch, notify pass, auto pass, guards
+// ---------------------------------------------------------------------------
+
+/** A fake sessionController that records prompts and can fail on demand. */
+function fakeController(failure) {
+  const calls = []
+  return {
+    calls,
+    async prompt(request, signal) {
+      calls.push({ request, hasSignal: signal !== undefined })
+      if (failure !== undefined) throw failure
+      return { accepted: true }
+    },
+  }
+}
+
+test('recovery: the automatic switch defaults off, persists, and validates its mode', async (t) => {
+  const home = await makeTempHome(t)
+  const { module, core } = await buildModule(home, { sessionQuery: fakeSessionQuery([]), agents: fakeAgents({}) })
+
+  const initial = await module.methods['recovery.autoContinue.get']({})
+  assert.equal(initial.available, true)
+  assert.equal(initial.enabled, false, 'the user switch starts off')
+  assert.equal(initial.mode, 'off')
+  assert.equal(initial.configEnabled, true, 'the deployment allow is on by default')
+  assert.match(String(initial.bootId), /^[0-9a-f-]{36}$/)
+  assert.equal(initial.policy.maxAttempts, 2)
+
+  await assert.rejects(module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'sometimes' }), /notify/)
+  const on = await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'notify' })
+  assert.equal(on.enabled, true)
+  assert.equal(on.mode, 'notify')
+
+  const state = await core.storage.readState()
+  assert.equal(state.settings.autoContinue, true)
+  assert.equal(state.settings.autoContinueMode, 'notify')
+  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
+  assert.match(audit, /recovery\.autoContinue\.set/)
+
+  const off = await module.methods['recovery.autoContinue.set']({ enabled: false })
+  assert.equal(off.enabled, false)
+  assert.equal(off.mode, 'off')
+})
+
+test('recovery: notify mode records candidates and never calls the host', async (t) => {
+  const home = await makeTempHome(t)
+  const controller = fakeController()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'notify' })
+  const pass = await module.methods['recovery.autoContinue.run']({})
+  assert.equal(pass.ran, true)
+  assert.equal(pass.mode, 'notify')
+  assert.equal(pass.counts.candidates, 1)
+  assert.equal(pass.counts.continued, 0)
+  assert.equal(controller.calls.length, 0, 'notify never continues')
+
+  const status = await module.methods['recovery.autoContinue.get']({})
+  assert.equal(status.lastPass.mode, 'notify')
+  const record = status.records.find((entry) => entry.sessionId === 'crash-idle')
+  assert.equal(record.status, 'detected')
+  assert.equal(record.attempts, 0)
+})
+
+test('recovery: auto mode continues an eligible session once, with a stable request id', async (t) => {
+  const home = await makeTempHome(t)
+  const controller = fakeController()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('crash-idle')]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+
+  await assert.rejects(module.methods['recovery.autoContinue.run']({}), /confirm/)
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(pass.ran, true)
+  assert.equal(pass.counts.continued, 1)
+  assert.equal(controller.calls.length, 1)
+  assert.equal(controller.calls[0].request.sessionId, 'crash-idle')
+  assert.equal(controller.calls[0].request.mode, 'queue')
+  assert.match(String(controller.calls[0].request.requestId), /^acc-auto-/)
+
+  const record = (await module.methods['recovery.autoContinue.get']({})).records.find((entry) => entry.sessionId === 'crash-idle')
+  assert.equal(record.status, 'continued')
+  assert.equal(record.attempts, 1)
+  assert.ok(record.nextEligibleAt !== null, 'a cooldown is set after an attempt')
+
+  // The same session in the same boot is no longer eligible: cooldown.
+  const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(second.counts.continued, 0)
+  assert.equal(second.counts.skipped, 1)
+  assert.equal(controller.calls.length, 1, 'no second prompt')
+  const decision = second.decisions.find((entry) => entry.sessionId === 'crash-idle')
+  assert.equal(decision.code, 'cooldown')
+})
+
+test('recovery: auto mode caps a pass, honours max attempts, and maps failures', async (t) => {
+  const home = await makeTempHome(t)
+  const controller = fakeController(Object.assign(new Error('busy'), { code: 'session/agent-busy' }))
+  const sessions = [interruptedSession('a'), interruptedSession('b'), interruptedSession('c')]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery(sessions),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  }, { autoContinueMaxPerPass: 2, autoContinueCooldownMs: 60_000 })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(controller.calls.length, 2, 'maxPerPass caps one pass')
+  assert.equal(pass.counts.continued, 0)
+  assert.equal(pass.counts.skipped, 3, 'busy sessions are skipped, not failed, and the third waits')
+  const records = (await module.methods['recovery.autoContinue.get']({})).records
+  const busy = records.filter((entry) => entry.status === 'skipped')
+  assert.equal(busy.length, 2)
+  assert.match(String(busy[0].reason), /agent-busy/)
+})
+
+test('recovery: a real failure is reported as failed and never retried within the cooldown', async (t) => {
+  const home = await makeTempHome(t)
+  const controller = fakeController(Object.assign(new Error('boom'), { code: 'internal' }))
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('a')]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(pass.counts.failed, 1)
+  const record = (await module.methods['recovery.autoContinue.get']({})).records.find((entry) => entry.sessionId === 'a')
+  assert.equal(record.status, 'failed')
+  assert.equal(record.attempts, 1)
+})
+
+test('recovery: guards skip subagent, live and too-fresh sessions in a pass', async (t) => {
+  const home = await makeTempHome(t)
+  const fresh = {
+    record: { header: header('fresh'), live: false, persisted: true },
+    events: [
+      ev('user/message', 1, { id: 'u1', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'user' } }, { surfaceOp: 'append' }),
+      ev('turn/start', 2, { turn: 1 }),
+      { ...ev('turn/end', 3, { turn: 1, reason: { kind: 'interrupted' } }), time: Date.now() - 500 },
+    ],
+  }
+  const controller = fakeController()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('child', { header: { parentSession: 'p' } }), interruptedSession('live', { live: true }), fresh]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  }, { autoContinueStaleMs: 60_000 })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(controller.calls.length, 0)
+  const codes = Object.fromEntries(pass.decisions.map((entry) => [entry.sessionId, entry.code]))
+  assert.equal(codes.child, 'subagent')
+  assert.equal(codes.live, 'live')
+  assert.equal(codes.fresh, 'too-fresh')
+})
+
+test('recovery: an off switch refuses a manual pass and records nothing', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, { sessionQuery: fakeSessionQuery([interruptedSession('a')]), agents: fakeAgents({}) })
+  await assert.rejects(module.methods['recovery.autoContinue.run']({}), /未开启/)
+  const status = await module.methods['recovery.autoContinue.get']({})
+  assert.equal(status.lastPass, null)
+  assert.equal(status.records.length, 0)
+})

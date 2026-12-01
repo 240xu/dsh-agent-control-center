@@ -405,6 +405,203 @@
     )
   }
 
+
+  /**
+   * Provider and model usage over a window, derived from the same ledger as the
+   * daily table. The provider table keeps each provider's models inline (no
+   * drill-down state) and the model table answers "which model costs the most";
+   * cost only appears when `usagePrices` is configured, and unpriced rows are
+   * named instead of being counted as free.
+   * @param {{ t: Function }} props
+   */
+  function ProviderModelBlock(props) {
+    const t = props.t
+    const [days, setDays] = ACC.useState(30)
+    const state = ACC.useAsync((context) => ACC.api('usage.byProvider', { days }, context), [days])
+    const [openRows, setOpenRows] = ACC.useState({})
+    if (state.status === 'loading') return h(C.Card, { title: t('usage.byProviderTitle') }, h(C.Loading, { label: t('common.loading') }))
+    if (state.status === 'error') return h(C.Card, { title: t('usage.byProviderTitle') }, h(C.ErrorBox, { error: state.error, onRetry: state.reload }))
+    const data = state.data !== null && typeof state.data === 'object' && !Array.isArray(state.data) ? state.data : {}
+    if (data.available === false) {
+      return h(C.Card, { title: t('usage.byProviderTitle') }, h(C.Empty, { title: String(data.reason || t('usage.byProviderEmpty')), hint: String(data.hint || ''), icon: 'info' }))
+    }
+    const totals = data.totals !== null && typeof data.totals === 'object' ? data.totals : {}
+    const providers = Array.isArray(data.providers) ? data.providers : []
+    const models = Array.isArray(data.models) ? data.models : []
+    const unpriced = Array.isArray(data.unpriced) ? data.unpriced : []
+    const pricesConfigured = Number(data.pricesConfigured || 0)
+    const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
+    const costText = (value, currency) => (typeof value === 'number' ? `${String(currency || singleCurrency || '')} ${value.toFixed(2).trim()}` : '—')
+    const perMillion = (cost, tokens) => (typeof cost === 'number' && Number(tokens) > 0 ? `${String(singleCurrency || '')} ${((Number(cost) / Number(tokens)) * 1_000_000).toFixed(2)}` : '—')
+    const cacheShare = (row) => {
+      const billed = Number(row?.billedInputTokens ?? 0)
+      return billed > 0 ? `${((Number(row?.cacheReadTokens ?? 0) / billed) * 100).toFixed(1)}%` : '—'
+    }
+    const statCell = (label, value, hint) =>
+      h(
+        'div',
+        { className: 'acc-stat' },
+        h('span', { className: 'acc-stat-value' }, value),
+        h('span', { className: 'acc-stat-label' }, label),
+        hint ? h('span', { className: 'acc-stat-label', style: { fontSize: '11px' } }, hint) : null,
+      )
+    const providerRow = (row) =>
+      h(
+        'tr',
+        { key: `p-${row.provider}` },
+        h(
+          'td',
+          null,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'acc-btn acc-btn-ghost',
+              style: { padding: '0 4px' },
+              'aria-expanded': openRows[row.provider] !== false ? 'true' : 'false',
+              onClick: () => setOpenRows((value) => ({ ...value, [row.provider]: value[row.provider] === false })),
+            },
+            `${openRows[row.provider] === false ? '▸' : '▾'} ${String(row.provider)}`,
+          ),
+        ),
+        h('td', { className: 'acc-align-right' }, num(row.models.length)),
+        h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
+        h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
+        h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
+        h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+      )
+    const modelRow = (row, provider) =>
+      h(
+        'tr',
+        { key: `m-${provider}-${row.model}`, style: { opacity: 0.9 } },
+        h('td', null, h('span', { className: 'acc-muted' }, `└ ${String(row.model)}`)),
+        h('td', { className: 'acc-align-right' }, ''),
+        h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
+        h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
+        h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
+        h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+      )
+    const providerRows = []
+    for (const row of providers) {
+      providerRows.push(providerRow(row))
+      if (openRows[row.provider] !== false) for (const model of row.models) providerRows.push(modelRow(model, row.provider))
+    }
+    const periodPicker = h(
+      'select',
+      {
+        className: 'acc-select',
+        value: String(days),
+        'aria-label': t('usage.byProviderPeriod'),
+        onChange: (event) => setDays(Number(event.target.value)),
+      },
+      [7, 30, 90].map((value) => h('option', { key: String(value), value: String(value) }, t('usage.byProviderDays', { count: value }))),
+    )
+    return h(
+      C.Card,
+      {
+        title: t('usage.byProviderTitle'),
+        subtitle: t('usage.byProviderSubtitle', { from: String(data.window?.from || ''), to: String(data.window?.to || '') }),
+        actions: h('div', { className: 'acc-row' }, periodPicker, h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: () => state.reload(true), title: t('usage.byProviderRefresh') }, t('usage.byProviderRefresh'))),
+      },
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        h(
+          'div',
+          { className: 'acc-grid-fit' },
+          statCell(t('usage.byProviderSpend'), pricesConfigured === 0 ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency), pricesConfigured === 0 ? t('usage.byProviderNoPricesHint') : null),
+          statCell(t('usage.byProviderTokens'), num(totals.totalTokens), t('usage.byProviderTokensHint', { calls: num(totals.calls) })),
+          statCell(t('usage.byProviderCacheShare'), cacheShare(totals), t('usage.byProviderCacheShareHint')),
+          statCell(t('usage.byProviderUnpriced'), num(unpriced.length), unpriced.length > 0 ? t('usage.byProviderUnpricedHint') : null),
+        ),
+        providers.length === 0
+          ? h(C.Empty, { title: t('usage.byProviderEmpty'), hint: t('usage.byProviderEmptyHint'), icon: 'inbox' })
+          : h(
+              'div',
+              { className: 'acc-table-wrap' },
+              h(
+                'table',
+                { className: 'acc-table' },
+                h(
+                  'thead',
+                  null,
+                  h(
+                    'tr',
+                    null,
+                    h('th', { scope: 'col' }, t('usage.byProviderColumnProvider')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnModels')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnTokens')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCalls')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCache')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCost')),
+                  ),
+                ),
+                h('tbody', null, providerRows),
+              ),
+            ),
+        models.length === 0
+          ? null
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              h('h4', { style: { margin: 0 } }, t('usage.byModelTitle')),
+              h(
+                'div',
+                { className: 'acc-table-wrap is-tall' },
+                h(
+                  'table',
+                  { className: 'acc-table' },
+                  h(
+                    'thead',
+                    null,
+                    h(
+                      'tr',
+                      null,
+                      h('th', { scope: 'col' }, t('usage.byModelColumnModel')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnProviders')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnTokens')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCalls')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCache')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCost')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnPerMillion')),
+                    ),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    models.map((row) =>
+                      h(
+                        'tr',
+                        { key: `model-${row.model}` },
+                        h('td', { title: row.providers.map((entry) => String(entry.provider)).join(', ') }, String(row.model)),
+                        h('td', { className: 'acc-align-right' }, num(row.providers.length)),
+                        h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
+                        h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
+                        h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
+                        h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+                        h('td', { className: 'acc-align-right' }, perMillion(row.cost, row.totals.totalTokens)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        pricesConfigured === 0
+          ? h(C.Notice, { tone: 'info' }, t('usage.byProviderNoPricesBody'))
+          : unpriced.length > 0
+            ? h(
+                C.Notice,
+                { tone: 'warn' },
+                t('usage.byProviderUnpricedBody', {
+                  count: num(unpriced.length),
+                  examples: unpriced.slice(0, 3).map((entry) => `${entry.provider}/${entry.model}`).join(', '),
+                }),
+              )
+            : null,
+      ),
+    )
+  }
+
   /** @param {{ trend: any, t: Function, tz: string }} props */
   function TrendChart(props) {
     const trend = props.trend || {}
@@ -816,6 +1013,7 @@
 
       h(QuotaBlock, { t, nonce: quotaNonce }),
       empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
+      empty ? null : h(ProviderModelBlock, { t }),
       empty ? null : h(DayTable, { day, t }),
       h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
     ])

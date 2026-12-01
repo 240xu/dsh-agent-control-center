@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.21.0 — 2026-12-01
+
+### Added
+
+- **Automatic continuation after a restart (auto-continue P2), behind a switch that starts
+  off.** The Recovery page now has a three-position switch (`off` / `notify` / `auto`) plus the
+  policy it will follow. `auto` runs one pass on each host boot and on demand: it reuses the
+  read-only scan, continues only crash-interrupted and idle sessions through
+  `sessionController.prompt`, and stops at `autoContinueMaxPerPass` per pass with per-session
+  attempts, a failure cooldown, a minimum idle age and a stable request id (a retry cannot add a
+  second turn). A user-cancelled turn is never eligible, a subagent session is never eligible,
+  and nothing is ever auto-approved. State lives in the plugin's own `state.json` under
+  `recoveryResume` (boot id, last pass, per-session attempts/next-eligible), and every pass
+  audits counts without session content. `config.autoContinue` is the deployment allow (on by
+  default); the user switch is what opts in.
+- **Usage by provider and by model, with optional cost.** Two new tables on the Usage page: the
+  provider table keeps each provider's models inline (`└` child rows, no drill-down state) and
+  a model table rolls the same window up per model across providers. Cards show spend (when
+  priced), total tokens, cache-read share and the count of unpriced models. Backed by
+  `usage.byProvider` / `usage.byModel`, which reuse the exact ledger reducers the daily table
+  uses, so the numbers cannot diverge.
+- **`usagePrices` config for cost estimation.** Per-million prices per model (optionally per
+  provider) with `input` / `output` / `cacheRead` / `cacheWrite` and a currency; validated at
+  load, canonicalised (cache prices default to the input price). Unpriced provider/model pairs
+  are listed explicitly and excluded from the total instead of being counted as free — no price
+  list is shipped with the plugin, so the panel is honest about what it does not know.
+
+### Notes
+
+- The auto-continue pass records what it did and why for every candidate (`ready` / `live` /
+  `subagent` / `too-fresh` / `cooldown` / `attempts` / `progressed`), so a skipped session is
+  inspectable rather than silently ignored.
+- 480 tests (9 new auto-continue, 2 new usage rollup/cost), `verify: ok`.
+
 ## 0.20.2 — 2026-12-01
 
 ### Changed

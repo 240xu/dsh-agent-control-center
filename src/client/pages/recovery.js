@@ -378,6 +378,7 @@
             )
           : null,
       ),
+      h(AutoContinueCard, { t, onDone: props.reload }),
       h(ResumeCard, { t, limit: props.limit, onDone: props.reload }),
       candidates.length === 0
         ? h(C.Empty, {
@@ -574,6 +575,191 @@
               { style: STACK_STYLE },
               h('div', null, t('recovery.resumeConfirmBody', { sessionId: String(pending.sessionId), turn: String(pending.turn ?? '?') })),
               h('div', { style: MUTED_STYLE }, t('recovery.resumeConfirmText', { text: String(data.text || '') })),
+            ),
+          ),
+    )
+  }
+
+  /**
+   * Automatic continuation (P2). The switch is the user opt-in; the deployment
+   * can still refuse it. `notify` only records candidates; `auto` writes one new
+   * user turn per eligible session, bounded by the policy shown here.
+   * @param {{ t: Function, onDone?: Function }} props
+   */
+  function AutoContinueCard(props) {
+    const t = props.t
+    const [nonce, setNonce] = ACC.useState(0)
+    const state = ACC.useAsync((context) => ACC.api('recovery.autoContinue.get', {}, context), [nonce])
+    const [busy, setBusy] = ACC.useState('')
+    const [notice, setNotice] = ACC.useState(null)
+    const [confirm, setConfirm] = ACC.useState(null)
+    const reload = () => setNonce((value) => value + 1)
+
+    if (state.status === 'loading') return h(C.Card, { title: t('recovery.autoTitle') }, h(C.Loading, { label: t('recovery.autoLoading') }))
+    if (state.status === 'error') return h(C.Card, { title: t('recovery.autoTitle') }, h(C.ErrorBox, { error: state.error, onRetry: reload }))
+    const data = state.data !== null && typeof state.data === 'object' && !Array.isArray(state.data) ? state.data : {}
+    if (data.available === false) {
+      return h(C.Card, { title: t('recovery.autoTitle') }, h(C.Empty, { title: String(data.reason || t('recovery.resumeUnavailable')), hint: String(data.hint || ''), icon: 'info' }))
+    }
+    const policy = data.policy !== null && typeof data.policy === 'object' ? data.policy : {}
+    const lastPass = data.lastPass !== null && typeof data.lastPass === 'object' ? data.lastPass : null
+    const lastCounts = lastPass !== null && lastPass.counts !== null && typeof lastPass.counts === 'object' ? lastPass.counts : {}
+    const records = Array.isArray(data.records) ? data.records.slice(0, 12) : []
+    const mode = String(data.mode || 'off')
+    const enabled = data.enabled === true
+    const continuation = data.continuation !== null && typeof data.continuation === 'object' ? data.continuation : {}
+
+    const setMode = (next) => {
+      setBusy('set')
+      setNotice(null)
+      ACC.api('recovery.autoContinue.set', { enabled: next !== 'off', mode: next })
+        .then(() => reload())
+        .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
+        .finally(() => setBusy(''))
+    }
+    const runPass = (runMode) => {
+      if (runMode === 'auto') {
+        setConfirm(true)
+        return
+      }
+      setBusy('run')
+      setNotice(null)
+      ACC.api('recovery.autoContinue.run', { mode: runMode })
+        .then((result) => {
+          const counts = result !== null && typeof result === 'object' && result.counts !== null && typeof result.counts === 'object' ? result.counts : {}
+          setNotice({ tone: 'success', text: t('recovery.autoRan', { candidates: String(counts.candidates ?? 0), continued: String(counts.continued ?? 0), skipped: String(counts.skipped ?? 0) }) })
+          reload()
+          if (typeof props.onDone === 'function') props.onDone()
+        })
+        .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
+        .finally(() => setBusy(''))
+    }
+    const confirmRun = () => {
+      setConfirm(null)
+      setBusy('run')
+      ACC.api('recovery.autoContinue.run', { mode: 'auto', confirm: true })
+        .then((result) => {
+          const counts = result !== null && typeof result === 'object' && result.counts !== null && typeof result.counts === 'object' ? result.counts : {}
+          setNotice({ tone: 'success', text: t('recovery.autoRan', { candidates: String(counts.candidates ?? 0), continued: String(counts.continued ?? 0), skipped: String(counts.skipped ?? 0) }) })
+          reload()
+          if (typeof props.onDone === 'function') props.onDone()
+        })
+        .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
+        .finally(() => setBusy(''))
+    }
+    const modeButton = (value, labelKey) =>
+      h(
+        C.Btn,
+        {
+          tone: mode === value ? 'primary' : 'ghost',
+          'aria-pressed': mode === value ? 'true' : 'false',
+          disabled: busy !== '' || (value !== 'off' && data.configEnabled !== true),
+          onClick: () => setMode(value),
+          title: value === 'auto' ? t('recovery.autoModeAutoHint') : value === 'notify' ? t('recovery.autoModeNotifyHint') : t('recovery.autoModeOffHint'),
+        },
+        t(labelKey),
+      )
+
+    return h(
+      C.Card,
+      {
+        title: t('recovery.autoTitle'),
+        subtitle: t('recovery.autoSubtitle'),
+        actions: h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: reload, title: t('recovery.autoRefresh') }, t('recovery.autoRefresh')),
+      },
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+          modeButton('off', 'recovery.autoModeOff'),
+          modeButton('notify', 'recovery.autoModeNotify'),
+          modeButton('auto', 'recovery.autoModeAuto'),
+          h(
+            C.Badge,
+            { tone: continuation.available === true ? 'success' : 'warn' },
+            continuation.available === true ? t('recovery.resumeApiReady') : t('recovery.resumeApiMissing'),
+          ),
+          h(C.Badge, { tone: enabled ? (mode === 'auto' ? 'warn' : 'info') : 'neutral' }, t(enabled ? 'recovery.autoEnabled' : 'recovery.autoDisabled')),
+        ),
+        data.configEnabled !== true
+          ? h(C.Notice, { tone: 'warn' }, t('recovery.autoDeploymentOff'))
+          : null,
+        h('div', { style: MUTED_STYLE }, String(data.note || '')),
+        h(C.KeyValues, {
+          items: [
+            { label: t('recovery.autoMaxAttempts'), value: ACC.fmt.num(policy.maxAttempts ?? 0) },
+            { label: t('recovery.autoCooldown'), value: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.cooldownMs ?? 0) / 60_000)) }) },
+            { label: t('recovery.autoStale'), value: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.staleMs ?? 0) / 60_000)) }) },
+            { label: t('recovery.autoMaxPerPass'), value: ACC.fmt.num(policy.maxPerPass ?? 0) },
+            { label: t('recovery.autoPrompt'), value: String(policy.prompt || '') },
+            { label: t('recovery.autoBootId'), value: h(C.Mono, { text: String(data.bootId || '') }) },
+          ],
+        }),
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+          h(C.Btn, { tone: 'default', disabled: busy !== '' || !enabled, onClick: () => runPass('notify') }, t('recovery.autoRunNotify')),
+          h(C.Btn, { tone: 'primary', disabled: busy !== '' || !enabled, onClick: () => runPass('auto'), title: t('recovery.autoRunAutoHint') }, t('recovery.autoRunAuto')),
+        ),
+        notice !== null ? h(C.Notice, { tone: notice.tone }, `${notice.text}${notice.hint ? ` — ${notice.hint}` : ''}`) : null,
+        lastPass === null
+          ? h('div', { style: MUTED_STYLE }, t('recovery.autoNoPass'))
+          : h(
+              'div',
+              { style: STACK_STYLE },
+              h('span', { style: FACT_LABEL_STYLE }, t('recovery.autoLastPass', { at: ACC.fmt.dateTime(lastPass.at), mode: String(lastPass.mode || '') })),
+              h(
+                'div',
+                { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+                h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountCandidates', { count: String(lastCounts.candidates ?? 0) })),
+                h(C.Badge, { tone: 'success' }, t('recovery.autoCountContinued', { count: String(lastCounts.continued ?? 0) })),
+                h(C.Badge, { tone: 'neutral' }, t('recovery.autoCountSkipped', { count: String(lastCounts.skipped ?? 0) })),
+                h(C.Badge, { tone: 'danger' }, t('recovery.autoCountFailed', { count: String(lastCounts.failed ?? 0) })),
+              ),
+            ),
+        records.length === 0
+          ? h(C.Empty, { title: t('recovery.autoEmpty'), hint: t('recovery.autoEmptyHint'), icon: 'inbox' })
+          : h(C.Table, {
+              columns: [
+                { key: 'sessionId', label: t('recovery.resumeColumnSession'), truncate: true },
+                {
+                  key: 'status',
+                  label: t('recovery.resumeColumnState'),
+                  render: (row) =>
+                    h(
+                      C.Badge,
+                      { tone: row.status === 'continued' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'detected' ? 'info' : 'neutral', title: String(row.reason || '') },
+                      String(row.status || ''),
+                    ),
+                },
+                { key: 'attempts', label: t('recovery.autoColumnAttempts'), render: (row) => ACC.fmt.num(row.attempts ?? 0) },
+                { key: 'nextEligibleAt', label: t('recovery.autoColumnNext'), render: (row) => (row.nextEligibleAt ? ACC.fmt.relTime(row.nextEligibleAt) : '—') },
+              ],
+              rows: records,
+              rowKey: 'sessionId',
+              empty: null,
+            }),
+      ),
+      confirm === null
+        ? null
+        : h(
+            C.Modal,
+            {
+              title: t('recovery.autoConfirmTitle'),
+              tone: 'warning',
+              onClose: () => setConfirm(null),
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: () => setConfirm(null) }, t('common.cancel')),
+                h(C.Btn, { tone: 'primary', onClick: confirmRun }, t('recovery.autoConfirmAction')),
+              ),
+            },
+            h('div', { style: STACK_STYLE },
+              h('div', null, t('recovery.autoConfirmBody', { count: String(policy.maxPerPass ?? 3) })),
+              h('div', { style: MUTED_STYLE }, t('recovery.resumeConfirmText', { text: String(policy.prompt || '') })),
             ),
           ),
     )

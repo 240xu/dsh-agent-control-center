@@ -812,3 +812,103 @@ test('usage: a pass larger than the read budget continues in the background unti
   assert.equal(later.source.skippedUnchanged, 2, 'the folded logs are not read again')
   assert.equal(later.day.totals.calls, 6, 'all three sessions are in the ledger')
 })
+
+/* -------------------------------------------------------------------------- */
+/* Provider / model rollups and cost                                           */
+/* -------------------------------------------------------------------------- */
+
+test('usage: provider and model rollups group the same ledger buckets', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }) },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+
+  const today = localDayKey()
+  const yesterday = localDayKey(new Date(localNoon(new Date(), -1)))
+  const bucket = (input, output, calls) => ({
+    deepseek: { 'deepseek-v4.1-flash': { inputTokens: input, outputTokens: output, cacheReadTokens: 100, calls } },
+    openrouter: { 'deepseek-v4.1-flash': { inputTokens: 10, outputTokens: 5, calls: 1 } },
+  })
+  await writeFile(
+    env.ledgerPath,
+    `${JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      cursor: {},
+      meta: { historyReplay: true, since: null, replayAt: new Date().toISOString(), replayStatus: 'ready' },
+      days: { [yesterday]: bucket(100, 50, 2), [today]: bucket(200, 100, 3) },
+    })}\n`,
+  )
+
+  const byProvider = await env.module.methods['usage.byProvider']({ days: 7 })
+  assert.equal(byProvider.available, true)
+  assert.equal(byProvider.grouped, 'provider')
+  assert.equal(byProvider.pricesConfigured, 0)
+  assert.equal(byProvider.providers.length, 2, 'two providers in the window')
+  const deepseek = byProvider.providers.find((row) => row.provider === 'deepseek')
+  assert.equal(deepseek.totals.calls, 5)
+  assert.equal(deepseek.models[0].model, 'deepseek-v4.1-flash')
+  assert.equal(deepseek.cost, null, 'no price list means no cost, not zero')
+  assert.equal(byProvider.cost, null)
+
+  const byModel = await env.module.methods['usage.byModel']({ days: 7 })
+  assert.equal(byModel.grouped, 'model')
+  assert.equal(byModel.models.length, 1, 'one model key spans both providers')
+  const model = byModel.models[0]
+  assert.equal(model.model, 'deepseek-v4.1-flash')
+  assert.equal(model.providers.length, 2)
+  const providerCalls = byProvider.providers.reduce((sum, row) => sum + row.totals.calls, 0)
+  assert.equal(model.totals.calls, providerCalls, 'provider rollups and model rollups agree on calls')
+  assert.equal(model.totals.calls, 7)
+  assert.equal(model.cost, null)
+  assert.equal(model.providers[0].provider, 'deepseek', 'providers are ordered by tokens')
+})
+
+test('usage: a configured price list adds cost and names what stays unpriced', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    config: {
+      usagePrices: [
+        { model: 'deepseek-v4.1-flash', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+        { model: 'mystery-model', input: 1, output: 1 },
+      ],
+    },
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }) },
+  })
+  await env.module.init()
+  await env.module.methods['usage.overview']({})
+  const today = localDayKey()
+  await writeFile(
+    env.ledgerPath,
+    `${JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      cursor: {},
+      meta: { historyReplay: true, since: null, replayAt: new Date().toISOString(), replayStatus: 'ready' },
+      days: {
+        [today]: {
+          deepseek: {
+            'deepseek-v4.1-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000, calls: 1 },
+          },
+          relay: { 'unpriced-model': { inputTokens: 500, outputTokens: 500, calls: 2 } },
+        },
+      },
+    })}\n`,
+  )
+  const view = await env.module.methods['usage.byModel']({ days: 7 })
+  const priced = view.models.find((row) => row.model === 'deepseek-v4.1-flash')
+  // 1M uncached input at 1 + 1M output at 2 + 1M cache read at 0.1 = 3.1
+  assert.equal(priced.cost, 3.1)
+  assert.equal(priced.currency, 'USD')
+  const unpriced = view.models.find((row) => row.model === 'unpriced-model')
+  assert.equal(unpriced.cost, null)
+  assert.deepEqual(view.unpriced, [{ provider: 'relay', model: 'unpriced-model' }], 'the gap is reported, not hidden')
+  assert.equal(view.cost, 3.1, 'a single currency total is summed; the unpriced row is excluded')
+  assert.deepEqual(view.currencies, ['USD'])
+})
