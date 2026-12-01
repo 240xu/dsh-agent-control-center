@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.21.2 — 2026-12-01
+
+### Docs
+
+- **`docs/21-USAGE-ANALYTICS.md`**: where the provider/model numbers come from (the ledger is
+  already keyed `day → provider → model`; the panel only re-groups it), the `usagePrices`
+  contract, and what the panel deliberately does not claim (attribution gaps, alias keys,
+  retries without usage, estimated-only cost).
+- **Provider usage-API research** in the same document: which vendors expose usage/billing
+  endpoints, which key each one needs, whether per-model grouping exists, and which have none.
+  Short version: only OpenAI/Anthropic (admin keys), OpenRouter, Fireworks, LiteLLM and New-API
+  can be queried remotely; xAI, Cohere, Groq, Gemini-per-key, Z.ai, MiniMax, command-code,
+  opencode-go, Vela and Sub2API have no API, which is why local aggregation is the default
+  rather than a fallback. Standards section names OTel GenAI token attributes (no standardized
+  cost attribute), the LiteLLM spend-log record, Langfuse's usage/cost split and Fireworks'
+  integer nano-USD amounts.
+- README: version, module count, Usage and Restart & Resume rows refreshed; both new docs linked.
+
+### Notes
+
+- Documentation only; 480 tests and `verify: ok` unchanged.
+
 ## 0.21.1 — 2026-12-01
 
 ### Fixed
