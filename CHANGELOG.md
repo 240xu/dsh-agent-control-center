@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.3 — 2026-12-01
+
+### Fixed
+
+- **The access probe resolves node's HTTP modules instead of the mounted channel.** The
+  module-level `import http from 'node:http'` was shadowed by the local
+  `const http = createHttp(...)` inside `apply`, so `transport.request` was called on the
+  plugin channel and every probe answered `transport.request is not a function`. The imports
+  are now `nodeHttp`/`nodeHttps`.
+
+### Notes
+
+- Live check on the `web` profile: `Host: dsh.sepic.space` + `Origin: https://dsh.sepic.space`
+  probes to `401` (trusted, credential missing); `Host: dsh.sepic.space:38086` with an https
+  origin stays `403`, matching curl's verdict for the same shapes.
+- 454 tests, `verify: ok` (13 modules).
+
 ## 0.18.2 — 2026-12-01
 
 ### Fixed

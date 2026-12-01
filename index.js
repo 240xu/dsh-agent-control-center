@@ -9,15 +9,15 @@
  * @module dsh-agent-control-center
  */
 import { createCore, normalizeConfig } from './lib/core/index.js'
-import http from 'node:http'
-import https from 'node:https'
+import nodeHttp from 'node:http'
+import nodeHttps from 'node:https'
 import { createHttp } from './lib/core/http.js'
 import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.18.2'
+export const VERSION = '0.18.3'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -232,7 +232,8 @@ export function apply(ctx, rawConfig) {
       /** @type {Record<string, string>} */
       const headers = { host: input.host, 'x-acc-probe': '1' }
       if (typeof input.origin === 'string' && input.origin.length > 0) headers.origin = input.origin
-      const transport = target.protocol === 'https:' ? https : http
+      // `http` in this scope is the mounted channel, so the probe names node's modules explicitly.
+      const transport = target.protocol === 'https:' ? nodeHttps : nodeHttp
       return await new Promise((resolve) => {
         const request = transport.request(
           { protocol: target.protocol, hostname: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers, timeout: 5_000 },
