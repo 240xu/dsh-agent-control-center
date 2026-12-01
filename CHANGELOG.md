@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.2 — 2026-12-01
+
+### Fixed
+
+- **The access probe now reaches the host layer with the intended `Host`.** The probe used
+  `fetch`, which silently drops `Host` (a forbidden header), so it tested the loopback
+  authority and reported a declared public origin as refused. It now uses `node:http`, which
+  sends the probed authority: for `Host: dsh.sepic.space` + `Origin: https://dsh.sepic.space`
+  the probe answers `401` (trusted, credential missing) instead of `403`, matching a real
+  request to the same listener.
+
+### Notes
+
+- Verified against the live `web` profile: the same shapes through `curl` answer `401`, and
+  the probe now agrees; an untrusted `Host:port` still answers `403`.
+- 454 tests, `verify: ok` (13 modules).
+
 ## 0.18.1 — 2026-12-01
 
 ### Fixed

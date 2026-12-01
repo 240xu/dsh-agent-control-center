@@ -9,13 +9,15 @@
  * @module dsh-agent-control-center
  */
 import { createCore, normalizeConfig } from './lib/core/index.js'
+import http from 'node:http'
+import https from 'node:https'
 import { createHttp } from './lib/core/http.js'
 import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.18.1'
+export const VERSION = '0.18.2'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -210,9 +212,12 @@ export function apply(ctx, rawConfig) {
     log.info(`http channel mounted at ${HTTP_PREFIX}`)
     /**
      * Ask the host layer about one (Host, Origin) pair by making a real loopback
-     * request through the mounted prefix. The answer is the deployment's own
-     * verdict: 403 = refused before the plugin, 401 = trusted minus a credential,
-     * 200 = allowed. Used by the health page's "test this address" action only.
+     * request through the mounted prefix. `fetch` refuses to set `Host` (a
+     * forbidden header), so this uses node:http directly; without the header the
+     * probe would test the loopback authority instead of the declared one. The
+     * answer is the deployment's own verdict: 403 = refused before the plugin,
+     * 401 = trusted minus a credential, 200 = allowed. Used by the health page's
+     * "test this address" action only.
      * @param {{ host: string, origin?: string }} input
      * @returns {Promise<{ status: number | null, detail: string }>}
      */
@@ -223,15 +228,23 @@ export function apply(ctx, rawConfig) {
       } catch (error) {
         return { status: null, detail: `读取监听地址失败：${String(error?.message ?? error)}` }
       }
-      const url = new URL(`${HTTP_PREFIX}/health`, origin)
+      const target = new URL(`${HTTP_PREFIX}/health`, origin)
+      /** @type {Record<string, string>} */
       const headers = { host: input.host, 'x-acc-probe': '1' }
       if (typeof input.origin === 'string' && input.origin.length > 0) headers.origin = input.origin
-      try {
-        const response = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) })
-        return { status: response.status, detail: '' }
-      } catch (error) {
-        return { status: null, detail: `探测请求失败：${String(error?.message ?? error)}` }
-      }
+      const transport = target.protocol === 'https:' ? https : http
+      return await new Promise((resolve) => {
+        const request = transport.request(
+          { protocol: target.protocol, hostname: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers, timeout: 5_000 },
+          (response) => {
+            response.resume()
+            resolve({ status: response.statusCode ?? null, detail: '' })
+          },
+        )
+        request.on('timeout', () => request.destroy(new Error('探测请求超时')))
+        request.on('error', (error) => resolve({ status: null, detail: `探测请求失败：${String(error?.message ?? error)}` }))
+        request.end()
+      })
     }
   })
 }
