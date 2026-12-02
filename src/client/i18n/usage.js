@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.chipPartialNote': '其中 {percent}% 已按峰谷拆分，其余按峰时价估算',
+    'usage.partialEstimate': '{percent}% 已分峰谷',
     'usage.chipUnpricedShort': '无价',
     'usage.priceSourceFamily': '价格来源：DeepSeek 官方价（同族匹配）',
     'usage.offPeakShare': '谷时 {percent}%',
@@ -214,6 +216,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.chipPartialNote': '{percent}% priced per window; the rest estimated at the peak rate',
+    'usage.partialEstimate': '{percent}% split',
     'usage.chipUnpricedShort': 'n/a',
     'usage.priceSourceFamily': 'prices: DeepSeek list (family match)',
     'usage.offPeakShare': 'off-peak {percent}%',

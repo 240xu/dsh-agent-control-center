@@ -150,3 +150,24 @@ test('prices: the resolver prefers an exact entry over the family fallback', () 
   assert.equal(resolve('any', 'deepseek-v4-pro').input, 1.32, 'the fallback fills the rest')
   assert.equal(resolve('any', 'hy4free'), null)
 })
+
+test('prices: a partly classified bucket still bills the unclassified remainder', () => {
+  // Only events folded after the split existed carry `peak`/`offPeak`; the rest
+  // of the day has no window. Billing just the classified part undercharges it.
+  const price = { model: 'm', currency: 'USD', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }
+  const cell = (i) => ({ inputTokens: i, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
+  const bucket = {
+    ...cell(1_000_000),
+    peak: cell(200_000),
+    offPeak: cell(100_000),
+  }
+  const split = costOfSplit(totalsOf(bucket), price, 0.5)
+  assert.equal(split.method, 'partial')
+  assert.equal(split.classifiedShare, 0.3)
+  // 200k peak + 100k off-peak at half + 700k remainder at peak = 0.95
+  assert.equal(split.amount, 0.95)
+  // Fully classified keeps method `split`.
+  const full = costOfSplit(totalsOf({ ...cell(300_000), peak: cell(200_000), offPeak: cell(100_000) }), price, 0.5)
+  assert.equal(full.method, 'split')
+  assert.equal(full.amount, 0.25)
+})

@@ -928,9 +928,12 @@ function DailyUsageChip(props) {
         ? t('usage.chipSourceConfig')
         : t('usage.chipSourceNone')
   const offPeakPercent = Math.round(Number(data.offPeakShare ?? 0) * 100)
-  const exact = data.costMethod === 'split' && offPeakPercent > 0
-    ? t('usage.chipSplitNote', { percent: String(offPeakPercent) })
-    : ''
+  const classified = Math.round(Number(data.classifiedShare ?? 0) * 100)
+  const exact = data.costMethod === 'partial'
+    ? t('usage.chipPartialNote', { percent: String(classified) })
+    : data.costMethod === 'split' && offPeakPercent > 0
+      ? t('usage.chipSplitNote', { percent: String(offPeakPercent) })
+      : ''
   const title = costText === null
     ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
     : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source }) + (exact.length > 0 ? ` · ${exact}` : '')

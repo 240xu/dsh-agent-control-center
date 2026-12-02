@@ -548,6 +548,9 @@
           row.offPeakShare === null || row.offPeakShare === undefined
             ? null
             : h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.offPeakShare', { percent: String(Math.round(Number(row.offPeakShare) * 100)) })),
+          row.costMethod === 'partial'
+            ? h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.partialEstimate', { percent: String(Math.round(Number(row.classifiedShare ?? 0) * 100)) }))
+            : null,
         ),
         h('td', { className: 'acc-align-right' }, deltaChip(row.delta?.totalTokens ?? null)),
       )

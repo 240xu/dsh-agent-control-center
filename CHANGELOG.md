@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.25.1 — 2026-12-02
+
+### Fixed
+
+- **Cost was undercharged whenever a bucket was only partly classified.** `costOfSplit` billed the
+  `peak` and `offPeak` sub-buckets and silently dropped everything else — and those sub-buckets only
+  cover events folded after the split shipped, so most of a day went unbilled. On a real ledger that
+  reported **$7.12** for 1.45B tokens, where the correct figure is about **$18**. The remainder is
+  now priced at the peak rate, the method is reported as `partial` instead of `split`, and
+  `classifiedShare` says how much of the window was split. The chip tooltip and the cost cell state
+  the share.
+
+### Notes
+
+- The same ledger's token total was independently re-summed from today's 29 session logs (streamed,
+  never materialised in memory): 1.55B tokens over 5 048 `assistant/message` events, 97.3 % of them
+  cache reads. At the Flash peak rates that is ~$24.7, so the low price relative to the token count
+  is a consequence of the 99 % cache hit rate, not of the parser.
+- 502 tests, `verify: ok`.
 ## 0.25.0 — 2026-12-02
 
 ### Changed
