@@ -820,8 +820,11 @@ test('usage: a pass larger than the read budget continues in the background unti
 test('usage: provider and model rollups group the same ledger buckets', async (t) => {
   const home = await makeTempHome(t)
   const now = Date.now()
+  // Built-in family prices would price `deepseek-*` here; this case is about
+  // grouping, so it keeps the cost column empty on purpose.
   const env = buildUsage({
     home,
+    config: { usageBuiltinPrices: false },
     services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: mixedSessionEvents(localNoon(new Date())) } }) },
   })
   await env.module.init()

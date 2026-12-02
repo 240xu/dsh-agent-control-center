@@ -63,7 +63,7 @@ dsh plugin --profile web add dsh-agent-control-center
 
 # 2) from a packed tarball
 npm pack
-dsh plugin --profile web add ./dsh-agent-control-center-0.24.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.24.2.tgz
 
 # 3) from a local checkout
 dsh plugin --profile web add /absolute/path/to/dsh-agent-control-center
@@ -74,7 +74,7 @@ Then restart the Web GUI (the Host half mounts its HTTP route at boot) and open
 
 ```bash
 curl -s http://127.0.0.1:<gui-port>/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.24.1", …, "modules":[ … 14 entries … ]}}
+# → {"ok":true,"value":{"version":"0.24.2", …, "modules":[ … 14 entries … ]}}
 ```
 
 Uninstall with `dsh plugin --profile web remove dsh-agent-control-center`.
@@ -237,7 +237,7 @@ version cannot land.
 
 | Item | Value |
 |---|---|
-| Plugin version | `0.24.1` |
+| Plugin version | `0.24.2` |
 | DSH range | `>=0.2.1-rc.1 <0.3.0` (`engines.dsh` and `dsh.compatibility.dsh`) |
 | Verified against | DSH `0.2.2-rc.5` (web profile), Node `v24.22.2`, Linux x86_64 |
 | Node | `>=22.19` (CI: 22 and 24) |

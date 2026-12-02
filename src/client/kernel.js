@@ -682,6 +682,23 @@ ACC.fmt = {
     if (amount >= 1_000) return `${(amount / 1_000).toFixed(1)}K`
     return String(Math.round(amount))
   },
+  /**
+   * Money with its currency symbol: `$1.60`, `¥15.00`, `EUR 3.20` for a code
+   * with no common symbol. Costs read as amounts, not as ISO codes.
+   * @param {number} value
+   * @param {string} [currency]
+   * @returns {string}
+   */
+  money(value, currency) {
+    const amount = Number(value)
+    if (!Number.isFinite(amount)) return '—'
+    const code = String(currency || 'USD').toUpperCase()
+    const text = amount.toFixed(2)
+    if (code === 'USD') return `$${text}`
+    if (code === 'CNY') return `\u00a5${text}`
+    if (code === 'EUR') return `\u20ac${text}`
+    return `${code} ${text}`
+  },
   /** @param {number} value @returns {string} */
   num(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—'

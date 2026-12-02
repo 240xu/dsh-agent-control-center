@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.chipUnpricedShort': '无价',
+    'usage.priceSourceFamily': '价格来源：DeepSeek 官方价（同族匹配）',
     'usage.offPeakShare': '谷时 {percent}%',
     'usage.chipSplitNote': '已按事件时间分峰谷计价，其中谷时 {percent}%',
     'usage.chipUnpriced': '未配置价格',
@@ -28,7 +30,6 @@ ACC.addI18n({
     'usage.peakNext': '下一切换 {time}',
     'usage.chipLabel': '今日用量',
     'usage.chipTokens': '今日 {tokens} tok',
-    'usage.chipCost': '{currency} {amount}',
     'usage.chipNoPrice': '今日 {tokens} tok',
     'usage.chipTitle': '今日 {tokens} tokens，预计 {cost}；{peak}；价格来源：{source}',
     'usage.chipPeak': '峰时',
@@ -214,6 +215,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.chipUnpricedShort': 'n/a',
+    'usage.priceSourceFamily': 'prices: DeepSeek list (family match)',
     'usage.offPeakShare': 'off-peak {percent}%',
     'usage.chipSplitNote': 'priced per event time: {percent}% off-peak',
     'usage.chipUnpriced': 'unpriced',
@@ -242,7 +245,6 @@ ACC.addI18n({
     'usage.peakNext': 'next change {time}',
     'usage.chipLabel': 'today\'s usage',
     'usage.chipTokens': 'today {tokens} tok',
-    'usage.chipCost': '{currency} {amount}',
     'usage.chipNoPrice': 'today {tokens} tok',
     'usage.chipTitle': 'Today {tokens} tokens, about {cost}; {peak}; prices: {source}',
     'usage.chipPeak': 'peak hours',

@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
-import { deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
-import { costOfSplit, totalsOf } from '../lib/core/usage-ledger.js'
+import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
+import { costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
 
 /** @param {string} iso */
 const at = (iso) => new Date(iso).getTime()
@@ -123,4 +123,30 @@ test('prices: configuration wins over the table, and the table over the built-in
   assert.equal(builtinOnly.source, 'builtin')
   assert.equal(builtinOnly.counts.configured, 0)
   assert.equal(resolvePrices({}).source, 'none')
+})
+
+test('prices: DeepSeek family ids resolve to the published family rate', () => {
+  const flash = builtinPriceFor('deepseek-v4.1-flash')
+  assert.equal(flash.input, 0.3, 'every Flash spelling bills at the Flash rate')
+  for (const id of ['deepseek-v4.1-flash-eco', 'deepseek/deepseek-v4.1-flash', 'deepseek-v4-flash', 'DEEPSEEK-FLASH']) {
+    assert.equal(builtinPriceFor(id).input, 0.3, id)
+  }
+  assert.equal(builtinPriceFor('deepseek-v4-pro').input, 1.32)
+  // Non-DeepSeek and unknown families stay unpriced rather than guessed.
+  assert.equal(builtinPriceFor('moonshotai/kimi-k3.1-pro'), null)
+  assert.equal(builtinPriceFor('hy4free'), null)
+  assert.equal(builtinPriceFor(''), null)
+})
+
+test('prices: the resolver prefers an exact entry over the family fallback', () => {
+  const configured = [
+    { provider: 'relay', model: 'deepseek-v4.1-flash', input: 9, output: 9 },
+    { model: 'deepseek-v4.1-flash-eco', input: 4, output: 4 },
+  ]
+  const resolve = priceResolver(configured, (provider, model) => builtinPriceFor(model))
+  assert.equal(resolve('relay', 'deepseek-v4.1-flash').input, 9, 'a provider-scoped entry wins for that provider')
+  assert.equal(resolve('other', 'deepseek-v4.1-flash').input, 0.3, 'it does not leak to another provider')
+  assert.equal(resolve('other', 'deepseek-v4.1-flash-eco').input, 4, 'a model-only entry applies everywhere')
+  assert.equal(resolve('any', 'deepseek-v4-pro').input, 1.32, 'the fallback fills the rest')
+  assert.equal(resolve('any', 'hy4free'), null)
 })

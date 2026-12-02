@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.24.2 — 2026-12-02
+
+### Fixed
+
+- **The sidebar chip no longer overflows in the collapsed rail.** The rail is 56 px wide and the
+  chip was rendering a full sentence inside it; the rail form now shows only the amount
+  (`$1.60`) and renders nothing when no price is available, instead of clipping text.
+- **DeepSeek prices match by family, not by exact model id.** Real traffic reports
+  `deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco` and relay spellings such as
+  `deepseek/deepseek-v4.1-flash`; the published page bills the whole Flash family at the Flash
+  rate, so an exact-name table reported nearly everything as "unpriced". The built-in list now
+  resolves any DeepSeek Flash or Pro id, an exact configured entry still wins over it, and
+  non-DeepSeek models stay unpriced rather than guessed.
+
+### Changed
+
+- **The chip's peak/off-peak dot is gone.** The single-letter badge read as noise at 11 px; the
+  peak state stays in the tooltip and as a labelled badge inside the Usage panel.
+
+### Notes
+
+- 497 tests, `verify: ok`.
 ## 0.24.1 — 2026-12-02
 
 ### Fixed

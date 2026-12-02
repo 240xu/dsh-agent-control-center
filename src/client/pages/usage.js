@@ -477,8 +477,12 @@
     const pricesConfigured = Number(data.pricesConfigured || 0)
     const noPrices = (data.prices?.source ?? (pricesConfigured > 0 ? 'config' : 'none')) === 'none'
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
-    const costText = (value, currency) => (typeof value === 'number' ? `${String(currency || singleCurrency || '')} ${value.toFixed(2).trim()}` : '—')
-    const perMillion = (cost, tokens) => (typeof cost === 'number' && Number(tokens) > 0 ? `${String(singleCurrency || '')} ${((Number(cost) / Number(tokens)) * 1_000_000).toFixed(2)}` : '—')
+    const costText = (value, currency) =>
+      typeof value === 'number' ? ACC.fmt.money(value, currency || singleCurrency) : '—'
+    const perMillion = (cost, tokens) =>
+      typeof cost === 'number' && Number(tokens) > 0
+        ? ACC.fmt.money((Number(cost) / Number(tokens)) * 1_000_000, singleCurrency)
+        : '—'
     const cacheShare = (row) => {
       const billed = Number(row?.billedInputTokens ?? 0)
       return billed > 0 ? `${((Number(row?.cacheReadTokens ?? 0) / billed) * 100).toFixed(1)}%` : '—'
@@ -570,7 +574,15 @@
         h(
           'div',
           { className: 'acc-stat-grid is-dense' },
-          statCell(t('usage.byProviderSpend'), pricesConfigured === 0 ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency), noPrices ? t('usage.byProviderNoPricesHint') : null, data.totalsDelta?.cost ?? null),
+          // A priced window shows its spend even when every price came from the
+          // built-in list: "0 configured" describes the operator's config, not
+          // whether an amount exists.
+          statCell(
+            t('usage.byProviderSpend'),
+            data.cost === null || data.cost === undefined ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency),
+            data.cost === null || data.cost === undefined ? t('usage.byProviderNoPricesHint') : null,
+            data.totalsDelta?.cost ?? null,
+          ),
           statCell(t('usage.byProviderTokens'), num(totals.totalTokens), t('usage.byProviderTokensHint', { calls: num(totals.calls) }), data.totalsDelta?.totalTokens ?? null),
           statCell(t('usage.byProviderCacheShare'), cacheShare(totals), t('usage.byProviderCacheShareHint'), null),
           statCell(t('usage.byProviderUnpriced'), num(unpriced.length), unpriced.length > 0 ? t('usage.byProviderUnpricedHint') : null),

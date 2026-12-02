@@ -912,16 +912,44 @@ function DailyUsageChip(props) {
   const tokens = Number(totals.totalTokens ?? 0)
   if (tokens <= 0) return null
   const compactTokens = ACC.fmt.tokens ? ACC.fmt.tokens(tokens) : String(tokens)
-  const costText = data.cost === null || data.cost === undefined
-    ? null
-    : `${String(data.currency || '$')} ${Number(data.cost).toFixed(2)}`
+  const currency = String(data.currency || 'USD')
+  const amount = data.cost === null || data.cost === undefined ? null : Number(data.cost)
+  const costText = amount === null ? null : ACC.fmt.money(amount, currency)
+  // The rail is 56px wide: a sentence cannot fit there, so it shows the one
+  // number that matters and drops the chip entirely when there is no price.
+  const narrow = props.wide === false
+  if (narrow && costText === null) return null
   const peak = data.peak?.state === 'peak' ? t('usage.chipPeak') : t('usage.chipOffPeak')
-  const source = data.prices?.source === 'builtin' ? t('usage.chipSourceBuiltin') : data.prices?.source === 'table' ? t('usage.chipSourceTable') : data.prices?.source === 'config' ? t('usage.chipSourceConfig') : t('usage.chipSourceNone')
-  const label = costText === null ? t('usage.chipUnpriced') : t('usage.chipCost', { currency: String(data.currency || '$'), amount: Number(data.cost).toFixed(2) })
-  const exact = data.costMethod === 'split' ? t('usage.chipSplitNote', { percent: String(Math.round(Number(data.offPeakShare ?? 0) * 100)) }) : ''
+  const source = data.prices?.source === 'builtin'
+    ? t('usage.chipSourceBuiltin')
+    : data.prices?.source === 'table'
+      ? t('usage.chipSourceTable')
+      : data.prices?.source === 'config'
+        ? t('usage.chipSourceConfig')
+        : t('usage.chipSourceNone')
+  const offPeakPercent = Math.round(Number(data.offPeakShare ?? 0) * 100)
+  const exact = data.costMethod === 'split' && offPeakPercent > 0
+    ? t('usage.chipSplitNote', { percent: String(offPeakPercent) })
+    : ''
   const title = costText === null
     ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
     : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source }) + (exact.length > 0 ? ` · ${exact}` : '')
+  if (narrow) {
+    // The rail leaves 32px of usable width; cents are dropped once the amount
+    // needs the room, and the tooltip keeps the exact figure.
+    const railText = amount !== null && Math.abs(amount) >= 100 ? ACC.fmt.money(Math.round(amount), currency) : costText
+    return h(
+      'div',
+      {
+        className: 'acc-daily-chip',
+        role: 'status',
+        'aria-label': t('usage.chipLabel'),
+        title,
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 0, width: '100%', padding: 0, fontSize: '10px', letterSpacing: '-0.2px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, inherit)' },
+      },
+      h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, railText),
+    )
+  }
   return h(
     'div',
     {
@@ -929,14 +957,13 @@ function DailyUsageChip(props) {
       role: 'status',
       'aria-label': t('usage.chipLabel'),
       title,
-      style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', height: '28px', minWidth: 0, fontSize: '11px', color: 'var(--dsw-alias-label-secondary, inherit)' },
+      style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', height: '28px', minWidth: 0, maxWidth: '100%', overflow: 'hidden', fontSize: '11px', color: 'var(--dsw-alias-label-secondary, inherit)' },
     },
-    h('span', { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '14px', height: '14px', borderRadius: '50%', background: data.peak?.state === 'peak' ? 'var(--dsw-alias-state-warn-primary, #f59e0b)' : 'var(--dsw-alias-state-success-primary, #22c55e)', color: '#fff', fontSize: '9px', flex: 'none' } }, data.peak?.state === 'peak' ? 'P' : 'O'),
+    h('span', { style: { flex: 'none', whiteSpace: 'nowrap' } }, t('usage.chipTokens', { tokens: compactTokens })),
     h(
-      'span',
-      { style: { display: 'flex', gap: '4px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-      props.wide === false ? null : h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, t('usage.chipTokens', { tokens: compactTokens })),
-      h('strong', { style: { fontWeight: 600 } }, label),
+      'strong',
+      { style: { flex: 'none', fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
+      costText === null ? t('usage.chipUnpricedShort') : costText,
     ),
   )
 }
