@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.23.0 — 2026-12-02
+
+### Added
+
+- **`recovery.writes`** — the accounting surface for the only operation that
+  changes a Session. Every manual or automatic continuation leaves one audit row
+  (`recovery.resume`, target = session id, detail = `auto kind=… strategy=…`);
+  scans stay out of it. The Recovery page renders these rows in a **Recent writes**
+  table, so a write can never be invisible. (0.22.0 wrote them with a temporary
+  store directory and that ledger was deleted with it — this closes that gap.)
+- **`recovery.resumeOnce` accepts `dryRun: true`** — runs the full classification
+  and strategy selection, returns `{kind, strategy, requestId, wouldSend}`, and
+  writes neither the Session nor the host; only a `recovery.resume.dryRun` audit
+  row is appended. Verification of the continuation path no longer needs a real
+  write to discover eligibility.
+
+### Changed
+
+- Recovery page: the capability card folded into the scan summary card (scan
+  method, continuation API, audit state as badges); the six policy `KeyValues`
+  rows became one line of chips; the two strategy switches share one row.
+  Leftover dead accordion state from 0.22.0 removed.
+- Recovery banner: one sentence plus three short bullets (zh + en).
+- Usage page: the per-model table drops from seven columns to five — the provider
+  count moved into the model cell's second line and `$ / M tokens` into the cost
+  cell; summary cards use a dense two-column grid; provider table header
+  abbreviates the model count column. No horizontal overflow at the 576px
+  settings pane.
+
+### Verified
+
+- Isolated end-to-end run under a separate `DSH_HOME` (`/tmp/acc-e2e-home`, plugin
+  installed with `dsh plugin --profile e2e add <tgz>`): a turn was SIGKILLed
+  mid-stream, the harness restarted, the plugin classified it
+  `interrupted → retry`, wrote exactly one `user/message source.kind=retry` with
+  `content=[]`, the model call completed and the turn closed `{'kind':'completed'}`.
+  `recovery.writes` listed the per-session row. The live home's 498 session files
+  stayed untouched.
+- A completed turn is not a candidate (second isolated session ended
+  `{'kind':'completed'}` before the kill and was skipped).
+
+### Notes
+
+- A retry requestId stays idempotent per `(sessionId, lastSeq, turn, strategy)`;
+  `dryRun` returns the same id the real write would use.
+- 482 tests, `verify: ok`.
+
 ## 0.22.1 — 2026-12-02
 
 ### Fixed

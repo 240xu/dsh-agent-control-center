@@ -433,6 +433,7 @@ body, .acc-root {
 
 /* ---- statistics --------------------------------------------------------- */
 .acc-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; min-width: 0; }
+.acc-stat-grid.is-dense { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .acc-stat { align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color var(--acc-fast) var(--acc-ease), background-color var(--acc-fast) var(--acc-ease); }
 .acc-stat:hover { border-color: color-mix(in srgb, var(--acc-accent) 42%, transparent); background: color-mix(in srgb, var(--acc-accent) 4%, transparent); }
 .acc-stat:active { background: var(--acc-hover); }

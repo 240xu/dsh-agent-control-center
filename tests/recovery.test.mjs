@@ -1130,3 +1130,77 @@ test('recovery: the automatic switch defaults off, persists, and exposes the str
   const off = await module.methods['recovery.autoContinue.set']({ enabled: false })
   assert.equal(off.enabled, false)
 })
+
+// ---------------------------------------------------------------------------
+// Write visibility: dryRun previews, writes are auditable
+// ---------------------------------------------------------------------------
+
+test('recovery: dryRun previews a continuation without writing or calling the host', async (t) => {
+  const home = await makeTempHome(t)
+  const calls = []
+  const fake = fakeAgent()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([interruptedSession('c-dry')]),
+    agents: fakeAgents({}),
+    sessionController: {
+      async prompt(request) { calls.push(request); return { accepted: true } },
+      async resolveAgent() { calls.push('resolve'); return { agent: fake.agent } },
+    },
+  })
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'c-dry', dryRun: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.dryRun, true)
+  assert.equal(answer.kind, 'interrupted')
+  assert.equal(answer.strategy, 'retry')
+  assert.equal(answer.wouldSend, 'retry-empty')
+  assert.equal(answer.text, null)
+  assert.match(String(answer.requestId), /^acc-retry-/)
+  assert.equal(calls.length, 0, 'dryRun never reaches the host')
+  assert.equal(fake.messages.length, 0, 'dryRun never writes a message')
+
+  const audit = await readFile(path.join(home, 'acc', 'audit.jsonl'), 'utf8')
+  assert.match(audit, /recovery\.resume\.dryRun/)
+  assert.equal(audit.includes('recovery.resume,'), false, 'a preview is not a write')
+})
+
+test('recovery: dryRun still refuses a session that is not a candidate', async (t) => {
+  const home = await makeTempHome(t)
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([queuedInterruptedSession('q-dry')]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } } },
+  })
+  await assert.rejects(module.methods['recovery.resumeOnce']({ sessionId: 'q-dry', dryRun: true }), /排队输入/)
+})
+
+test('recovery: recovery.writes lists every continuation write and nothing else', async (t) => {
+  const home = await makeTempHome(t)
+  const fake = fakeAgent()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-w'), interruptedSession('c-w')]),
+    agents: fakeAgents({}),
+    sessionController: {
+      async prompt(request) { return { accepted: true } },
+      async resolveAgent() { return { agent: fake.agent } },
+    },
+  })
+  const empty = await module.methods['recovery.writes']({})
+  assert.equal(empty.available, true)
+  assert.deepEqual(empty.entries, [], 'no writes yet')
+
+  await module.methods['recovery.resumeOnce']({ sessionId: 'f-w', confirm: true })
+  await module.methods['recovery.resumeOnce']({ sessionId: 'c-w', confirm: true })
+  const list = await module.methods['recovery.writes']({ limit: 10 })
+  assert.equal(list.available, true)
+  assert.equal(list.entries.length, 2)
+  const bySession = Object.fromEntries(list.entries.map((entry) => [entry.sessionId, entry]))
+  assert.equal(bySession['f-w'].result, 'ok')
+  assert.match(bySession['f-w'].detail, /strategy=official/)
+  assert.match(bySession['c-w'].detail, /strategy=retry/)
+  assert.equal(typeof bySession['c-w'].ts, 'string')
+
+  // A scan is not a session write, so it never appears here.
+  await module.methods['recovery.scan']({})
+  const afterScan = await module.methods['recovery.writes']({})
+  assert.equal(afterScan.entries.length, 2, 'scans are excluded from the write list')
+})

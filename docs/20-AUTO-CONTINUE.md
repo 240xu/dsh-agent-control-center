@@ -225,6 +225,49 @@ UI 开关持久化在 `state.settings`：`autoContinue` / `autoContinueMode` /
 9. 审计只含计数，响应与日志不含会话正文/提示词。
 10. `readOnly` 兼容性判定下拒绝 `remote` 式的外写（`HOST_WRITE_METHODS` 扩展点）。
 
+## 5.5 验收与隔离规则（2026-12-02）
+
+### 写入面
+
+- 每次续跑都会写一条审计：`recovery.resume`（手动）或 `recovery.autoContinue`（自动），
+  字段只有 `ts/op/target/result/detail`，**不含会话正文**；`recovery.writes` 把它们列出来，
+  页面「最近写入」表就是这份数据。
+- `recovery.resumeOnce` 支持 `dryRun: true`：走完整分类与策略选择后返回
+  `{kind, strategy, requestId, wouldSend}`，**不写会话、不调宿主**，只落一条
+  `recovery.resume.dryRun` 审计。任何验证脚本应先 dryRun，再决定是否真写。
+
+### 隔离规则（血的教训）
+
+验证续跑**必须**用独立的 `$DSH_HOME`：
+
+```bash
+DSH_HOME=/tmp/acc-e2e-home dsh --profile e2e ...
+```
+
+只改插件的 `storageDir` **不算隔离**——会话语料仍在 `~/.dsh/sessions`，
+扫描会看到并续跑真实会话（2026-01 事故即此：两条真实会话被多写了一个失败轮，
+且因 `storageDir` 指向临时目录并随后删除，审计也一起丢了，无法追溯）。
+
+### 隔离环境实测（2026-12-02，0.23.0）
+
+`DSH_HOME=/tmp/acc-e2e-home`，从 shipped 模板建 `e2e` profile，
+`dsh plugin --profile e2e add …0.23.0.tgz`（bundles 正确、`@deepseek-ai/*` 副本 0），
+假 provider（`openai-completions` → 本地 SSE）。
+
+| 步骤 | 结果 |
+| --- | --- |
+| 会话中 `kill -9`（SSE 刚开始） | 日志尾部 `turn/start` 无 `turn/end` |
+| 重启后冷读修复 | 合成 `turn/end {kind:'interrupted'}`（seq 17） |
+| `resumePlan` | `counts {interrupted: 1}`，行 `kind=interrupted eligible=true strategy=retry` |
+| `resumeOnce {dryRun:true}` | 返回 `wouldSend=retry-empty`，会话文件 sha256 **不变** |
+| `autoContinue.run {mode:'notify'}` | 跳过（`too-fresh`，闲置未满 5 分钟）——守卫生效 |
+| `autoContinue.run {mode:'auto',confirm:true}` | `continued: 1`，写 `turn/start` + `user/message source.kind=retry content=[]` |
+| 随后模型调用 | `assistant/message` → `step/end` → `turn/end {'kind':'completed'}` |
+| `recovery.writes` | 出现该会话的行：`recovery.resume ok auto kind=interrupted strategy=retry` |
+| 已完成轮 | 不再成为候选（第二个会话在杀进程前已 `completed`，被跳过） |
+
+真实 home 的 498 个会话文件在全程未被改动（`find` 计数与 mtime 核对）。
+
 ## 6. 风险与失败模式
 
 | 风险 | 处理 |

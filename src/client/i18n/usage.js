@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.byProviderColumnModelsShort': '模型',
+    'usage.byModelProvidersHint': '{count} 个供应商：{providers}',
     'usage.byProviderTitle': '供应商与模型用量',
     'usage.byProviderSubtitle': '{from} → {to}：由本地会话日志计算（不查询任何远程接口），同一份数据按供应商和按模型各看一遍',
     'usage.byProviderLocalNote': '数据来源：本机会话事件里的 usage 字段（本地日 → 供应商 → 模型）。成本仅在配置 usagePrices 后按单价估算，不读供应商账单。',
@@ -179,6 +181,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.byProviderColumnModelsShort': 'Models',
+    'usage.byModelProvidersHint': '{count} providers: {providers}',
     'usage.byProviderTitle': 'Usage by provider and model',
     'usage.byProviderSubtitle': '{from} → {to}: computed from local session logs (no remote API call), grouped by provider and by model',
     'usage.byProviderLocalNote': 'Source: the usage field of local session events (local day → provider → model). Cost is estimated from usagePrices only when configured; provider bills are never read.',

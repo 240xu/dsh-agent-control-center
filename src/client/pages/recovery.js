@@ -282,9 +282,6 @@
     const data = props.data
     const t = props.t
     // Hooks stay unconditional: every branch below renders from these.
-    const [openActive, setOpenActive] = ACC.useState(false)
-    const [openErrors, setOpenErrors] = ACC.useState(false)
-    const [openCapability, setOpenCapability] = ACC.useState(false)
     if (data.available === false) {
       return h(
         'div',
@@ -377,6 +374,27 @@
               ),
             )
           : null,
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+          h(
+            C.Badge,
+            { tone: scan.available === false ? 'warn' : 'neutral' },
+            scan.available === false
+              ? ACC.l10n.host('recovery.scanUnavailable', scan.reason) || t('common.unavailable')
+              : t('recovery.capabilityScanBadge', { method: methodText(scan.method, t) }),
+          ),
+          h(
+            C.Badge,
+            { tone: resume.available === false ? 'warn' : 'success' },
+            resume.available === false ? t('recovery.capabilityResumeMissing') : t('recovery.capabilityResumeBadge'),
+          ),
+          h(
+            C.Badge,
+            { tone: audit.recorded === true ? 'neutral' : 'warn' },
+            audit.recorded === true ? t('recovery.auditRecorded') : t('recovery.auditFailedGeneric'),
+          ),
+        ),
       ),
       h(AutoContinueCard, { t, onDone: props.reload }),
       h(ResumeCard, { t, limit: props.limit, onDone: props.reload }),
@@ -397,34 +415,6 @@
             h('h3', { className: 'acc-section-title' }, t('recovery.candidatesHeading', { count: candidates.length })),
             candidates.map((candidate) => h(CandidateCard, { key: String(candidate.sessionId), candidate, t })),
           ),
-      h(
-        C.Card,
-        { title: t('recovery.capabilityTitle') },
-        h(
-          'div',
-          { style: STACK_STYLE },
-          h(C.KeyValues, {
-            items: [
-              {
-                label: t('recovery.capabilityScan'),
-                value: scan.available === false ? ACC.l10n.host('recovery.scanUnavailable', scan.reason) || t('common.unavailable') : t('recovery.capabilityScanMethod', { method: methodText(scan.method, t) }),
-              },
-              {
-                label: t('recovery.capabilityResume'),
-                value: resume.available === false ? t('recovery.resumeUnavailable') : t('recovery.resumeNative'),
-              },
-              { label: t('recovery.policyTitle'), value: t('recovery.policyBody') },
-              {
-                label: t('recovery.auditLabel'),
-                value:
-                  audit.recorded === true
-                    ? t('recovery.auditRecorded')
-                    : t('recovery.auditFailedGeneric'),
-              },
-            ],
-          }),
-        ),
-      ),
     )
   }
 
@@ -622,6 +612,7 @@
     const t = props.t
     const [nonce, setNonce] = ACC.useState(0)
     const state = ACC.useAsync((context) => ACC.api('recovery.autoContinue.get', {}, context), [nonce])
+    const writes = ACC.useAsync((context) => ACC.api('recovery.writes', { limit: 10 }, context), [nonce])
     const [busy, setBusy] = ACC.useState('')
     const [notice, setNotice] = ACC.useState(null)
     const [confirm, setConfirm] = ACC.useState(null)
@@ -657,6 +648,18 @@
         .catch((error) => setNotice({ tone: 'danger', text: String(error.message || error), hint: error.hint }))
         .finally(() => setBusy(''))
     }
+    const switchButton = (key, value) =>
+      h(
+        C.Btn,
+        {
+          tone: value === true ? 'primary' : 'ghost',
+          role: 'switch',
+          'aria-checked': value === true ? 'true' : 'false',
+          disabled: busy !== '',
+          onClick: () => setToggle(key, value !== true),
+        },
+        value === true ? t('recovery.autoOn') : t('recovery.autoOff'),
+      )
     const runPass = (runMode) => {
       if (runMode === 'auto') {
         setConfirm(true)
@@ -727,48 +730,34 @@
           ? h(C.Notice, { tone: 'warn' }, t('recovery.autoDeploymentOff'))
           : null,
         h('div', { style: MUTED_STYLE }, String(data.note || '')),
-        h(C.KeyValues, {
-          items: [
-            { label: t('recovery.autoMaxAttempts'), value: ACC.fmt.num(policy.maxAttempts ?? 0) },
-            { label: t('recovery.autoCooldown'), value: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.cooldownMs ?? 0) / 60_000)) }) },
-            { label: t('recovery.autoStale'), value: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.staleMs ?? 0) / 60_000)) }) },
-            { label: t('recovery.autoMaxPerPass'), value: ACC.fmt.num(policy.maxPerPass ?? 0) },
-            { label: t('recovery.autoPrompt'), value: String(policy.prompt || '') },
-            { label: t('recovery.autoBootId'), value: h(C.Mono, { text: String(data.bootId || '') }) },
-          ],
-        }),
-        h(C.KeyValues, {
-          items: [
-            {
-              label: t('recovery.autoCopyRetry'),
-              value: h(
-                C.Btn,
-                {
-                  tone: data.copyRetry === true ? 'primary' : 'ghost',
-                  role: 'switch',
-                  'aria-checked': data.copyRetry === true ? 'true' : 'false',
-                  disabled: busy !== '',
-                  onClick: () => setToggle('copyRetry', data.copyRetry !== true),
-                },
-                data.copyRetry === true ? t('recovery.autoOn') : t('recovery.autoOff'),
-              ),
-            },
-            {
-              label: t('recovery.autoTextFallback'),
-              value: h(
-                C.Btn,
-                {
-                  tone: data.textFallback === true ? 'primary' : 'ghost',
-                  role: 'switch',
-                  'aria-checked': data.textFallback === true ? 'true' : 'false',
-                  disabled: busy !== '',
-                  onClick: () => setToggle('textFallback', data.textFallback !== true),
-                },
-                data.textFallback === true ? t('recovery.autoOn') : t('recovery.autoOff'),
-              ),
-            },
-          ],
-        }),
+        h(
+          'div',
+          { style: MUTED_STYLE },
+          t('recovery.policyChips', {
+            attempts: ACC.fmt.num(policy.maxAttempts ?? 0),
+            cooldown: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.cooldownMs ?? 0) / 60_000)) }),
+            stale: t('recovery.autoMinutes', { count: String(Math.round(Number(policy.staleMs ?? 0) / 60_000)) }),
+            perPass: ACC.fmt.num(policy.maxPerPass ?? 0),
+          }),
+          ' ',
+          h(C.Mono, { text: `${t('recovery.autoBootId')} ${String(data.bootId || '').slice(0, 8)}` }),
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '14px' } },
+          h(
+            'span',
+            { className: 'acc-row', style: { gap: '6px' } },
+            h('span', { style: MUTED_STYLE }, t('recovery.autoCopyRetry')),
+            switchButton('copyRetry', data.copyRetry === true),
+          ),
+          h(
+            'span',
+            { className: 'acc-row', style: { gap: '6px' } },
+            h('span', { style: MUTED_STYLE }, t('recovery.autoTextFallback')),
+            switchButton('textFallback', data.textFallback === true),
+          ),
+        ),
         h('div', { style: MUTED_STYLE }, t('recovery.autoStrategyHint')),
         h(
           'div',
@@ -827,6 +816,38 @@
               empty: null,
             }),
       ),
+        h(
+          'div',
+          { style: STACK_STYLE },
+          h('h4', { style: { margin: 0 } }, t('recovery.writesTitle')),
+          h('div', { style: MUTED_STYLE }, t('recovery.writesHint')),
+          writes.status === 'loading'
+            ? h(C.Loading, { label: t('common.loading') })
+            : writes.status === 'error'
+              ? h(C.ErrorBox, { error: writes.error, onRetry: writes.reload })
+              : (() => {
+                const data = writes.data !== null && typeof writes.data === 'object' && !Array.isArray(writes.data) ? writes.data : {}
+                const entries = Array.isArray(data.entries) ? data.entries : []
+                if (data.available === false) return h(C.Notice, { tone: 'warn' }, String(data.reason || t('common.unavailable')))
+                if (entries.length === 0) return h('div', { style: MUTED_STYLE }, t('recovery.writesEmpty'))
+                return h(C.Table, {
+                  columns: [
+                    { key: 'ts', label: t('recovery.writesColumnTime'), render: (row) => (row.ts ? ACC.fmt.dateTime(row.ts) : '—') },
+                    { key: 'op', label: t('recovery.writesColumnOp'), render: (row) => t(String(row.op) === 'recovery.autoContinue' ? 'recovery.writesOpAuto' : 'recovery.writesOpResume') },
+                    { key: 'sessionId', label: t('recovery.writesColumnSession'), truncate: true, render: (row) => String(row.sessionId || '—') },
+                    {
+                      key: 'result',
+                      label: t('recovery.writesColumnResult'),
+                      render: (row) => h(C.Badge, { tone: row.result === 'ok' ? 'success' : row.result === 'failed' ? 'danger' : 'neutral' }, String(row.result || '')),
+                    },
+                    { key: 'detail', label: t('recovery.writesColumnDetail'), truncate: true, render: (row) => String(row.detail || '') },
+                  ],
+                  rows: entries,
+                  rowKey: 'ts',
+                  empty: null,
+                })
+              })(),
+        ),
       confirm === null
         ? null
         : h(
