@@ -1,5 +1,10 @@
 ACC.addI18n({
   zh: {
+    'usage.costPartInput': '未缓存输入',
+    'usage.costPartOutput': '输出',
+    'usage.costPartCacheRead': '缓存命中',
+    'usage.costPartCacheWrite': '缓存写入',
+    'usage.cacheHitRate': '缓存命中率 {percent}%',
     'usage.chipPartialNote': '其中 {percent}% 已按峰谷拆分，其余按峰时价估算',
     'usage.partialEstimate': '{percent}% 已分峰谷',
     'usage.chipUnpricedShort': '无价',
@@ -216,6 +221,11 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.costPartInput': 'uncached input',
+    'usage.costPartOutput': 'output',
+    'usage.costPartCacheRead': 'cache hits',
+    'usage.costPartCacheWrite': 'cache writes',
+    'usage.cacheHitRate': 'cache hit rate {percent}%',
     'usage.chipPartialNote': '{percent}% priced per window; the rest estimated at the peak rate',
     'usage.partialEstimate': '{percent}% split',
     'usage.chipUnpricedShort': 'n/a',

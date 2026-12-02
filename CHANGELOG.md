@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.26.0 — 2026-12-02
+
+### Added
+
+- **Cost breakdown by token bucket, with the cache-hit rate.** Every usage answer now carries
+  `breakdown` — `input` / `output` / `cacheRead` / `cacheWrite` with tokens, the rate applied and
+  the amount each contributed, plus `cacheHitRate` — and the panel renders it under the spend card.
+  A number that looks too low for its token count is now explainable in place: cache reads bill at
+  $0.006/M against $0.30/M for uncached input, so a 97 %-hit day is cheap by design.
+
+### Notes
+
+- The four buckets are disjoint by the host's own contract (`TokenUsageProjection`: "The four
+  buckets are disjoint"), and the DeepSeek adapter splits `prompt_tokens − cacheRead − cacheWrite`
+  the same way, so a cache hit is never billed at the miss rate.
+- The built-in rates match the catalog that ships inside the harness
+  (`@earendil-works/pi-ai/dist/providers/data/deepseek.json`): flash 0.30 / 1.20 / 0.006,
+  pro 1.32 / 3.96 / 0.044 per million. The plugin invents no numbers.
+- Comparable project studied: `dsh-cost-meter` 1.9.101 (170+ model catalog, official price sync,
+  cache-hit ratio, peak/off-peak reminders) — the breakdown and hit-rate display follow it.
+- 503 tests, `verify: ok`.
 ## 0.25.1 — 2026-12-02
 
 ### Fixed

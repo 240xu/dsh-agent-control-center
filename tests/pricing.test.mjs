@@ -9,7 +9,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
 import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
-import { costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
+import { costBreakdown, costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
 
 /** @param {string} iso */
 const at = (iso) => new Date(iso).getTime()
@@ -170,4 +170,21 @@ test('prices: a partly classified bucket still bills the unclassified remainder'
   const full = costOfSplit(totalsOf({ ...cell(300_000), peak: cell(200_000), offPeak: cell(100_000) }), price, 0.5)
   assert.equal(full.method, 'split')
   assert.equal(full.amount, 0.25)
+})
+
+test('prices: the breakdown separates the four disjoint buckets and the hit rate', () => {
+  const price = { model: 'm', currency: 'USD', input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 }
+  const totals = totalsOf({ inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 100_000_000, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
+  const parts = costBreakdown(totals, price)
+  assert.equal(parts.input.amount, 0.3)
+  assert.equal(parts.output.amount, 1.2)
+  assert.equal(parts.cacheRead.amount, 0.6, '100M cache reads at $0.006/M')
+  assert.equal(parts.amount, 2.1)
+  assert.ok(Math.abs(parts.cacheHitRate - 100 / 101) < 1e-9, 'hit rate is over billed input (uncached + cache)')
+  // No cache reads means a real 0 %, and no billed input means "unknown".
+  const noCache = costBreakdown(totalsOf({ inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 }), price)
+  assert.equal(noCache.cacheHitRate, 0)
+  const empty = costBreakdown(totalsOf({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }), price)
+  assert.equal(empty.cacheHitRate, null)
+  assert.equal(costBreakdown(totals, null), null)
 })

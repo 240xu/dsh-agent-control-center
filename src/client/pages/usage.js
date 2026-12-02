@@ -598,6 +598,27 @@
           // whether an amount exists.
           statCell(
             t('usage.byProviderSpend'),
+
+          (() => {
+            const b = data.breakdown
+            if (!b || typeof b.amount !== 'number') return null
+            const hit = b.cacheHitRate === null || b.cacheHitRate === undefined ? null : Math.round(Number(b.cacheHitRate) * 100)
+            const line = (label, part) => h(
+              'span',
+              { key: label, className: 'acc-cost-part' },
+              `${label} ${ACC.fmt.money(part.amount, singleCurrency)}`,
+              h('span', { style: { color: TOKENS.faint } }, ` · ${ACC.fmt.tokens(part.tokens)} tok @ ${ACC.fmt.money(part.rate, singleCurrency)}/M`),
+            )
+            return h(
+              'div',
+              { className: 'acc-row', style: { flexWrap: 'wrap', gap: '4px 12px', fontSize: '11px', color: TOKENS.weak } },
+              line(t('usage.costPartInput'), b.input),
+              line(t('usage.costPartOutput'), b.output),
+              line(t('usage.costPartCacheRead'), b.cacheRead),
+              b.cacheWrite && b.cacheWrite.tokens > 0 ? line(t('usage.costPartCacheWrite'), b.cacheWrite) : null,
+              hit === null ? null : h('span', { className: 'acc-cost-hit' }, t('usage.cacheHitRate', { percent: String(hit) })),
+            )
+          })(),
             data.cost === null || data.cost === undefined ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency),
             data.cost === null || data.cost === undefined ? t('usage.byProviderNoPricesHint') : null,
             data.totalsDelta?.cost ?? null,
