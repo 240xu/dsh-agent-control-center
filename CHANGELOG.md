@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.1 — 2026-12-02
+
+### Fixed
+
+- `docs/20-AUTO-CONTINUE.md` opened with a second level-one heading, so the page rendered two titles.
+  The 0.27.0 note now sits under the existing heading.
+
 ## 0.27.0 — 2026-12-02
 
 ### Changed
