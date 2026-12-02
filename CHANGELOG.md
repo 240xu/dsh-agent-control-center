@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.24.3 — 2026-12-02
+
+### Fixed
+
+- **The Copilot card dropped the completion allowance and mislabelled the plan.** The endpoint
+  reports the completion counter as `completions` (the parser only knew `code`), so a live
+  `2000/2000` allowance never rendered. `copilot_plan` is the entitlement tier, not the SKU —
+  Copilot Free answers `individual` too — so the badge now reads `Copilot Free` with the SKU in a
+  note, and a plan without premium requests says so instead of silently omitting the row.
+
+### Notes
+
+- Detection itself is unchanged and correct: the card appears because the `gh` token carries the
+  `copilot` scope and `GET /copilot_internal/user` answers with real `quota_snapshots`.
+- 499 tests, `verify: ok`.
 ## 0.24.2 — 2026-12-02
 
 ### Fixed

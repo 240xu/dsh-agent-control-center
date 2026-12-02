@@ -977,3 +977,45 @@ test('quota credentials: a denied credentialsPath reports invalid_credentials in
   assert.equal(secret.status, 'invalid_credentials')
   assert.match(String(secret.detail), /宿主凭据/)
 })
+
+test('quota: the Copilot snapshot keeps the completion allowance and names the real SKU', () => {
+  // Live payload shape: `copilot_plan` is the entitlement tier (Copilot Free
+  // also answers "individual"), the completion field is `completions`, and a
+  // plan without premium requests reports 0/0 rather than omitting the field.
+  const payload = {
+    copilot_plan: 'individual',
+    access_type_sku: 'free_limited_copilot',
+    quota_reset_date_utc: '2027-01-01T00:00:00.000Z',
+    quota_snapshots: {
+      chat: { entitlement: 200, remaining: 200 },
+      completions: { entitlement: 2000, remaining: 1200 },
+      premium_interactions: { entitlement: 0, remaining: 0 },
+    },
+  }
+  const parsed = CATALOG['github-copilot'].parse(payload, { nowMs: Date.parse('2026-12-02T04:00:00Z') })
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.plan, 'Copilot Free')
+  assert.ok(parsed.notes.includes('SKU: free_limited_copilot'))
+  const keys = parsed.windows.map((window) => window.key)
+  assert.deepEqual(keys, ['chat', 'completions'], 'the completion allowance is not dropped')
+  const completions = parsed.windows.find((window) => window.key === 'completions')
+  assert.equal(completions.usedPercent, 40)
+  assert.equal(completions.remaining, 1200)
+  assert.ok(parsed.notes.includes('当前计划不含 Premium 请求'))
+})
+
+test('quota: a paid Copilot plan keeps its own name and an unlimited window stays unlimited', () => {
+  const paid = CATALOG['github-copilot'].parse(
+    {
+      copilot_plan: 'business',
+      access_type_sku: 'copilot_business_seat',
+      quota_snapshots: { chat: { unlimited: true }, premium_interactions: { entitlement: 300, remaining: 150 } },
+    },
+    { nowMs: Date.parse('2026-12-02T04:00:00Z') },
+  )
+  assert.equal(paid.plan, 'business')
+  const chat = paid.windows.find((window) => window.key === 'chat')
+  assert.equal(chat.unlimited, true)
+  const premium = paid.windows.find((window) => window.key === 'premium_interactions')
+  assert.equal(premium.usedPercent, 50)
+})
