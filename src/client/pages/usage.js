@@ -114,8 +114,17 @@
       ),
       h(
         'div',
-        { style: { height: '6px', borderRadius: '3px', background: TOKENS.border, overflow: 'hidden' } },
-        h('div', { style: { width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`, height: '100%', background: tone } }),
+        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' } },
+        h('div', {
+          style: {
+            width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`,
+            height: '100%',
+            borderRadius: '2px',
+            // Mixing into the track keeps the fill readable in both themes
+            // instead of stacking two saturated colours.
+            background: `color-mix(in srgb, ${tone} 82%, transparent)`,
+          },
+        }),
       ),
       h(
         'div',
@@ -156,16 +165,23 @@
             : h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-                ...data.providers.map((provider) => h(
+                ...data.providers.map((provider, index) => h(
                   'div',
-                  { key: provider.id, style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+                  {
+                    key: provider.id,
+                    style: {
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                      ...(index === 0 ? {} : { borderTop: `1px solid ${TOKENS.border}`, paddingTop: '12px' }),
+                    },
+                  },
                   h(
                     'div',
                     { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
-                    h('strong', { style: { fontSize: '13px', color: TOKENS.text } }, provider.label),
+                    h('strong', { style: { fontSize: '13px', color: TOKENS.text }, title: provider.detectDetail || undefined }, provider.label),
                     provider.plan ? h(C.Badge, { tone: 'neutral' }, provider.plan) : null,
                     provider.kind === 'balance' ? h(C.Badge, { tone: 'neutral' }, t('usage.quotaKindBalance')) : null,
-                    provider.detected === true ? h(C.Badge, { tone: 'info' }, t('usage.quotaDetected')) : null,
                     provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, t(`usage.quotaStatus.${provider.status}`)),
                   ),
                   provider.status === 'ok'

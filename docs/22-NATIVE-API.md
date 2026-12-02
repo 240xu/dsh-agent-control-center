@@ -1,0 +1,44 @@
+# DSH 原装 API 使用清单（0.25.0）
+
+> 目的：每个功能要么走宿主提供的服务，要么说明为什么不能走。手搓的部分集中在这里，避免以后再出现「宿主明明有、插件自己又写一遍」的重复。
+
+## 1. 已经用上的宿主服务
+
+| 能力 | 宿主服务 | 插件位置 | 说明 |
+| --- | --- | --- | --- |
+| 会话列表 / 事件 / 搜索 | `sessionQuery`（`listSessions` / `readSession` / `listEvents`） | `lib/modules/c-sessions.js` | 不自己扫日志文件 |
+| 用量记账的事件源 | `ctx.on('session/event')` | `lib/modules/d-usage.js` | 实时追加，回放补历史 |
+| 模型供应商清单 | **`llm.listProviders()`**（0.25.0 新增） | `lib/modules/m-quota.js` | 额度发现只认宿主真正在路由的供应商 |
+| 凭据解析 | `credentials.resolve(ref)` | `lib/modules/m-quota.js` | 插件从不打开凭据文件，也不碰内联 key |
+| 配置文档位置 | `configEditor.documentPath` | `lib/modules/m-quota.js` | compose 文件路径由宿主给 |
+| HTTP 路由 | `webServer.register` | `index.js` / `lib/core/http.js` | 来源信任归宿主（见 `docs/01-CONTRACT.md` §9.5） |
+| 客户端槽位 | `slots.register` + `slots.inject` | `src/client/app.js` | 侧栏脚注 chip 走 `sidebar.footer.action` |
+| 本地化 | `locale` 服务 | `src/client/i18n/` | 文案走字典，不硬编码 |
+| 文件系统 | `ctx.get('fs')` + 版本闸 | `lib/modules/a-agents.js` | 写入前校验宿主版本 |
+
+## 2. 没有走宿主、且理由成立
+
+| 能力 | 自建实现 | 为什么不用宿主 |
+| --- | --- | --- |
+| 账本持久化 | `lib/core/atomic.js`（临时文件 + rename + 目录锁） | 宿主的 `storage` 是**数据形态注册表**（domain / storages 等），不是通用 KV/blob 存储；账本是插件私有数据，落在 `usage-ledger.json` 更简单也更易备份 |
+| 账本聚合 | `lib/core/usage-ledger.js` | 宿主的 token meter 是**单次请求计量**，没有「按天 / 供应商 / 模型 + 峰谷分桶」的窗口视图 |
+| 价格表 | `lib/core/price-table.js` | 宿主没有定价服务；价格来源（配置 / 本地 LiteLLM 表 / 内置官方价）是插件配置面的一部分 |
+| 额度探测 | `lib/core/quota*.js` | 宿主的 `llm` 只管路由与模型元数据，不暴露供应商的订阅窗口 / 余额接口 |
+| 导出 / 诊断报告 | `lib/modules/k-export.js`、`f-diagnostics.js` | 宿主没有对应的产物格式 |
+
+## 3. 待评估（有宿主服务，但改造代价大于收益）
+
+| 能力 | 可能的宿主服务 | 现状与代价 |
+| --- | --- | --- |
+| 诊断日志 | `ctx.logger` / diagnostics 服务 | 插件已有自己的诊断汇总，改用宿主日志会丢掉「一次请求里的结构化字段」，收益不明 |
+| 设置持久化 | `settings` 服务 | 目前配置全在 `cordis.patch.yml`，宿主 settings 面向用户可改项，账本类数据不适合放进去 |
+| 连接鉴权 | `connection.admit` | 见 `docs/01-CONTRACT.md` §9.5/§13：路由在宿主 `webserver/authorize` 之后运行，插件只需透传宿主判定；没有 `inject(['connection'])` 时降级为放行，不自建围栏 |
+
+## 4. 检测范围的硬规则（0.25.0）
+
+额度发现**只采纳宿主真正在用的供应商**：
+
+1. `llm.listProviders()` 返回的 id 集合是权威名单；配置文件里有、但宿主没在路由的供应商会被跳过，理由写进 `detection.skipped`；
+2. 本机登录文件（`gh` / Claude / Codex / Gemini / Command Code）与本机 daemon **默认不采纳**，需要显式打开 `quotaDetectLocalLogins` / `quotaDetectLocalDaemon`；
+3. 这样面板里出现的每一张额度卡，都能回答「这条额度在给哪条模型路由付钱」，不会把 `gh` 登录误当成这个 harness 的供应商。
+

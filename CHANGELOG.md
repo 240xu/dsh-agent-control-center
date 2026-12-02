@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.25.0 — 2026-12-02
+
+### Changed
+
+- **Quota discovery only adopts providers the harness actually routes.** The authoritative set is
+  the host's own `llm.listProviders()`; a provider that exists only in an old composition file is
+  skipped with that reason instead of being queried. Local login files (`gh`, Claude, Codex,
+  Gemini, Command Code) and a local design daemon are **off by default** — a `gh` login is not a
+  provider this profile runs on, so its plan does not fund these sessions. Opt in with
+  `quotaDetectLocalLogins` / `quotaDetectLocalDaemon`.
+- **The quota card is quieter.** One badge per provider (the auto-detected label moved into the
+  label tooltip), a hairline between providers, and a 4px bar whose fill is mixed into the track so
+  warn/error tones stay readable in both themes.
+
+### Added
+
+- `docs/22-NATIVE-API.md`: which features use host services, which are deliberately self-built and
+  why, and what remains a candidate.
+
+### Notes
+
+- 501 tests, `verify: ok`.
 ## 0.24.3 — 2026-12-02
 
 ### Fixed

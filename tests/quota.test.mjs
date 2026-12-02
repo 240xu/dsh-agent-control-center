@@ -1019,3 +1019,67 @@ test('quota: a paid Copilot plan keeps its own name and an unlimited window stay
   const premium = paid.windows.find((window) => window.key === 'premium_interactions')
   assert.equal(premium.usedPercent, 50)
 })
+
+test('quota detect: only providers the host actually routes are adopted', async (t) => {
+  const server = await startServer(t, { '/v1/usage': () => ({ body: { mode: 'quota_limited', quota: { limit: 10, used: 1, remaining: 9 } } }) })
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        relay:',
+    '          apiKeyEnv: RELAY_API_KEY',
+    `          baseURL: ${server.base}`,
+    '        stale:',
+    '          apiKeyEnv: STALE_API_KEY',
+    `          baseURL: ${server.base}`,
+  ].join('\n'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const credentials = { resolve: async () => ({ value: 'sk-test' }) }
+  // The host answers with one route; `stale` only exists in the composition file.
+  const llm = { listProviders: () => [{ id: 'relay', name: 'Relay' }] }
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
+  const ctx = fakeCtx({ services: { credentials, llm } })
+  const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
+  const module = createQuotaModule(core)
+  const listed = await module.methods['quota.list']({})
+  const ids = listed.providers.map((entry) => entry.id)
+  assert.deepEqual(ids, ['auto-relay'], `adopted: ${ids.join(',')}`)
+  const skip = listed.detection.skipped.find((entry) => entry.name === 'stale')
+  assert.ok(skip, JSON.stringify(listed.detection.skipped))
+  assert.match(skip.reason, /宿主没有启用这个供应商/)
+})
+
+test('quota detect: local logins stay out unless the operator opts in', async (t) => {
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), '      providers:\n')
+  const gh = path.join(home, '.config', 'gh', 'hosts.yml')
+  await mkdir(path.dirname(gh), { recursive: true })
+  await writeFile(gh, 'github.com:\n    oauth_token: gho_fixture\n    user: someone\n')
+  const previousHome = process.env.DSH_HOME
+  const previousHomeDir = process.env.HOME
+  process.env.DSH_HOME = home
+  process.env.HOME = home
+  t.after(() => {
+    process.env.DSH_HOME = previousHome ?? ''
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    process.env.HOME = previousHomeDir ?? ''
+    if (previousHomeDir === undefined) delete process.env.HOME
+  })
+  const llm = { listProviders: () => [] }
+  const build = (overrides) => {
+    const ctx = fakeCtx({ services: { llm } })
+    const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true, ...overrides }))
+    return createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
+  }
+  const off = await build({}).methods['quota.list']({})
+  assert.deepEqual(off.providers.map((entry) => entry.id), [], 'a gh login is not a configured provider')
+
+  const on = await build({ quotaDetectLocalLogins: true }).methods['quota.list']({})
+  assert.ok(on.providers.some((entry) => entry.id === 'auto-github-copilot'), JSON.stringify(on.providers.map((entry) => entry.id)))
+})

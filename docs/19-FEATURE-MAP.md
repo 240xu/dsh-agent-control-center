@@ -49,7 +49,7 @@
 
 ## 四、配置字段（14）
 
-`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`、`remoteProxy`。
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaDetectLocalDaemon`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`、`remoteProxy`。
 写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
 
 ### 4.1 访问白名单 `allowedOrigins`
