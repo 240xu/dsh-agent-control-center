@@ -1,6 +1,10 @@
 /* Recovery detection page vocabulary (module I). Every user-visible string lives here. */
 ACC.addI18n({
   zh: {
+    'recovery.advancedShow': '高级与明细',
+    'recovery.advancedHide': '收起明细',
+    'recovery.autoSimpleHint': '会话被中断后：只提示 = 只标记可恢复的会话；自动继续 = 启动后自动把中断的回合接上（有次数与冷却限制）',
+    'recovery.autoSimpleLast': '上次运行 {at}：继续 {continued} 个，跳过 {skipped} 个',
     'recovery.writesTitle': '最近写入',
     'recovery.writesEmpty': '本插件尚未写入任何会话',
     'recovery.writesHint': '每次续跑都会在这里留一条审计（不含会话正文）；dryRun 不产生写入',
@@ -221,6 +225,10 @@ ACC.addI18n({
     'recovery.rawHostText': '宿主原始文本（英文界面下默认收起）',
   },
   en: {
+    'recovery.advancedShow': 'Advanced',
+    'recovery.advancedHide': 'Hide details',
+    'recovery.autoSimpleHint': 'After an interruption: Notice only marks resumable sessions; Auto continues them once at startup, with attempt and cooldown limits',
+    'recovery.autoSimpleLast': 'Last pass {at}: {continued} continued, {skipped} skipped',
     'recovery.writesTitle': 'Recent writes',
     'recovery.writesEmpty': 'This plugin has not written to any session',
     'recovery.writesHint': 'Every continuation leaves one audit row here (no session content); dryRun produces none',

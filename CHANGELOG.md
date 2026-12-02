@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.27.0 — 2026-12-02
+
+### Changed
+
+- **The recovery page leads with one switch.** 关闭 / 只提示 / 自动继续 plus one sentence and the last
+  pass's counts are the whole default view; the policy numbers, fallback strategies, run buttons,
+  candidate table, resume plans, audit trail and write ledger moved behind a 高级与明细 toggle. No
+  capability was removed and no config key changed — the same three modes and the same guardrails,
+  just not all visible at once.
+
+### Notes
+
+- The engine stays as it is on purpose: distinguishing "interrupted" from "finished" needs the host's
+  own evidence (synthetic `TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED` results, `turn/end
+  {kind:'interrupted'}`, the continuable failure codes), and auto-continuation can duplicate side
+  effects, which is what the attempt/cooldown/stale/timeout budget exists to bound.
+- 503 tests, `verify: ok`.
 ## 0.26.0 — 2026-12-02
 
 ### Added

@@ -313,6 +313,7 @@
     return h(
       'div',
       { style: PAGE_ROOT_STYLE },
+      h(AutoContinueCard, { t, onDone: props.reload }),
       h(
         C.Card,
         {
@@ -396,7 +397,6 @@
           ),
         ),
       ),
-      h(AutoContinueCard, { t, onDone: props.reload }),
       h(ResumeCard, { t, limit: props.limit, onDone: props.reload }),
       candidates.length === 0
         ? h(C.Empty, {
@@ -611,6 +611,9 @@
   function AutoContinueCard(props) {
     const t = props.t
     const [nonce, setNonce] = ACC.useState(0)
+    // The switch is the whole feature for most people; policy numbers, the
+    // fallback strategies and the evidence tables live one click deeper.
+    const [advanced, setAdvanced] = ACC.useState(false)
     const state = ACC.useAsync((context) => ACC.api('recovery.autoContinue.get', {}, context), [nonce])
     const writes = ACC.useAsync((context) => ACC.api('recovery.writes', { limit: 10 }, context), [nonce])
     const [busy, setBusy] = ACC.useState('')
@@ -703,33 +706,68 @@
         t(labelKey),
       )
 
+    const switchRow = h(
+      'div',
+      { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+      modeButton('off', 'recovery.autoModeOff'),
+      modeButton('notify', 'recovery.autoModeNotify'),
+      modeButton('auto', 'recovery.autoModeAuto'),
+      h(
+        C.Badge,
+        { tone: continuation.available === true ? 'success' : 'warn' },
+        continuation.available === true ? t('recovery.resumeApiReady') : t('recovery.resumeApiMissing'),
+      ),
+      h(C.Badge, { tone: enabled ? (mode === 'auto' ? 'warn' : 'info') : 'neutral' }, t(enabled ? 'recovery.autoEnabled' : 'recovery.autoDisabled')),
+    )
+    const cardHead = {
+      title: t('recovery.autoTitle'),
+      subtitle: t('recovery.autoSubtitle'),
+      actions: h(
+        'div',
+        { className: 'acc-row', style: { gap: '6px' } },
+        h(
+          C.Btn,
+          {
+            tone: 'ghost',
+            'aria-expanded': advanced ? 'true' : 'false',
+            onClick: () => setAdvanced((value) => !value),
+          },
+          advanced ? t('recovery.advancedHide') : t('recovery.advancedShow'),
+        ),
+        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: reload, title: t('recovery.autoRefresh') }, t('recovery.autoRefresh')),
+      ),
+    }
+    // The switch is the feature; everything else is evidence behind one click.
+    if (!advanced) {
+      return h(
+        C.Card,
+        cardHead,
+        h(
+          'div',
+          { style: STACK_STYLE },
+          switchRow,
+          h('div', { style: MUTED_STYLE }, t('recovery.autoSimpleHint')),
+          data.configEnabled !== true ? h(C.Notice, { tone: 'warn' }, t('recovery.autoDeploymentOff')) : null,
+          lastPass === null ? null : h('div', { style: MUTED_STYLE }, t('recovery.autoSimpleLast', {
+            at: ACC.fmt.dateTime(lastPass.at),
+            continued: String(lastCounts.continued ?? 0),
+            skipped: String(lastCounts.skipped ?? 0),
+          })),
+        ),
+      )
+    }
+
     return h(
       C.Card,
-      {
-        title: t('recovery.autoTitle'),
-        subtitle: t('recovery.autoSubtitle'),
-        actions: h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: reload, title: t('recovery.autoRefresh') }, t('recovery.autoRefresh')),
-      },
+      cardHead,
+      switchRow,
       h(
         'div',
         { style: STACK_STYLE },
-        h(
-          'div',
-          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
-          modeButton('off', 'recovery.autoModeOff'),
-          modeButton('notify', 'recovery.autoModeNotify'),
-          modeButton('auto', 'recovery.autoModeAuto'),
-          h(
-            C.Badge,
-            { tone: continuation.available === true ? 'success' : 'warn' },
-            continuation.available === true ? t('recovery.resumeApiReady') : t('recovery.resumeApiMissing'),
-          ),
-          h(C.Badge, { tone: enabled ? (mode === 'auto' ? 'warn' : 'info') : 'neutral' }, t(enabled ? 'recovery.autoEnabled' : 'recovery.autoDisabled')),
-        ),
         data.configEnabled !== true
           ? h(C.Notice, { tone: 'warn' }, t('recovery.autoDeploymentOff'))
           : null,
-        h('div', { style: MUTED_STYLE }, String(data.note || '')),
+        advanced ? h('div', { style: MUTED_STYLE }, String(data.note || '')) : null,
         h(
           'div',
           { style: MUTED_STYLE },
