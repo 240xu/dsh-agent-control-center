@@ -962,6 +962,35 @@ test('usage: the previous window drives deltas and the $/M outlier flag', async 
   assert.ok(pricey.multiple >= 3)
   assert.equal(answer.prices.source, 'config')
 })
+test('usage: folded facts carry their peak/off-peak window', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, config: { usagePrices: [{ provider: 'a', model: 'm', input: 1, output: 2 }], usageBuiltinPrices: false }, services: {} })
+  await env.module.init()
+  const today = localDayKey()
+  const usage = (i, o, c) => ({ inputTokens: i, outputTokens: o, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: c })
+  const cell = (i, o, c) => ({ inputTokens: i, outputTokens: o, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: c })
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: {
+      a: {
+        m: {
+          ...cell(200, 100, 2),
+          peak: cell(100, 50, 1),
+          offPeak: cell(100, 50, 1),
+        },
+      },
+    },
+  }))}\n`)
+
+  const answer = await env.module.methods['usage.byProvider']({ days: 1 })
+  const row = answer.providers.find((entry) => entry.provider === 'a')
+  assert.equal(row.costMethod, 'split')
+  assert.equal(row.offPeakShare, 0.5)
+  // Peak half (100@1 + 50@2)/1M = 0.0002; off-peak half at 50% = 0.0001; total 0.0003.
+  assert.equal(row.cost, 0.0003)
+  const flat = await env.module.methods['usage.byProvider']({ days: 1 })
+  assert.equal(flat.providers[0].cost, row.cost)
+})
+
 test('usage: built-in DeepSeek prices price known models and name the source', async (t) => {
   const home = await makeTempHome(t)
   const env = buildUsage({ home, services: {} })

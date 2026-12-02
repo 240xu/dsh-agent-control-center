@@ -918,9 +918,10 @@ function DailyUsageChip(props) {
   const peak = data.peak?.state === 'peak' ? t('usage.chipPeak') : t('usage.chipOffPeak')
   const source = data.prices?.source === 'builtin' ? t('usage.chipSourceBuiltin') : data.prices?.source === 'table' ? t('usage.chipSourceTable') : data.prices?.source === 'config' ? t('usage.chipSourceConfig') : t('usage.chipSourceNone')
   const label = costText === null ? t('usage.chipUnpriced') : t('usage.chipCost', { currency: String(data.currency || '$'), amount: Number(data.cost).toFixed(2) })
+  const exact = data.costMethod === 'split' ? t('usage.chipSplitNote', { percent: String(Math.round(Number(data.offPeakShare ?? 0) * 100)) }) : ''
   const title = costText === null
     ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
-    : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source })
+    : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source }) + (exact.length > 0 ? ` · ${exact}` : '')
   return h(
     'div',
     {

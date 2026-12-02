@@ -521,7 +521,14 @@
         h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
         h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
         h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
-        h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+        h(
+          'td',
+          { className: 'acc-align-right', style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+          h('span', null, costText(row.cost, row.currency)),
+          row.offPeakShare === null || row.offPeakShare === undefined
+            ? null
+            : h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.offPeakShare', { percent: String(Math.round(Number(row.offPeakShare) * 100)) })),
+        ),
         h('td', { className: 'acc-align-right' }, deltaChip(row.delta?.totalTokens ?? null)),
       )
     const modelRow = (row, provider) =>

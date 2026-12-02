@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.offPeakShare': '谷时 {percent}%',
+    'usage.chipSplitNote': '已按事件时间分峰谷计价，其中谷时 {percent}%',
     'usage.chipUnpriced': '未配置价格',
     'usage.chipTitleUnpriced': '今日 {tokens} tokens；{peak}；未配置价格，无法估算花费',
     'usage.chipSourceBuiltin': '内置官方价',
@@ -212,6 +214,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.offPeakShare': 'off-peak {percent}%',
+    'usage.chipSplitNote': 'priced per event time: {percent}% off-peak',
     'usage.chipUnpriced': 'unpriced',
     'usage.chipTitleUnpriced': 'Today {tokens} tokens; {peak}; no price entry, so no cost estimate',
     'usage.chipSourceBuiltin': 'built-in',

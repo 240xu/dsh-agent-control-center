@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.24.1 — 2026-12-02
+
+### Fixed
+
+- **Peak and off-peak are now priced per event time, not per day.** The ledger still aggregates by
+  local day, but every bucket also records `peak` and `offPeak` sub-buckets classified from the event
+  timestamp, so a day that spans both windows costs exactly: peak tokens at the peak rate, off-peak
+  tokens at `usageOffPeakRatio`. This is what the vendor's own billing does; the previous build
+  described the split as impossible because it only kept day totals.
+- Provider/model rows expose `costMethod` (`split`/`flat`) and `offPeakShare`; the panel shows the
+  off-peak share under the cost, and the chip tooltip states the exact split. Legacy days written by
+  an older version have no sub-buckets and stay `flat` until `usage.recompute` replays the sessions.
+
+### Notes
+
+- 495 tests, `verify: ok`.
 ## 0.24.0 — 2026-12-02
 
 ### Added

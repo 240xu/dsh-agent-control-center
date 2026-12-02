@@ -9,6 +9,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
 import { deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
+import { costOfSplit, totalsOf } from '../lib/core/usage-ledger.js'
 
 /** @param {string} iso */
 const at = (iso) => new Date(iso).getTime()
@@ -88,6 +89,24 @@ test('prices: an absent or malformed table degrades without throwing', async () 
   const bad = path.join(dir, 'bad.json')
   await writeFile(bad, '{ not json')
   assert.match(String((await loadPriceTable(bad)).reason), /不是合法 JSON/)
+})
+
+test('prices: costOfSplit prices the peak and off-peak halves separately', () => {
+  const price = { model: 'm', currency: 'USD', input: 1, output: 2, cacheRead: 1, cacheWrite: 1 }
+  const bucket = {
+    // Top level is the sum of the halves: 2M input + 1M output = 3M tokens.
+    inputTokens: 2_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 2,
+    peak: { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 },
+    offPeak: { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 },
+  }
+  // Peak half (1M@1 + 1M@2 = 3) + off-peak half (1M@0.5 = 0.5) = 3.5; flat is 4.
+  const split = costOfSplit(totalsOf(bucket), price, 0.5)
+  assert.equal(split.method, 'split')
+  assert.equal(split.amount, 3.5)
+  assert.equal(split.offPeakShare, 1 / 3)
+  assert.equal(costOfSplit(totalsOf({ ...bucket, peak: undefined, offPeak: undefined }), price, 0.5).amount, 4)
+  assert.equal(costOfSplit(totalsOf({ ...bucket, peak: undefined, offPeak: undefined }), price, 0.5).method, 'flat')
+  assert.equal(costOfSplit(totalsOf({ ...bucket, peak: undefined, offPeak: undefined }), null).amount, null)
 })
 
 test('prices: configuration wins over the table, and the table over the built-in list', async () => {
