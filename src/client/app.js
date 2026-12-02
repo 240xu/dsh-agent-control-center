@@ -874,6 +874,72 @@ function AccSection(props) {
   )
 }
 
+
+/**
+ * Today's usage chip in the sidebar foot: tokens and the estimated spend, with
+ * the peak/off-peak state in the tooltip. It polls once a minute, hides itself
+ * when the ledger has nothing for today or the host answers an error, and never
+ * raises a toast — this seat is ambient information, not a diagnostics surface.
+ * @param {{ wide?: boolean, t: Function }} props
+ */
+function DailyUsageChip(props) {
+  const t = props.t
+  const [state, setState] = ACC.useState({ status: 'loading' })
+  ACC.useEffect(() => {
+    let alive = true
+    const load = () => {
+      ACC.api('usage.today', {}, {})
+        .then(
+          (data) => {
+            if (alive) setState({ status: 'ready', data })
+          },
+          () => {
+            if (alive) setState({ status: 'hidden' })
+          },
+        )
+    }
+    load()
+    const timer = setInterval(load, 60_000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+  if (state.status !== 'ready') return null
+  const data = state.data !== null && typeof state.data === 'object' ? state.data : null
+  if (data === null || data.available === false) return null
+  const totals = data.totals || {}
+  const tokens = Number(totals.totalTokens ?? 0)
+  if (tokens <= 0) return null
+  const compactTokens = ACC.fmt.tokens ? ACC.fmt.tokens(tokens) : String(tokens)
+  const costText = data.cost === null || data.cost === undefined
+    ? null
+    : `${String(data.currency || '$')} ${Number(data.cost).toFixed(2)}`
+  const peak = data.peak?.state === 'peak' ? t('usage.chipPeak') : t('usage.chipOffPeak')
+  const source = data.prices?.source === 'builtin' ? t('usage.chipSourceBuiltin') : data.prices?.source === 'table' ? t('usage.chipSourceTable') : data.prices?.source === 'config' ? t('usage.chipSourceConfig') : t('usage.chipSourceNone')
+  const label = costText === null ? t('usage.chipUnpriced') : t('usage.chipCost', { currency: String(data.currency || '$'), amount: Number(data.cost).toFixed(2) })
+  const title = costText === null
+    ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
+    : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source })
+  return h(
+    'div',
+    {
+      className: 'acc-daily-chip',
+      role: 'status',
+      'aria-label': t('usage.chipLabel'),
+      title,
+      style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', height: '28px', minWidth: 0, fontSize: '11px', color: 'var(--dsw-alias-label-secondary, inherit)' },
+    },
+    h('span', { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '14px', height: '14px', borderRadius: '50%', background: data.peak?.state === 'peak' ? 'var(--dsw-alias-state-warn-primary, #f59e0b)' : 'var(--dsw-alias-state-success-primary, #22c55e)', color: '#fff', fontSize: '9px', flex: 'none' } }, data.peak?.state === 'peak' ? 'P' : 'O'),
+    h(
+      'span',
+      { style: { display: 'flex', gap: '4px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+      props.wide === false ? null : h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, t('usage.chipTokens', { tokens: compactTokens })),
+      h('strong', { style: { fontWeight: 600 } }, label),
+    ),
+  )
+}
+
 /**
  * Register the settings section, dictionaries, styles and the slot entry.
  * @param {{ locale: any, effect: Function, slots: any }} ctx
@@ -888,6 +954,12 @@ function apply(ctx) {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'acc: styles')
+  ctx.slots.inject('sidebar.footer.action', () =>
+    ctx.slots.register(
+      { name: 'sidebar.footer.action', id: 'acc-daily-usage', order: 1, label: () => t('usage.chipLabel') },
+      (slotProps) => h(DailyUsageChip, { ...slotProps, t }),
+    ),
+  )
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
       {

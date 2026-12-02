@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.24.0 — 2026-12-02
+
+### Added
+
+- **Window-over-window deltas, outlier flags and named price sources.** `usage.byProvider` and
+  `usage.byModel` now return the previous window of the same length, percent deltas for tokens,
+  calls and cost, and flag a model whose `$/M` is at least `usageOutlierFactor`× the window median
+  (the usual symptom of a price entered in the wrong unit). The panel renders the delta chips,
+  the outlier badge and one badge naming the price source: configuration, a local LiteLLM
+  `model_prices_and_context_window.json` (`usagePriceTablePath`), or the dated built-in DeepSeek
+  list (`usageBuiltinPrices`, 2026-12-02 published rates).
+- **DeepSeek peak/off-peak timing.** Peak hours are the published UTC windows (01:00–04:00 and
+  06:00–10:00, Monday–Friday, holidays excluded); everything else is off-peak at half the peak
+  rate. `usage.today` and both usage methods return `{state, reason, nextChangeAt, offPeakRatio}`,
+  configurable through `usagePeakWindows`, `usagePeakHolidays` (empty by default, labelled in the
+  UI) and `usageOffPeakRatio`.
+- **`usage.today` plus a left-bottom chip.** The chip registers into the host's
+  `sidebar.footer.action` slot and shows `今日 1.35M tok · $0.42` (collapsed rail: `$0.42`), with
+  the peak state and price source in its tooltip. It polls once a minute, hides itself when the
+  ledger has nothing or the host errors, and never raises a toast.
+
+### Changed
+
+- **No plugin-side Host/Origin fence.** The HTTP channel no longer decides source trust: the host
+  `connection` admits (or refuses) every route first, and a broken hand-off degrades to admitted
+  instead of a plugin-invented 403. `allowedOrigins` is still accepted for compatibility but no
+  longer refuses anything. Refusals from the host stay plain text; the plugin answers JSON.
+
+### Notes
+
+- Cost is an estimate: the ledger is day-keyed, so a day that spans peak and off-peak cannot be
+  split exactly; the chip and panel say so.
+- 493 tests, `verify: ok`.
 ## 0.23.0 — 2026-12-02
 
 ### Added

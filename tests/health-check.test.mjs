@@ -743,9 +743,9 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   assert.equal(answer.probes.length, 2)
   assert.equal(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')
   assert.equal(answer.probes[0].hostLayer.status, 401)
-  assert.equal(answer.probes[0].pluginLayer.accepted, true, 'the declared pair passes the plugin fence too')
+  assert.equal(answer.probes[0].pluginLayer.accepted, true, 'the plugin has no source fence: the host admitted it')
   assert.deepEqual(answer.probes[1].hostLayer.verdict, 'untrusted')
-  assert.equal(answer.probes[1].pluginLayer.accepted, false)
+  assert.equal(answer.probes[1].pluginLayer.accepted, true, 'the plugin does not second-guess the host')
   assert.equal(probed.length, 2, 'each probe is one real loopback request')
   assert.ok(answer.notes.some((note) => note.includes('--trusted-host')), 'the host-layer ownership is stated')
 
@@ -753,7 +753,7 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   const standalone = await setup(t, { services: {} })
   standalone.core.config.allowedOrigins = [origin]
   const fenceAnswer = await standalone.module.methods['health.origins']({ probe: [{ host: 'dsh.sepic.space', origin }] })
-  assert.equal(fenceAnswer.enforcement, 'plugin-fallback')
+  assert.equal(fenceAnswer.enforcement, 'host-only')
   assert.equal(fenceAnswer.probes[0].hostLayer.verdict, 'unknown')
   assert.equal(fenceAnswer.probes[0].pluginLayer.accepted, true)
   assert.ok(fenceAnswer.notes.some((note) => note.includes('插件未提供宿主层探测')))

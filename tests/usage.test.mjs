@@ -912,3 +912,122 @@ test('usage: a configured price list adds cost and names what stays unpriced', a
   assert.equal(view.cost, 3.1, 'a single currency total is summed; the unpriced row is excluded')
   assert.deepEqual(view.currencies, ['USD'])
 })
+
+/* -------------------------------------------------------------------------- */
+/* Prices, deltas, outlier flags, today                                       */
+/* -------------------------------------------------------------------------- */
+
+/** @param {Record<string, unknown>} days @param {string[]} extras */
+function ledgerDoc(days) {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    cursor: {},
+    meta: { historyReplay: true, since: null, replayAt: new Date().toISOString(), replayStatus: 'ready' },
+    days,
+  }
+}
+
+test('usage: the previous window drives deltas and the $/M outlier flag', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const { shiftDay } = await import('../lib/core/usage-ledger.js')
+  const yesterday = shiftDay(today, -1)
+  const cell = (input, output, calls) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls })
+  const env = buildUsage({ home, config: { usageBuiltinPrices: false, usagePrices: [
+    { provider: 'a', model: 'cheap', input: 1, output: 2 },
+    { provider: 'a', model: 'mid', input: 1, output: 2 },
+    { provider: 'a', model: 'pricey', input: 30, output: 60 },
+  ] }, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [yesterday]: { a: { cheap: cell(100, 50, 2) } },
+    [today]: { a: { cheap: cell(200, 100, 3), mid: cell(200, 100, 3), pricey: cell(200, 100, 3) } },
+  }))}\n`)
+
+  // One-day window: the previous window is exactly yesterday.
+  const answer = await env.module.methods['usage.byModel']({ days: 1 })
+  assert.equal(answer.previous.available, true)
+  assert.equal(answer.previous.window.from, yesterday)
+  assert.equal(answer.previous.window.to, yesterday)
+  assert.equal(answer.previous.totals.totalTokens, 150)
+  assert.equal(answer.totals.totalTokens, 900)
+  assert.equal(answer.totalsDelta.totalTokens, 500, '150 -> 900 tokens')
+  const cheap = answer.models.find((row) => row.model === 'cheap')
+  assert.equal(cheap.delta.totalTokens, 100, '150 -> 300 tokens')
+  assert.equal(cheap.outlier, false)
+  assert.ok(cheap.perMillion > 0)
+  const pricey = answer.models.find((row) => row.model === 'pricey')
+  assert.equal(pricey.outlier, true, 'the expensive model is flagged against the median')
+  assert.ok(pricey.multiple >= 3)
+  assert.equal(answer.prices.source, 'config')
+})
+test('usage: built-in DeepSeek prices price known models and name the source', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [localDayKey()]: {
+      deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+
+  const answer = await env.module.methods['usage.byProvider']({ days: 7 })
+  assert.equal(answer.prices.source, 'builtin')
+  assert.equal(answer.pricesConfigured, 0, 'the built-in list is not operator configuration')
+  // 1M uncached input at $0.30 + 1M output at $1.20.
+  assert.equal(answer.cost, 1.5)
+  const row = answer.providers.find((entry) => entry.provider === 'deepseek')
+  assert.equal(row.cost, 1.5)
+})
+
+test('usage: a local LiteLLM table fills prices and configuration wins over it', async (t) => {
+  const home = await makeTempHome(t)
+  const tablePath = path.join(home, 'model_prices_and_context_window.json')
+  await writeFile(tablePath, JSON.stringify({ 'relay-model': { input_cost_per_token: 2e-6, output_cost_per_token: 5e-6 } }))
+  const env = buildUsage({ home, config: { usagePriceTablePath: tablePath, usageBuiltinPrices: false }, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [localDayKey()]: {
+      relay: { 'relay-model': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+
+  const answer = await env.module.methods['usage.byProvider']({ days: 7 })
+  assert.equal(answer.prices.source, 'table')
+  assert.equal(answer.cost, 7, '2 + 5 dollars per million')
+
+  // Configuration for the same model must win; the table is only a fallback.
+  const overridden = await env.module.methods['usage.byProvider']({ days: 7 })
+  env.core.config.usagePrices = [{ provider: 'relay', model: 'relay-model', input: 1, output: 1 }]
+  const after = await env.module.methods['usage.byProvider']({ days: 7 })
+  assert.equal(after.prices.source, 'mixed', 'configuration plus the table')
+  assert.equal(after.cost, 2)
+  assert.equal(overridden.cost, 7)
+})
+
+test('usage: usage.today reports only today with cost and peak state', async (t) => {
+  const home = await makeTempHome(t)
+  const { shiftDay } = await import('../lib/core/usage-ledger.js')
+  const today = localDayKey()
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [shiftDay(today, -1)]: { deepseek: { 'deepseek-flash': { inputTokens: 900_000, outputTokens: 900_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 9 } } },
+    [today]: { deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 2 } } },
+  }))}\n`)
+
+  const answer = await env.module.methods['usage.today']({})
+  assert.equal(answer.available, true)
+  assert.equal(answer.date, today)
+  assert.equal(answer.totals.calls, 2, 'yesterday is excluded')
+  assert.equal(answer.totals.totalTokens, 2_000_000)
+  assert.equal(answer.cost, 1.5)
+  assert.equal(answer.currency, 'USD')
+  assert.ok(['peak', 'off-peak'].includes(answer.peak.state))
+  assert.equal(typeof answer.peak.nextChangeAt, 'string')
+  assert.equal(answer.prices.source, 'builtin')
+  // Same answer within the TTL: one ledger read, no recompute.
+  const again = await env.module.methods['usage.today']({})
+  assert.equal(again.cost, answer.cost)
+})

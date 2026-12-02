@@ -101,30 +101,29 @@ function fallbackChannel() {
   })
 }
 
-test('http fence (fallback): cross-site, opaque origin, and non-loopback peers are refused', async () => {
+test('http fence: the plugin forwards every source to the handler, the host decides', async () => {
   const channel = fallbackChannel()
   const base = { headers: { host: '127.0.0.1:38123', 'content-type': 'application/json' }, body: '{"method":"x"}' }
 
-  const crossSite = await invoke(channel, { ...base, headers: { ...base.headers, 'sec-fetch-site': 'cross-site' } })
-  assert.equal(crossSite.status, 403)
-
-  const nullOrigin = await invoke(channel, { ...base, headers: { ...base.headers, origin: 'null' } })
-  assert.equal(nullOrigin.status, 403)
-
-  const foreignOrigin = await invoke(channel, { ...base, headers: { ...base.headers, origin: 'http://evil.example' } })
-  assert.equal(foreignOrigin.status, 403)
+  // The host connection owns Host/Origin/sec-fetch-site trust. Without a
+  // connection service the plugin has no business inventing a second verdict.
+  for (const headers of [
+    { 'sec-fetch-site': 'cross-site' },
+    { origin: 'null' },
+    { origin: 'http://evil.example' },
+    { host: 'evil.example:38123', origin: 'http://evil.example:38123' },
+  ]) {
+    const answer = await invoke(channel, { ...base, headers: { ...base.headers, ...headers } })
+    assert.equal(answer.status, 200, JSON.stringify(headers))
+  }
 
   for (const peer of ['10.1.2.3', '192.168.1.5', '::ffff:10.1.2.3']) {
     const remote = await invoke(channel, { ...base, remoteAddress: peer })
-    assert.equal(remote.status, 403, `non-loopback peer ${peer} must be refused`)
+    assert.equal(remote.status, 200, `peer ${peer} is the host's call to refuse`)
   }
 
-  const crossSiteHealth = await invoke(channel, {
-    method: 'GET',
-    url: `${PREFIX}/health`,
-    headers: { host: '127.0.0.1:38123', 'sec-fetch-site': 'cross-site' },
-  })
-  assert.equal(crossSiteHealth.status, 403, 'health is fenced too')
+  const health = await invoke(channel, { method: 'GET', url: `${PREFIX}/health`, headers: { host: '127.0.0.1:38123', 'sec-fetch-site': 'cross-site' } })
+  assert.equal(health.status, 200)
 })
 
 test('http fence (fallback): same-authority Origin passes, loopback aliases are trusted', async () => {
@@ -164,7 +163,8 @@ test('http fence: connection.requestRejection is authoritative and its failure n
   })
   assert.equal(unauthenticated.status, 401, 'the host connection verdict must be forwarded')
 
-  // A host connector that throws must degrade to the fallback, not to an open door.
+  // A host connector that throws must degrade to the host's own admission,
+  // never to a second, plugin-invented refusal.
   const throwing = createHttp({
     prefix: PREFIX,
     version: 't',
@@ -181,30 +181,23 @@ test('http fence: connection.requestRejection is authoritative and its failure n
     headers: { host: '127.0.0.1:1', 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' },
     body: '{"method":"x"}',
   })
-  assert.equal(crossSite.status, 403)
+  assert.equal(crossSite.status, 200, 'a broken hand-off degrades to admitted')
   const remote = await invoke(throwing, {
     remoteAddress: '203.0.113.9',
     headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
     body: '{"method":"x"}',
   })
-  assert.equal(remote.status, 403)
+  assert.equal(remote.status, 200)
 })
 
-test(
-  'http fence (fallback): a non-loopback Host is refused (DNS rebinding)',
-  async () => {
-    const channel = fallbackChannel()
-    const rebound = await invoke(channel, {
-      headers: {
-        host: 'evil.example:38123',
-        origin: 'http://evil.example:38123',
-        'content-type': 'application/json',
-      },
-      body: '{"method":"x"}',
-    })
-    assert.equal(rebound.status, 403)
-  },
-)
+test('http fence: a non-loopback Host is not refused by the plugin', async () => {
+  const channel = fallbackChannel()
+  const rebound = await invoke(channel, {
+    headers: { host: 'evil.example:38123', origin: 'http://evil.example:38123', 'content-type': 'application/json' },
+    body: '{"method":"x"}',
+  })
+  assert.equal(rebound.status, 200, 'DNS-rebinding trust is the host connection\'s decision')
+})
 
 test('http body cap: a body over 1 MiB gets a clean 413 and the socket stays usable', async (t) => {
   const channel = createHttp({

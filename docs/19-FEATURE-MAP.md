@@ -27,7 +27,7 @@
 | `agents` (A) | `agents.summary` `agents.files` `agents.list` `agents.read` `agents.save` `agents.restore` `agents.backups` `agents.diff` `agents.validate` `agents.render` `agents.ignored` | 指令文件读写、备份、校验、渲染 |
 | `tools` (B) | `tools.summary` `tools.list` `tools.detail` | 工具清单 + 历史统计（首屏可 `includeHistory:false`） |
 | `sessions` (C) | `sessions.summary` `sessions.list` `sessions.detail` `sessions.trace` `sessions.archive` `sessions.unarchive` | 会话浏览与归档 |
-| `usage` (D) | `usage.summary` `usage.overview` `usage.recompute` `usage.setEnabled` `usage.diagnose` `usage.byProvider` `usage.byModel` | token 台账（幂等回放 + 实时采集）+ 供应商/模型维度与成本 |
+| `usage` (D) | `usage.summary` `usage.overview` `usage.today` `usage.recompute` `usage.setEnabled` `usage.diagnose` `usage.byProvider` `usage.byModel` | token 台账（幂等回放 + 实时采集）+ 供应商/模型维度与成本 |
 | `meta` (E) | `meta.summary` `meta.agents` `meta.presets` `meta.preset` `meta.export` `meta.importPreview` `meta.importApply` | Agent 元信息与脱敏导出 |
 | `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` | 22 探针诊断 |
 | `templates` (G) | `templates.summary` `templates.list` `templates.get` `templates.preview` `templates.render` `templates.apply` `templates.create` `templates.update` `templates.delete` `templates.export` `templates.import` | 模板 CRUD + 应用 |

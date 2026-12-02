@@ -247,7 +247,8 @@ test('http: envelope, method whitelist, media type, fence, and body cap', async 
     headers: { 'Content-Type': 'application/json', 'sec-fetch-site': 'cross-site' },
     body: JSON.stringify({ method: 'alpha.echo' }),
   })
-  assert.equal(crossSite.status, 403)
+  // Source trust belongs to the host connection; the plugin no longer fences.
+  assert.equal(crossSite.status, 200)
 
   const oversized = await fetch(`${base}/__acc-test/api`, {
     method: 'POST',

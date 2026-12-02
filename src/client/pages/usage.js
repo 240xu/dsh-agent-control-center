@@ -414,6 +414,51 @@
    * named instead of being counted as free.
    * @param {{ t: Function }} props
    */
+  /**
+   * Label and tone for the resolved price source, so a cost is never presented
+   * without saying which table produced it.
+   * @param {{ source?: string, builtinAsOf?: string, tablePath?: string | null } | undefined} prices
+   * @param {Function} t
+   * @param {number} configured
+   * @returns {string}
+   */
+  function priceSourceLabel(prices, t, configured) {
+    const source = prices?.source ?? (configured > 0 ? 'config' : 'none')
+    if (source === 'none') return t('usage.priceSourceNone')
+    if (source === 'config') return t('usage.priceSourceConfig')
+    if (source === 'table') return t('usage.priceSourceTable', { path: String(prices?.tablePath || '') })
+    if (source === 'builtin') return t('usage.priceSourceBuiltin', { asOf: String(prices?.builtinAsOf || '') })
+    return t('usage.priceSourceMixed')
+  }
+
+  /** @param {{ source?: string } | undefined} prices @returns {'success'|'neutral'|'warn'} */
+  function priceSourceTone(prices) {
+    const source = prices?.source ?? 'none'
+    return source === 'none' ? 'warn' : source === 'builtin' ? 'neutral' : 'success'
+  }
+
+  /** @param {{ state?: string, offPeakRatio?: number }} | undefined} peak @returns {'warn'|'success'} */
+  function peakTone(peak) {
+    return peak?.state === 'peak' ? 'warn' : 'success'
+  }
+
+  /**
+   * "Peak now, next change at 14:30" (or off-peak with the half-rate note).
+   * @param {{ state?: string, nextChangeAt?: string | null, offPeakRatio?: number, reason?: string } | undefined} peak
+   * @param {Function} t
+   * @returns {string}
+   */
+  function peakLabel(peak, t) {
+    if (peak === undefined) return ''
+    const state = peak.state === 'peak' ? t('usage.peakOn') : t('usage.peakOff')
+    const ratio = Number(peak.offPeakRatio ?? 0.5) * 100
+    const detail = peak.state === 'peak' ? t('usage.peakPeakDetail') : t('usage.peakOffDetail', { ratio: String(Math.round(ratio)) })
+    const next = peak.nextChangeAt
+      ? t('usage.peakNext', { time: ACC.fmt.dateTime(peak.nextChangeAt) })
+      : ''
+    return `${state} · ${detail}${next.length > 0 ? ` · ${next}` : ''}`
+  }
+
   function ProviderModelBlock(props) {
     const t = props.t
     const [days, setDays] = ACC.useState(30)
@@ -430,6 +475,7 @@
     const models = Array.isArray(data.models) ? data.models : []
     const unpriced = Array.isArray(data.unpriced) ? data.unpriced : []
     const pricesConfigured = Number(data.pricesConfigured || 0)
+    const noPrices = (data.prices?.source ?? (pricesConfigured > 0 ? 'config' : 'none')) === 'none'
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
     const costText = (value, currency) => (typeof value === 'number' ? `${String(currency || singleCurrency || '')} ${value.toFixed(2).trim()}` : '—')
     const perMillion = (cost, tokens) => (typeof cost === 'number' && Number(tokens) > 0 ? `${String(singleCurrency || '')} ${((Number(cost) / Number(tokens)) * 1_000_000).toFixed(2)}` : '—')
@@ -437,12 +483,20 @@
       const billed = Number(row?.billedInputTokens ?? 0)
       return billed > 0 ? `${((Number(row?.cacheReadTokens ?? 0) / billed) * 100).toFixed(1)}%` : '—'
     }
-    const statCell = (label, value, hint) =>
+    const deltaChip = (value) => {
+      if (value === null || value === undefined) {
+        return h(C.Badge, { tone: 'neutral', title: t('usage.deltaHint') }, t('usage.deltaNone'))
+      }
+      const tone = value > 0 ? 'warn' : value < 0 ? 'success' : 'neutral'
+      const arrow = value > 0 ? '↑' : value < 0 ? '↓' : '='
+      return h(C.Badge, { tone, title: t('usage.deltaHint') }, `${arrow} ${String(Math.abs(value))}%`)
+    }
+    const statCell = (label, value, hint, delta) =>
       h(
         'div',
         { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' } },
         h('span', { className: 'acc-stat-label' }, label),
-        h('span', { className: 'acc-stat-value' }, value),
+        h('span', { className: 'acc-row', style: { gap: '6px', alignItems: 'baseline' } }, h('span', { className: 'acc-stat-value' }, value), delta === undefined ? null : deltaChip(delta)),
         hint ? h('span', { className: 'acc-stat-label', style: { fontSize: '11px' } }, hint) : null,
       )
     const providerRow = (row) =>
@@ -464,22 +518,22 @@
             `${openRows[row.provider] === false ? '▸' : '▾'} ${String(row.provider)}`,
           ),
         ),
-        h('td', { className: 'acc-align-right' }, num(row.models.length)),
         h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
         h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
         h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
         h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+        h('td', { className: 'acc-align-right' }, deltaChip(row.delta?.totalTokens ?? null)),
       )
     const modelRow = (row, provider) =>
       h(
         'tr',
         { key: `m-${provider}-${row.model}`, style: { opacity: 0.9 } },
         h('td', null, h('span', { className: 'acc-muted' }, `└ ${String(row.model)}`)),
-        h('td', { className: 'acc-align-right' }, ''),
         h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
         h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
         h('td', { className: 'acc-align-right' }, cacheShare(row.totals)),
         h('td', { className: 'acc-align-right' }, costText(row.cost, row.currency)),
+        h('td', { className: 'acc-align-right' }, deltaChip(row.delta?.totalTokens ?? null)),
       )
     const providerRows = []
     for (const row of providers) {
@@ -509,9 +563,9 @@
         h(
           'div',
           { className: 'acc-stat-grid is-dense' },
-          statCell(t('usage.byProviderSpend'), pricesConfigured === 0 ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency), pricesConfigured === 0 ? t('usage.byProviderNoPricesHint') : null),
-          statCell(t('usage.byProviderTokens'), num(totals.totalTokens), t('usage.byProviderTokensHint', { calls: num(totals.calls) })),
-          statCell(t('usage.byProviderCacheShare'), cacheShare(totals), t('usage.byProviderCacheShareHint')),
+          statCell(t('usage.byProviderSpend'), pricesConfigured === 0 ? t('usage.byProviderNoPrices') : costText(data.cost, singleCurrency), noPrices ? t('usage.byProviderNoPricesHint') : null, data.totalsDelta?.cost ?? null),
+          statCell(t('usage.byProviderTokens'), num(totals.totalTokens), t('usage.byProviderTokensHint', { calls: num(totals.calls) }), data.totalsDelta?.totalTokens ?? null),
+          statCell(t('usage.byProviderCacheShare'), cacheShare(totals), t('usage.byProviderCacheShareHint'), null),
           statCell(t('usage.byProviderUnpriced'), num(unpriced.length), unpriced.length > 0 ? t('usage.byProviderUnpricedHint') : null),
         ),
         providers.length === 0
@@ -529,11 +583,12 @@
                     'tr',
                     null,
                     h('th', { scope: 'col' }, t('usage.byProviderColumnProvider')),
-                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnModelsShort')),
+
                     h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnTokens')),
                     h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCalls')),
                     h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCache')),
                     h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnCost')),
+                    h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnDelta')),
                   ),
                 ),
                 h('tbody', null, providerRows),
@@ -562,6 +617,7 @@
                       h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCalls')),
                       h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCache')),
                       h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byModelColumnCost')),
+                      h('th', { scope: 'col', className: 'acc-align-right' }, t('usage.byProviderColumnDelta')),
                     ),
                   ),
                   h(
@@ -574,11 +630,13 @@
                         h(
                           'td',
                           {
-                            title: row.providers.map((entry) => String(entry.provider)).join(', '),
+                            title: `${row.providers.map((entry) => String(entry.provider)).join(', ')}${row.outlier === true ? ` — ${t('usage.outlierHint', { multiple: String(Math.round(Number(row.multiple) * 10) / 10) })}` : ''}`,
                             style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0, maxWidth: '260px' },
                           },
-                          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(row.model)),
-                          h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.byModelProvidersHint', { count: num(row.providers.length), providers: row.providers.slice(0, 2).map((entry) => String(entry.provider)).join(', ') })),
+                          h('span', { style: { display: 'flex', gap: '4px', alignItems: 'center', minWidth: 0 } },
+                            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(row.model)),
+                            row.outlier === true ? h(C.Badge, { tone: 'warn' }, t('usage.outlierBadge')) : null),
+                          h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, row.perMillion === null || row.perMillion === undefined ? '—' : `${singleCurrency || ''} ${Number(row.perMillion).toFixed(2)} / M`),
                         ),
                         h('td', { className: 'acc-align-right' }, num(row.totals.totalTokens)),
                         h('td', { className: 'acc-align-right' }, num(row.totals.calls)),
@@ -595,7 +653,20 @@
                 ),
               ),
             ),
-        pricesConfigured === 0
+        h(
+          'div',
+          { className: 'acc-row', style: { flexWrap: 'wrap', gap: '6px' } },
+          h(C.Badge, { tone: priceSourceTone(data.prices) }, priceSourceLabel(data.prices, t, pricesConfigured)),
+          h(
+            C.Badge,
+            { tone: peakTone(data.peak) },
+            peakLabel(data.peak, t),
+          ),
+          data.previous?.available === false
+            ? h(C.Badge, { tone: 'neutral' }, t('usage.deltaNoPreviousWindow'))
+            : h(C.Badge, { tone: 'neutral' }, t('usage.deltaPreviousWindow', { from: String(data.previous?.window?.from || ''), to: String(data.previous?.window?.to || '') })),
+        ),
+        noPrices
           ? h(C.Notice, { tone: 'info' }, t('usage.byProviderNoPricesBody'))
           : unpriced.length > 0
             ? h(

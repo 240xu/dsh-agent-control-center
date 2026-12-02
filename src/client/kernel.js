@@ -669,6 +669,19 @@ ACC.fmt = {
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
     return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
   },
+  /**
+   * Compact token counts for the ambient chip: 1.35M / 12.3K / 987.
+   * @param {number} value
+   * @returns {string}
+   */
+  tokens(value) {
+    const amount = Number(value)
+    if (!Number.isFinite(amount) || amount < 0) return '—'
+    if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(2)}B`
+    if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(2)}M`
+    if (amount >= 1_000) return `${(amount / 1_000).toFixed(1)}K`
+    return String(Math.round(amount))
+  },
   /** @param {number} value @returns {string} */
   num(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—'

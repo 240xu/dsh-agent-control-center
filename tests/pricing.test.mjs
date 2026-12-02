@@ -1,0 +1,107 @@
+/**
+ * Price sources and DeepSeek peak windows: the two inputs the usage panel's cost
+ * column depends on. Pure functions only — no host, no ledger.
+ */
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
+import { deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
+
+/** @param {string} iso */
+const at = (iso) => new Date(iso).getTime()
+
+test('peak: the published UTC windows on a weekday', () => {
+  // 2026-12-02 is a Wednesday.
+  assert.equal(peakState(at('2026-12-02T00:59:00Z')).state, 'off-peak')
+  assert.equal(peakState(at('2026-12-02T01:00:00Z')).state, 'peak')
+  assert.equal(peakState(at('2026-12-02T03:59:00Z')).state, 'peak')
+  assert.equal(peakState(at('2026-12-02T04:00:00Z')).state, 'off-peak')
+  assert.equal(peakState(at('2026-12-02T06:00:00Z')).state, 'peak')
+  assert.equal(peakState(at('2026-12-02T09:59:00Z')).state, 'peak')
+  assert.equal(peakState(at('2026-12-02T10:00:00Z')).state, 'off-peak')
+})
+
+test('peak: weekends and configured holidays are off-peak all day', () => {
+  // 2026-12-05 is a Saturday, 12-06 a Sunday.
+  assert.equal(peakState(at('2026-12-05T02:00:00Z')).state, 'off-peak')
+  assert.equal(peakState(at('2026-12-05T02:00:00Z')).reason, 'weekend')
+  assert.equal(peakState(at('2026-12-06T07:00:00Z')).state, 'off-peak')
+  const holiday = peakState(at('2026-12-02T02:00:00Z'), { holidays: ['2026-12-02'] })
+  assert.equal(holiday.state, 'off-peak')
+  assert.equal(holiday.reason, 'holiday')
+})
+
+test('peak: next change is the next window boundary', () => {
+  const before = peakState(at('2026-12-02T00:30:00Z'))
+  assert.equal(before.nextChangeAt, '2026-12-02T01:00:00.000Z')
+  const inside = peakState(at('2026-12-02T02:00:00Z'))
+  assert.equal(inside.nextChangeAt, '2026-12-02T04:00:00.000Z')
+})
+
+test('peak: configured windows and holidays are validated', () => {
+  assert.equal(normalisePeakWindows([]), null, 'an empty list means the default rule')
+  assert.deepEqual(normalisePeakWindows([{ days: [1, 3], fromMinutes: 60, toMinutes: 120 }]), [{ days: [1, 3], fromMinutes: 60, toMinutes: 120 }])
+  assert.throws(() => normalisePeakWindows([{ days: [], fromMinutes: 60, toMinutes: 120 }]), /days must list weekday numbers/)
+  assert.throws(() => normalisePeakWindows([{ days: [1], fromMinutes: 120, toMinutes: 60 }]), /must end after it starts/)
+  assert.throws(() => normaliseHolidays(['2026/12/02']), /must be YYYY-MM-DD/)
+  assert.deepEqual(normaliseHolidays(['2026-12-02']), ['2026-12-02'])
+  assert.equal(DEFAULT_PEAK_WINDOWS.length, 2)
+})
+
+test('prices: the built-in DeepSeek list is dated and priced per million', () => {
+  const list = deepseekBuiltinPrices()
+  assert.equal(DEEPSEEK_PRICE_AS_OF, '2026-12-02')
+  const flash = list.find((entry) => entry.model === 'deepseek-flash')
+  assert.equal(flash.input, 0.3)
+  assert.equal(flash.output, 1.2)
+  assert.equal(flash.cacheRead, 0.006)
+  const pro = list.find((entry) => entry.model === 'deepseek-v4-pro')
+  assert.equal(pro.input, 1.32)
+})
+
+test('prices: a LiteLLM table converts per-token costs to per-million', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-price-'))
+  const file = path.join(dir, 'model_prices_and_context_window.json')
+  await writeFile(file, JSON.stringify({
+    'relay-x': { input_cost_per_token: 1e-6, output_cost_per_token: 4e-6, cache_read_input_token_cost: 0.5e-6 },
+    sample_spec: { input_cost_per_token: 0, output_cost_per_token: 0 },
+    broken: { input_cost_per_token: 'x' },
+  }))
+  const table = await loadPriceTable(file)
+  assert.equal(table.available, true)
+  assert.equal(table.entries.length, 1, 'unusable rows are skipped')
+  assert.equal(table.entries[0].model, 'relay-x')
+  assert.equal(table.entries[0].input, 1)
+  assert.equal(table.entries[0].output, 4)
+  assert.equal(table.entries[0].cacheRead, 0.5)
+})
+
+test('prices: an absent or malformed table degrades without throwing', async () => {
+  assert.equal((await loadPriceTable('')).available, false)
+  const missing = await loadPriceTable('/nonexistent/model_prices.json')
+  assert.equal(missing.available, false)
+  assert.match(String(missing.reason), /不存在/)
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-price-'))
+  const bad = path.join(dir, 'bad.json')
+  await writeFile(bad, '{ not json')
+  assert.match(String((await loadPriceTable(bad)).reason), /不是合法 JSON/)
+})
+
+test('prices: configuration wins over the table, and the table over the built-in list', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-price-'))
+  const file = path.join(dir, 't.json')
+  await writeFile(file, JSON.stringify({ 'deepseek-flash': { input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 } }))
+  const table = await loadPriceTable(file)
+  const configured = [{ provider: 'relay', model: 'deepseek-flash', input: 1, output: 1 }]
+  const merged = resolvePrices({ configured, table, builtin: true })
+  assert.equal(merged.prices.length, 3, 'config + table + one built-in model survived')
+  assert.equal(merged.source, 'mixed')
+  assert.deepEqual(merged.counts, { configured: 1, table: 1, builtin: 1 })
+  const builtinOnly = resolvePrices({ builtin: true })
+  assert.equal(builtinOnly.source, 'builtin')
+  assert.equal(builtinOnly.counts.configured, 0)
+  assert.equal(resolvePrices({}).source, 'none')
+})

@@ -9,7 +9,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
 import { ApiError } from '../lib/core/errors.js'
-import { createHttp, evaluateFallbackTrust } from '../lib/core/http.js'
+import { createHttp } from '../lib/core/http.js'
 import { apply as applyPlugin, HTTP_PREFIX } from '../index.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
@@ -288,55 +288,36 @@ test('http: an oversized body is refused at the cap and the connection is closed
   assert.equal(followUp.status, 200, 'the server is still usable after refusing an upload')
 })
 
-test('http: the fallback fence rejects cross-site fetch metadata', async (t) => {
+test('http: a cross-site request is no longer refused by the plugin', async (t) => {
   const { channel } = createChannel()
   const { base } = await startServer(t, channel.handler)
 
-  for (const site of ['cross-site', 'CROSS-SITE', 'cross-Site']) {
-    const response = await fetch(`${base}/acc/health`, { headers: { 'sec-fetch-site': site } })
-    assert.equal(response.status, 403, site)
-    assert.match(response.headers.get('content-type'), /^text\/plain/)
-    assert.equal(await response.text(), 'forbidden')
-  }
-  for (const site of ['same-origin', 'same-site', 'none', '']) {
+  // The host connection owns source trust (including sec-fetch-site); the
+  // plugin handler must not answer with a second, stricter verdict.
+  for (const site of ['cross-site', 'CROSS-SITE', 'same-origin', 'none', '']) {
     const response = await fetch(`${base}/acc/health`, { headers: { 'sec-fetch-site': site } })
     assert.equal(response.status, 200, `sec-fetch-site: ${site}`)
   }
 })
 
-test('http: the fallback fence compares Origin host against the Host header', async (t) => {
+test('http: a foreign Origin reaches the handler, the host decides', async (t) => {
   const { channel } = createChannel()
   const { base, port } = await startServer(t, channel.handler)
 
-  const sameOrigin = await fetch(`${base}/acc/health`, { headers: { Origin: base } })
-  assert.equal(sameOrigin.status, 200)
-  // The scheme is not compared, only the authority.
-  const httpsOrigin = await fetch(`${base}/acc/health`, { headers: { Origin: `https://127.0.0.1:${port}` } })
-  assert.equal(httpsOrigin.status, 200)
-  const emptyOrigin = await fetch(`${base}/acc/health`, { headers: { Origin: '' } })
-  assert.equal(emptyOrigin.status, 200)
-
-  for (const origin of ['http://evil.example', `http://127.0.0.1:${port + 1}`, 'not a url', 'http://127.0.0.1']) {
+  for (const origin of [base, `https://127.0.0.1:${port}`, '', 'http://evil.example', `http://127.0.0.1:${port + 1}`, 'not a url']) {
     const response = await fetch(`${base}/acc/health`, { headers: { Origin: origin } })
-    assert.equal(response.status, 403, `Origin ${origin}`)
+    assert.equal(response.status, 200, `Origin ${origin}`)
   }
 })
 
-test('http: a non-loopback peer is rejected even when the route is bound to loopback', async () => {
+test('http: the plugin admits every peer; only the host connection refuses', async () => {
   const { channel } = createChannel()
 
-  const remote = await callHandler(channel, fakeRequest({ remoteAddress: '10.1.2.3' }))
-  assert.equal(remote.status, 403)
-  assert.equal(remote.body, 'forbidden')
-
-  for (const remoteAddress of ['127.0.0.1', '::1', '::ffff:127.0.0.1', '127.5.5.5']) {
-    const allowed = await callHandler(channel, fakeRequest({ remoteAddress }))
-    assert.equal(allowed.status, 200, `peer ${remoteAddress}`)
-    assert.equal(JSON.parse(allowed.body).ok, true)
+  for (const remoteAddress of ['10.1.2.3', '127.0.0.1', '::1', '::ffff:127.0.0.1', '']) {
+    const answer = await callHandler(channel, fakeRequest({ remoteAddress }))
+    assert.equal(answer.status, 200, `peer ${remoteAddress}`)
+    assert.equal(JSON.parse(answer.body).ok, true)
   }
-  // An absent address is not loopback.
-  const unknownPeer = await callHandler(channel, fakeRequest({ remoteAddress: '' }))
-  assert.equal(unknownPeer.status, 403)
 })
 
 test('http: a host connection rejection short-circuits as 401/403 text', async () => {
@@ -567,39 +548,32 @@ test('http: a 0.2.3 connection service answers through admit() instead of reques
   assert.equal(logs.some((line) => line.includes('connection.admit failed')), false)
 })
 
-test('http: the fallback fence admits a declared deployment origin', async (t) => {
+test('http: source trust belongs to the host, not to a plugin-side fence', async (t) => {
   const origin = 'https://dsh.example.com'
-  const { channel } = createChannel({ allowedOrigins: [origin] })
+  const { channel } = createChannel()
   const { base } = await startServer(t, channel.handler)
   const post = JSON.stringify({ method: 'echo', params: {} })
 
-  // The pure decision is what the health page explains; assert its codes too.
-  const same = evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] })
-  assert.deepEqual(same, { code: 'ok' })
-  assert.equal(evaluateFallbackTrust({ headers: { host: 'evil.example', origin: 'https://evil.example' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'untrusted_host')
-  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin: 'https://other.example' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'origin_mismatch')
-  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'ok', 'no Origin is fine once the Host is declared')
-  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin }, remoteAddress: '10.0.0.9', allowedOrigins: [origin] }).code, 'loopback_peer')
-  assert.equal(evaluateFallbackTrust({ headers: { host: 'dsh.example.com', origin, 'sec-fetch-site': 'cross-site' }, remoteAddress: '127.0.0.1', allowedOrigins: [origin] }).code, 'cross_site')
-
-  // A real request: the proxy presents the public Host and Origin, the socket
-  // peer is still loopback, so the declared pair reaches the dispatcher.
-  const declared = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: origin }, body: post })
-  assert.equal(declared.status, 200, 'declared origin is admitted')
-  const undeclared = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'evil.example', Origin: 'https://evil.example' }, body: post })
-  assert.equal(undeclared.status, 403, 'anything outside the allow-list stays refused')
-  const wrongOrigin = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: 'https://other.example' }, body: post })
-  assert.equal(wrongOrigin.status, 403, 'a declared Host does not admit an undeclared Origin')
-})
-
-test('http: the fallback fence honours x-forwarded-proto for a TLS-terminating proxy', async (t) => {
-  const origin = 'https://dsh.example.com'
-  const { channel } = createChannel({ allowedOrigins: [origin] })
-  const { base } = await startServer(t, channel.handler)
-  const forwarded = await fetch(`${base}/acc/api`, {
+  // A proxied deployment presents the public Host and Origin; the plugin does
+  // not second-guess the host's admission, so the request reaches the dispatcher.
+  const proxied = await fetch(`${base}/acc/api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: origin }, body: post })
+  assert.equal(proxied.status, 200, 'the host decides; the plugin never rejects on Host/Origin')
+  const xForwarded = await fetch(`${base}/acc/api`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: origin, 'x-forwarded-proto': 'https' },
-    body: JSON.stringify({ method: 'echo', params: {} }),
+    body: post,
   })
-  assert.equal(forwarded.status, 200)
+  assert.equal(xForwarded.status, 200)
+
+  // A cross-site pair is the host's call too: the plugin handler still runs.
+  const crossSite = await fetch(`${base}/acc/api`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Host: 'dsh.example.com', Origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+    body: post,
+  })
+  assert.equal(crossSite.status, 200, 'no plugin-side origin fence remains')
+
+  // The route table is still the plugin's own concern.
+  const missing = await fetch(`${base}/not-ours`, { method: 'GET' })
+  assert.equal(missing.status, 404)
 })
