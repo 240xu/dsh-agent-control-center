@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.22.1 — 2026-12-02
+
+### Fixed
+
+- **The Recovery page banner still described the old continuation behaviour.** It claimed the
+  action appends a new user message through `sessionController.prompt`; after 0.22.0 a failed turn
+  uses the official empty resume, an interrupted turn writes an empty retry message, and queued
+  input is left to the host. The banner (zh + en) now states the three paths, and the second
+  bullet no longer says "no background auto-continue" while the switch exists — it explains that
+  the switch is off by default and bounded when on.
+- README/docs version references.
+
+### Notes
+
+- Found by rendering the 0.22.0 settings page: the code was right, the copy was stale.
+- 479 tests, `verify: ok`.
+
 ## 0.22.0 — 2026-12-02
 
 ### Added
