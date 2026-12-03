@@ -822,7 +822,8 @@ test('quota detect: composition providers are classified by host and reference',
   assert.equal(classifyProvider(parsed[0]).flavor, 'opencode-go')
   assert.equal(classifyProvider(parsed[1]).flavor, 'zai-coding-plan', 'the reference decides when the endpoint is default')
   assert.equal(classifyProvider(parsed[2]).flavor, 'deepseek')
-  assert.match(classifyProvider(parsed[3]).skip, /AMR 网关/)
+  // The AMR gateway is daemon-backed, not a bare skip: the daemon is its quota source.
+  assert.equal(classifyProvider(parsed[3]).daemonFlavor, 'opendesign-vela')
   assert.match(classifyProvider(parsed[4]).unknown, /未识别的端点/)
 })
 
@@ -1082,4 +1083,78 @@ test('quota detect: local logins stay out unless the operator opts in', async (t
 
   const on = await build({ quotaDetectLocalLogins: true }).methods['quota.list']({})
   assert.ok(on.providers.some((entry) => entry.id === 'auto-github-copilot'), JSON.stringify(on.providers.map((entry) => entry.id)))
+})
+
+test('quota: a configured OpenDesign route adopts the local daemon as its data source', async (t) => {
+  // The AMR gateway answers /v1/models only; its quota lives in the local
+  // daemon. Several routes sharing that daemon produce one card, and the daemon
+  // is adopted *because* a provider is configured — not because a port listens.
+  const daemon = await startServer(t, {
+    '/api/mcp/install-info': () => ({ body: { ok: true, version: 'test' } }),
+    '/api/quota': () => ({ body: { currency: 'USD', amount: 12.5 } }),
+  })
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        opendesgin:',
+    '          apiKeyEnv: OPENDESGIN_API_KEY',
+    '          baseURL: https://amr-link.open-design.ai/v1',
+    '        myopendesign:',
+    '          apiKeyEnv: MYOPENDESIGN_API_KEY',
+    '          baseURL: https://amr-link.open-design.ai/v1',
+  ].join('\n'))
+  const previousHome = process.env.DSH_HOME
+  const previousPortal = process.env.OPEN_DESIGN_PORTAL
+  process.env.DSH_HOME = home
+  process.env.OPEN_DESIGN_PORTAL = daemon.base
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
+    else process.env.OPEN_DESIGN_PORTAL = previousPortal
+  })
+  const llm = { listProviders: () => [{ id: 'opendesgin' }, { id: 'myopendesign' }] }
+  const ctx = fakeCtx({ services: { llm, credentials: { resolve: async () => ({ value: 'sk-test' }) } } })
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
+  const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
+  await module.init()
+  const listed = await module.methods['quota.list']({ force: true })
+  const cards = listed.providers.filter((entry) => entry.flavor === 'opendesign-vela')
+  assert.equal(cards.length, 1, `one card per daemon: ${listed.providers.map((entry) => entry.id).join(',')}`)
+  assert.match(cards[0].label, /opendesgin/)
+  assert.match(cards[0].label, /myopendesign/, 'both routes are named')
+  assert.equal(cards[0].detectSource, 'model-provider-daemon')
+  assert.equal(cards[0].detected, true)
+})
+
+test('quota: an OpenDesign route stays skipped when the daemon is down', async (t) => {
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        opendesgin:',
+    '          apiKeyEnv: OPENDESGIN_API_KEY',
+    '          baseURL: https://amr-link.open-design.ai/v1',
+  ].join('\n'))
+  const previousHome = process.env.DSH_HOME
+  const previousPortal = process.env.OPEN_DESIGN_PORTAL
+  process.env.DSH_HOME = home
+  // Nothing listens here: the refusal is a skip with the reason, never a guess.
+  process.env.OPEN_DESIGN_PORTAL = 'http://127.0.0.1:9'
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
+    else process.env.OPEN_DESIGN_PORTAL = previousPortal
+  })
+  const llm = { listProviders: () => [{ id: 'opendesgin' }] }
+  const ctx = fakeCtx({ services: { llm, credentials: { resolve: async () => ({ value: 'sk-test' }) } } })
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
+  const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
+  const listed = await module.methods['quota.list']({ force: true })
+  assert.equal(listed.providers.some((entry) => entry.flavor === 'opendesign-vela'), false)
+  const skip = listed.detection.skipped.find((entry) => entry.name === 'opendesgin')
+  assert.ok(skip, JSON.stringify(listed.detection.skipped))
+  assert.match(skip.reason, /daemon 未运行/)
 })

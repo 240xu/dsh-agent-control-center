@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.28.1 — 2026-12-03
+
+### Fixed
+
+- **OpenDesign quota is detected again, through the provider it belongs to.** 0.25.0 stopped
+  adopting a local daemon on the strength of "something listens on a port", which also removed the
+  OpenDesign card. The AMR gateway a profile configures (`amr-link.open-design.ai`) has no quota
+  endpoint of its own — its allowance lives in the local daemon — so the rule is now: a **configured**
+  provider on that gateway triggers the daemon probe, and the daemon is adopted as that route's quota
+  source (`detectSource: 'model-provider-daemon'`). Routes sharing one daemon produce a single card
+  that names all of them; when the daemon is down the provider is skipped with that reason instead
+  of guessed. The opt-in `quotaDetectLocalDaemon` card still exists for deployments that run the
+  daemon without a provider row.
+
+### Notes
+
+- Verified against the running daemon on this machine: balance `$1 USD`, two windows.
+- 512 tests, `verify: ok`.
 ## 0.28.0 — 2026-12-03
 
 ### Added

@@ -42,3 +42,9 @@
 2. 本机登录文件（`gh` / Claude / Codex / Gemini / Command Code）与本机 daemon **默认不采纳**，需要显式打开 `quotaDetectLocalLogins` / `quotaDetectLocalDaemon`；
 3. 这样面板里出现的每一张额度卡，都能回答「这条额度在给哪条模型路由付钱」，不会把 `gh` 登录误当成这个 harness 的供应商。
 
+**例外一条：额度来自本机 daemon 的供应商。** OpenDesign 的 AMR 网关（`amr-link.open-design.ai`）
+只提供 `/v1/models`，额度只在本机 daemon（默认 `http://127.0.0.1:7457`）里。这类供应商仍按
+「配置了 provider」触发，只是**数据源换成 daemon**：`quota.list` 会把 daemon 认作那条路由的
+额度来源（`detectSource: 'model-provider-daemon'`），共用同一 daemon 的多个路由合并成一张卡并列出全部
+路由名；daemon 未运行时按「daemon 未运行」写进 `detection.skipped`，不猜测。
+
