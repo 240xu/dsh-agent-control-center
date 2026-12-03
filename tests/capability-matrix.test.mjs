@@ -314,8 +314,10 @@ test('matrix/recovery: needs an event body reader and is always PARTIAL when rea
     /降级读取/,
     'inspectSession fallback',
   )
+  // With a body reader the scan is clean; the module stays PARTIAL because either
+  // the continuation API is absent or its switch ships off, and the probe says which.
   const full = await probeOf(createRecovery, { home, services: { sessionQuery: sessionQuery() } })
-  assertProbe(full, 'PARTIAL', /只读检测/, 'readSession present')
+  assertProbe(full, 'PARTIAL', /续跑接口|自动续跑/, 'readSession present')
 })
 
 // ---------------------------------------------------------------------------

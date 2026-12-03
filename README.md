@@ -2,8 +2,8 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-**A control room for a DeepSeek Harness profile — one `Settings → Agent Control Center`
-section with 13 pages.** Edit and back up `AGENTS.md`, inspect tools, browse and export
+**A control room for a DeepSeek Harness profile — `Settings → Agent Control Center` with 13
+pages, plus `Settings → Usage` as its own first-level entry.** Edit and back up `AGENTS.md`, inspect tools, browse and export
 sessions, read *real* token usage with costs and subscription windows, apply templates,
 run 22 diagnostics, and keep interrupted turns resumable after a restart.
 
@@ -56,6 +56,9 @@ that link to their pages.*
   device-authorization page, then the plugin polls, stores the `controlKey` through the
   host's credential service, and reads the plan, wallet and 5-hour/weekly windows straight
   from the control plane — no OpenDesign instance required.
+- **Query endpoints are editable in place.** A deployment that runs LiteLLM or an OpenDesign
+  daemon on another port sets it in the Usage page instead of exporting a variable; the
+  precedence is your setting, then `OPEN_DESIGN_PORTAL`, then the shipped default.
 
 **Operate**
 
@@ -84,8 +87,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.29.3.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.29.3.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.30.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.30.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -94,7 +97,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.29.3
+dsh plugin --profile web add dsh-agent-control-center@0.30.0
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -105,7 +108,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.29.3","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.30.0","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -133,7 +136,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.29.3
+# → dsh-agent-control-center@0.30.0
 ```
 
 ---
@@ -203,6 +206,7 @@ silently disabling a page.
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |
 | `quotaProviders` | `[]` | Explicit quota sources; empty means “no request at all” |
 | `quotaAutoDetect` | `true` | Adopt providers this profile actually routes |
+| `STATE settings.endpoints` | `{}` | Port overrides edited in the Usage page (`opendesignPortal`) |
 | `autoContinueMode` | `'off'` | Base state of the recovery switch |
 
 Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).

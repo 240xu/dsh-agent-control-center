@@ -36,7 +36,7 @@
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
-| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` `quota.endpoints.get` `quota.endpoints.set` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
 | `remote` (N) | `remote.summary` `remote.status` `remote.setToken` `remote.clearToken` `remote.zones` `remote.tunnels` `remote.preview` `remote.apply` `remote.connector` `remote.verify` | Cloudflare Tunnel 一键搭建（不启动进程） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
@@ -117,3 +117,21 @@ WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrain
 
 理由：插件拿不到宿主浏览器 cookie；按 `AGENTS.md` §13，插件也不接管宿主的 cookie/凭据。
 这类供应商要显示额度，只能等宿主提供受控的 cookie 读取能力。
+
+## 设置分区（0.30.0）
+
+| 分区 id | 一级菜单 | 内容 |
+| --- | --- | --- |
+| `agent-control-center` | Agent 控制台 | 13 个页面 + 内部分组导航 |
+| `agent-control-usage` | 使用统计 | 只有使用统计页，无内部分组导航（每天要看的东西不该先开控制台） |
+
+同一页两处可达是有意的：一级入口给日常查看，控制台内的页面让站内链接仍然可用。
+
+## 查询端点（0.30.0）
+
+`quota.endpoints.get` / `quota.endpoints.set` 读写插件自有设置
+`state.settings.endpoints.opendesignPortal`，用于把 OpenDesign 查询指到非默认端口：
+
+- 优先级：设置 > 环境变量 `OPEN_DESIGN_PORTAL` > 内置 `http://127.0.0.1:7457`；
+- 只接受 http/https + 有主机名的 URL，非法值直接拒绝且不落盘；
+- 保存后清除发现缓存，下一次 `quota.list` 生效。

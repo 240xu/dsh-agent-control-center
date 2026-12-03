@@ -987,6 +987,48 @@ function DailyUsageChip(props) {
  * Register the settings section, dictionaries, styles and the slot entry.
  * @param {{ locale: any, effect: Function, slots: any }} ctx
  */
+/**
+ * One page promoted to its own settings section. The console keeps the page too,
+ * so in-console links still resolve; this is the entry for the number people
+ * check most often and should reach without opening a console first.
+ * @param {{ t: Function, pageId: string, titleKey: string, descriptionKey: string }} props
+ */
+function StandaloneSection(props) {
+  const t = props.t
+  const page = ACC.pages.find((entry) => entry.id === props.pageId)
+  const health = ACC.useAsync((context) => ACC.health(context), [])
+  const version = health.status === 'ready' && health.data ? String(health.data.version || '') : ''
+  return h(
+    'div',
+    { className: 'acc-root', 'data-acc-layout': 'standalone', 'data-acc-page': props.pageId },
+    h(
+      'header',
+      { className: 'acc-header' },
+      h(
+        'div',
+        { className: 'acc-header-text' },
+        h(
+          'div',
+          { className: 'acc-eyebrow' },
+          h('span', { className: 'acc-eyebrow-name' }, t('nav.title')),
+          version === '' ? null : h('span', { className: 'acc-version' }, `v${version}`),
+        ),
+        h('h2', { className: 'acc-title' }, t(props.titleKey)),
+        h('p', { className: 'acc-subtitle' }, t(props.descriptionKey)),
+      ),
+      h(
+        'div',
+        { className: 'acc-header-meta' },
+        health.status === 'error' ? h(C.Badge, { tone: 'danger' }, t('common.hostUnavailable')) : null,
+        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('nav.refreshStatusHint'), ariaLabel: t('nav.refreshStatus') }, t('nav.refreshStatus')),
+      ),
+    ),
+    page === undefined
+      ? h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') })
+      : h('div', { className: 'acc-body acc-body-narrow' }, page.render({ t })),
+  )
+}
+
 function apply(ctx) {
   const t = ctx.locale.bind(ACC.NS)
   ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
@@ -1013,6 +1055,26 @@ function apply(ctx) {
         locale: ACC.NS,
       },
       (slotProps) => h(AccSection, { ...slotProps, t }),
+    ),
+  )
+  // Usage earns a first-level entry: it is the one number people check without
+  // wanting to open a console, and the console keeps its page for deep links.
+  ctx.slots.inject('settings.section', () =>
+    ctx.slots.register(
+      {
+        name: 'settings.section',
+        id: 'agent-control-usage',
+        order: 210,
+        label: () => t('usage.sectionLabel'),
+        locale: ACC.NS,
+      },
+      (slotProps) => h(StandaloneSection, {
+        ...slotProps,
+        t,
+        pageId: 'usage',
+        titleKey: 'usage.sectionLabel',
+        descriptionKey: 'usage.sectionDescription',
+      }),
     ),
   )
 }

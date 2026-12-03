@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.30.0 — 2026-12-04
+
+### Added
+
+- **`Settings → Usage` is a first-level entry.** The page keeps its place inside the console so
+  in-console links still resolve, but the number people check daily no longer needs the console first.
+  The standalone section renders the page without the internal group navigation.
+- **Query endpoints are editable from the page.** A deployment running LiteLLM or an OpenDesign daemon
+  on a non-default port sets it in the Usage page (`quota.endpoints.get` / `.set`, stored in the
+  plugin's own settings). Precedence: your setting → `OPEN_DESIGN_PORTAL` → the shipped default. Only
+  http/https URLs with a host are accepted, and a refused value writes nothing.
+
+### Changed
+
+- **One summary card instead of six.** The six headline numbers (total, input, output, cache read,
+  cache write, calls) are now a single 当日用量 card; the page drops from 16 cards to 11 in the
+  settings panel width.
+- **The recovery state badge follows the switch.** It used to report a fixed `PARTIAL` with the
+  pre-0.22 story ("read-only, continue in the native UI"); it now reports `FULL` when automatic
+  continuation is on, and a `PARTIAL` sentence that matches the actual mode. The same stale line was
+  removed from the Overview module note.
+
+### Fixed
+
+- The endpoint editor lost its confirmation: saving refreshed the whole card, which unmounted the
+  block and threw away the "saved" state. It now re-reads itself only.
+
+535 tests, `verify: ok`.
 ## 0.29.3 — 2026-12-04
 
 ### Fixed

@@ -1334,3 +1334,71 @@ test('quota: LiteLLM shows a budget window and falls back to a spend figure', as
   assert.equal(spentProvider.balance.amount, 9.25)
   assert.equal(spentProvider.balance.label, 'Key 已用（无预算上限）', 'spend is labelled as spend, never as balance')
 })
+
+/* Endpoint overrides: a deployment can move the query port without touching env vars. */
+
+test('quota endpoints: the shipped default is reported when nothing overrides it', async (t) => {
+  const { methods } = await buildQuota(t, { providers: [] })
+  const answer = await methods['quota.endpoints.get']({})
+  assert.equal(answer.opendesignPortal, 'http://127.0.0.1:7457')
+  assert.equal(answer.opendesignSource, 'default')
+  assert.equal(answer.defaultPortal, 'http://127.0.0.1:7457')
+})
+
+test('quota endpoints: a stored portal wins and is reported as such', async (t) => {
+  const { methods } = await buildQuota(t, { providers: [] })
+  const saved = await methods['quota.endpoints.set']({ opendesignPortal: 'http://127.0.0.1:7555/' })
+  assert.equal(saved.opendesignPortal, 'http://127.0.0.1:7555', 'trailing slash is normalised')
+  assert.equal(saved.opendesignSource, 'settings')
+  const read = await methods['quota.endpoints.get']({})
+  assert.equal(read.opendesignPortal, 'http://127.0.0.1:7555')
+  assert.equal(read.opendesignSource, 'settings')
+  // An empty value clears the override instead of storing a blank target.
+  const cleared = await methods['quota.endpoints.set']({ opendesignPortal: '' })
+  assert.equal(cleared.opendesignSource, process.env.OPEN_DESIGN_PORTAL ? 'environment' : 'default')
+})
+
+test('quota endpoints: an invalid portal is refused with a readable reason', async (t) => {
+  const { methods } = await buildQuota(t, { providers: [] })
+  for (const value of ['ftp://127.0.0.1:7457', 'not a url', 'http://']) {
+    await assert.rejects(() => methods['quota.endpoints.set']({ opendesignPortal: value }), /合法 URL|只支持 http|缺少主机名/)
+  }
+  const read = await methods['quota.endpoints.get']({})
+  assert.equal(read.opendesignSource, process.env.OPEN_DESIGN_PORTAL ? 'environment' : 'default', 'a refusal writes nothing')
+})
+
+test('quota detect: the stored portal is the one probed', async (t) => {
+  const home = await makeTempHome(t)
+  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
+  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
+    '      providers:',
+    '        opendesgin:',
+    '          apiKeyEnv: OPENDESGIN_API_KEY',
+    '          baseURL: https://amr-link.open-design.ai/v1',
+  ].join('\n'))
+  const daemon = await startServer(t, { '/api/mcp/install-info': () => ({ body: { daemonUrl: 'http://elsewhere' } }) })
+  const previousHome = process.env.DSH_HOME
+  const previousPortal = process.env.OPEN_DESIGN_PORTAL
+  process.env.DSH_HOME = home
+  delete process.env.OPEN_DESIGN_PORTAL
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
+    else process.env.OPEN_DESIGN_PORTAL = previousPortal
+  })
+  const llm = { listProviders: () => [{ id: 'opendesgin' }] }
+  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
+  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
+  const module = createQuotaModule(createCore({ ctx: fakeCtx({ services: { llm, credentials } }), config, log: { info() {}, warn() {}, error() {} } }))
+  await module.methods['quota.endpoints.set']({ opendesignPortal: daemon.base })
+  const listed = await module.methods['quota.list']({ force: true })
+  const card = listed.providers.find((entry) => entry.flavor === 'opendesign-vela')
+  assert.ok(card, JSON.stringify(listed.detection))
+  // The proof is the request the daemon received: that is the port the plugin used.
+  assert.ok(
+    daemon.calls.some((call) => call.url.startsWith('/api/mcp/install-info')),
+    `the configured port must be probed: ${JSON.stringify(daemon.calls.map((call) => call.url))}`,
+  )
+
+})

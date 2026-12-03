@@ -777,12 +777,12 @@ test('recovery.summary: reuses the scan cache and keeps its own five-minute entr
 
 test('recovery.scan: init warms the default page scan without blocking activation', async (t) => {
   const { module, sessions } = await recoveryHarness(t)
-  assert.equal(module.probe().state, 'PARTIAL')
+  assert.equal((await module.probe()).state, 'PARTIAL')
   const started = performance.now()
   await module.init()
   const initMs = performance.now() - started
   assert.ok(initMs < 500, `init must not wait for the scan (took ${initMs.toFixed(1)}ms)`)
-  assert.equal(module.probe().state, 'PARTIAL', 'probe must not depend on the warm-up')
+  assert.equal((await module.probe()).state, 'PARTIAL', 'probe must not depend on the warm-up')
   await waitFor(() => module.caches.scan.stats().entries > 0, 'recovery warm-up')
   const readsAfterWarm = sessions.readSession
   const scan = await module.methods['recovery.scan']({ limit: 30 })

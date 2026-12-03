@@ -294,6 +294,96 @@
     )
   }
 
+  /**
+   * Endpoint overrides: a deployment that runs LiteLLM or an OpenDesign daemon on
+   * another port edits it here instead of exporting an environment variable.
+   * @param {{ t: Function, onSaved: Function }} props
+   */
+  function EndpointBlock(props) {
+    const t = props.t
+    const [open, setOpen] = ACC.useState(false)
+    const [draft, setDraft] = ACC.useState('')
+    const [busy, setBusy] = ACC.useState(false)
+    const [error, setError] = ACC.useState(null)
+    const [saved, setSaved] = ACC.useState(false)
+    const [nonce, setNonce] = ACC.useState(0)
+    const state = ACC.useAsync((context) => (open ? ACC.api('quota.endpoints.get', {}, context) : Promise.resolve(null)), [open, nonce])
+
+    ACC.useEffect(() => {
+      if (state.status !== 'ready' || state.data === null || state.data === undefined) return
+      setDraft(String(state.data.opendesignPortal || ''))
+    }, [state.status, state.data])
+
+    const save = ACC.useCallback(() => {
+      setBusy(true)
+      setError(null)
+      setSaved(false)
+      ACC.api('quota.endpoints.set', { opendesignPortal: draft })
+        .then((answer) => {
+          setSaved(true)
+          // Re-read this block only: refreshing the whole card would unmount it and
+          // throw away the confirmation the user is owed.
+          setNonce((value) => value + 1)
+          if (answer !== null && typeof answer === 'object') setDraft(String(answer.opendesignPortal || ''))
+        })
+        .catch((reason) => setError(reason))
+        .finally(() => setBusy(false))
+    }, [draft])
+
+    const source = state.status === 'ready' && state.data ? String(state.data.opendesignSource || '') : ''
+    const sourceText =
+      source === 'settings' ? t('usage.endpointFromSettings')
+        : source === 'environment' ? t('usage.endpointFromEnv')
+          : source === 'default' ? t('usage.endpointFromDefault')
+            : ''
+
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'acc-disclosure-head',
+          onClick: () => setOpen((value) => !value),
+          'aria-expanded': open,
+        },
+        h('span', { 'aria-hidden': 'true', className: 'acc-disclosure-caret' }, open ? '▾' : '▸'),
+        h('strong', null, t('usage.endpointTitle')),
+        sourceText === '' ? null : h('span', { className: 'acc-muted' }, sourceText),
+      ),
+      open
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingLeft: '18px' } },
+            state.status === 'loading' ? h(C.Loading, { label: t('common.loading') }) : null,
+            state.status === 'error' ? h(C.ErrorBox, { error: state.error, onRetry: state.reload }) : null,
+            state.status === 'ready'
+              ? h(
+                  'div',
+                  { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+                  h('label', { className: 'acc-muted', htmlFor: 'acc-od-portal', style: { flex: '0 0 auto' } }, t('usage.endpointOpenDesign')),
+                  h('input', {
+                    id: 'acc-od-portal',
+                    type: 'text',
+                    className: 'acc-input acc-mono',
+                    value: draft,
+                    placeholder: String(state.data?.defaultPortal || 'http://127.0.0.1:7457'),
+                    onChange: (event) => setDraft(event.target.value),
+                    spellCheck: 'false',
+                    style: { flex: '1 1 220px', minWidth: 0 },
+                  }),
+                  h(C.Btn, { tone: 'primary', disabled: busy, onClick: save }, busy ? t('usage.endpointSaving') : t('usage.endpointSave')),
+                )
+              : null,
+            h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.endpointHint')),
+            saved ? h('span', { style: { fontSize: '11px', color: TOKENS.weak } }, t('usage.endpointSaved')) : null,
+            error !== null ? h(C.ErrorBox, { error, label: t('usage.endpointFailed') }) : null,
+          )
+        : null,
+    )
+  }
+
   /** Subscription windows reported by the configured provider(s). */
   function QuotaBlock(props) {
     const t = props.t
@@ -372,6 +462,7 @@
                   })(),
                   onDone: props.onSignedIn,
                 }),
+                h(EndpointBlock, { t }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
                 data.detection && data.detection.enabled === true
                   ? detectionLine(data.detection, t)
@@ -412,7 +503,7 @@
   function StatCell(props) {
     return h(
       'div',
-      { className: 'acc-card', style: { padding: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }, title: props.title },
+      { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }, title: props.title },
       h('span', { className: 'acc-stat-label' }, props.label),
       h(
         'span',
@@ -1272,6 +1363,9 @@
             action: h(C.Btn, { onClick: () => state.reload(true) }, t('usage.refresh')),
           })
         : h(
+            C.Card,
+            { title: t('usage.summaryTitle'), subtitle: hasDayData ? t('usage.summarySubtitle') : t('usage.dayNoData', { date: selected }) },
+            h(
             'div',
             { className: 'acc-stat-grid' },
             h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
@@ -1288,6 +1382,7 @@
             h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
             h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
             h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
+            ),
           ),
 
       h(QuotaBlock, { t, nonce: quotaNonce, onSignedIn: () => setQuotaNonce((value) => value + 1) }),

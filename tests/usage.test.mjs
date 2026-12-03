@@ -1150,3 +1150,13 @@ test('usage: a capped rebuild keeps days it had no session to cover', async (t) 
   assert.equal(written.days[old].deepseek?.['deepseek-reasoner']?.calls, 40)
   assert.equal(result.carriedDays, 1)
 })
+
+test('usage: the page is reachable as its own settings section', async () => {
+  // Usage carries a first-level entry of its own; the console keeps the page so
+  // in-console links still resolve.
+  const root = path.resolve(import.meta.dirname, '..')
+  const app = await readFile(path.join(root, 'src/client/app.js'), 'utf8')
+  assert.ok(app.includes("id: 'agent-control-usage'"), 'a second settings.section must be registered')
+  assert.ok(app.includes("pageId: 'usage'"), 'that section renders the usage page')
+  assert.ok(app.includes('function StandaloneSection'), 'the section shell must exist')
+})

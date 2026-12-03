@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-**给一个 DeepSeek Harness profile 的控制台——`设置 → Agent Control Center` 里的一个分区、13 个页面。**
+**给一个 DeepSeek Harness profile 的控制台——`设置 → Agent 控制台` 的 13 个页面，外加 `设置 → 使用统计` 这个一级入口。**
 编辑并备份 `AGENTS.md`、检查工具、浏览与导出会话、读取**真实**的 token 用量（含成本与订阅窗口）、
 套用模板、跑 22 项诊断，还让中断的回合在重启后能接上。
 
@@ -46,6 +46,8 @@
 - **OpenDesign 登录在插件里完成**：浏览器只跳一次官方设备授权页，插件自己轮询、
   把 `controlKey` 存进宿主凭据，然后直接向控制面读套餐、钱包与 5 小时/每周窗口——
   **不需要跑一个 OpenDesign 实例**。
+- **查询端点可以在页面里改**：LiteLLM 或 OpenDesign daemon 跑在别的端口时，直接在使用统计页
+  填端口，不用去导环境变量；优先级是「页面设置 → `OPEN_DESIGN_PORTAL` → 内置默认」。
 
 **运维**
 
@@ -70,8 +72,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.29.3.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.29.3.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.30.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.30.0.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -80,7 +82,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.29.3
+dsh plugin --profile web add dsh-agent-control-center@0.30.0
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -90,7 +92,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.29.3
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.29.3","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.30.0","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -117,7 +119,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.29.3
+# → dsh-agent-control-center@0.30.0
 ```
 
 ---
@@ -182,6 +184,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | `usageOffPeakRatio` | `0.5` | 谷时折扣，只对声明了谷时价的价格生效 |
 | `quotaProviders` | `[]` | 显式额度来源；为空即「不发任何请求」 |
 | `quotaAutoDetect` | `true` | 自动采纳这个 profile 真正在用的供应商 |
+| `STATE settings.endpoints` | `{}` | 使用统计页里改的端口（`opendesignPortal`） |
 | `autoContinueMode` | `'off'` | 续跑开关的基础状态 |
 
 完整清单与语义：[docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md)。

@@ -505,7 +505,7 @@ test('recovery: a missing sessionQuery is unavailable with an alternative, never
   const result = await module.methods['recovery.scan']({})
   assert.equal(result.available, false)
   assert.match(result.reason, /sessionQuery/)
-  assert.ok(module.probe().state === 'BLOCKED')
+  assert.equal((await module.probe()).state, 'BLOCKED')
   const summary = await module.methods['recovery.summary']()
   assert.equal(summary.available, false)
   assert.equal(summary.candidates.available, false)
@@ -655,7 +655,7 @@ test('recovery: every Host method is namespaced and the module policy forbids wr
   assert.deepEqual(module.requires, ['sessionQuery'])
   for (const name of Object.keys(module.methods)) assert.ok(name.startsWith('recovery.'), name)
   for (const method of ['recovery.scan', 'recovery.summary', 'recovery.audit']) assert.equal(typeof module.methods[method], 'function')
-  assert.equal(module.probe().state, 'BLOCKED')
+  assert.equal((await module.probe()).state, 'BLOCKED')
 })
 
 test('recovery: the module source only touches the documented continuation surfaces', async () => {
