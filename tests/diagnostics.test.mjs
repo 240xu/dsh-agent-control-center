@@ -546,3 +546,90 @@ test('diagnostics: instruction probes use module A real discovery when it is pre
   assert.ok(health.details !== null, 'agents.validate must answer')
   assert.ok(['ok', 'warn', 'error'].includes(health.status))
 })
+
+/* The AI prompt is assembled from this run's own evidence, never a fixed body. */
+
+test('diagnostics: the AI prompt follows what the probes actually found', async (t) => {
+  // A host with no services fails many probes, so the prompt must carry those
+  // groups; a host that answers everything must describe a clean deployment.
+  const broken = await setup(t, { services: {} })
+  const bad = await broken.module.methods['diagnostics.prompt']({ refresh: true })
+  assert.equal(typeof bad.text, 'string')
+  assert.match(bad.text, /## 我的问题/)
+  assert.match(bad.text, /## 我需要你回答/)
+  assert.match(bad.text, /1\. 最可能的根因是什么？/)
+  assert.match(bad.text, /优先看 error 项/, 'an error forces the triage instruction')
+  assert.ok(bad.items.error + bad.items.warn + bad.items.unknown > 0)
+  assert.match(bad.text, /^## (宿主能力|存储|会话|权限|指令链)/m, 'failing groups get their own headings')
+  assert.ok(bad.bytes > 400 && bad.bytes <= 8192)
+  assert.equal(bad.truncated, 0)
+  // The question line names the failing area instead of staying generic.
+  assert.match(bad.text, /出现 error 级故障/, 'the question follows the worst group')
+
+  // A host that answers every probe produces no failure section at all.
+  const healthy = await setup(t, { services: healthyServices(), siblings: healthySiblings() })
+  const good = await healthy.module.methods['diagnostics.prompt']({ refresh: true })
+  if (good.items.error + good.items.warn + good.items.unknown === 0) {
+    assert.equal(good.text.includes('## 存储'), false, 'a clean run has no failure section')
+    assert.match(good.text, /还需要额外检查什么/)
+  }
+})
+
+test('diagnostics: the AI prompt never leaks a credential and reports what it hid', async (t) => {
+  const { module, home } = await setup(t, { services: {} })
+  const answer = await module.methods['diagnostics.prompt']({
+    refresh: true,
+    question: '我的配额查询一直失败 token=sk-live-abcdef123456',
+  })
+  assert.equal(answer.text.includes('sk-live-abcdef123456'), false, 'a token never reaches the prompt')
+  assert.equal(answer.text.includes(home), false, 'the home prefix is shortened to ~')
+  assert.ok(answer.redactions >= 1, `redactions counted: ${answer.redactions}`)
+})
+
+test('diagnostics: an oversized run is truncated by priority and says how much it dropped', async (t) => {
+  const { module } = await setup(t, { services: {} })
+  const report = await module.methods['diagnostics.run']({ refresh: true })
+  const anomalies = report.items.filter((item) => item.status !== 'ok').length
+  assert.ok(anomalies > 6, `the fixture must have enough failures: ${anomalies}`)
+  // A producer may ask for a smaller prompt; that is what makes the ceiling
+  // reachable, so the drop path is exercised rather than assumed.
+  // 2600 leaves room for the fixed instruction sections but not for every
+  // anomaly line, which is exactly the case the ceiling exists for.
+  const answer = await module.methods['diagnostics.prompt']({ refresh: true, maxBytes: 2600 })
+  assert.ok(answer.bytes <= 2600, `bytes ${answer.bytes} must respect the requested ceiling`)
+  assert.ok(answer.truncated > 0, 'a 1 KB ceiling must drop items')
+  assert.match(answer.text, /已丢弃/)
+  assert.equal(
+    answer.included.length + answer.truncated,
+    anomalies,
+    'every anomaly is either written or counted as dropped',
+  )
+})
+
+test('diagnostics: the question line accepts an operator override, redacted', async (t) => {
+  const { module } = await setup(t, { services: {} })
+  const answer = await module.methods['diagnostics.prompt']({ refresh: true, question: '我的配额查询一直失败，token=sk-live-abcdef123456' })
+  assert.match(answer.text, /我的配额查询一直失败/)
+  assert.equal(answer.text.includes('sk-live-abcdef123456'), false)
+})
+
+test('diagnostics: generating the prompt never writes the prompt body to disk', async (t) => {
+  const { module, home } = await setup(t, { services: {} })
+  const answer = await module.methods['diagnostics.prompt']({ refresh: true })
+  assert.ok(answer.bytes > 0)
+  const auditFile = path.join(home, 'acc', 'audit.jsonl')
+  const text = await readFile(auditFile, 'utf8').catch(() => '')
+  assert.match(text, /"op":"diagnostics\.prompt"/, 'the generation is recorded')
+  assert.equal(text.includes(answer.text), false, 'the prompt body is never written to disk')
+})
+
+test('diagnostics: config lines only list what differs from the shipped defaults', async (t) => {
+  const { module } = await setup(t, { services: {} })
+  const answer = await module.methods['diagnostics.prompt']({ refresh: true })
+  const section = answer.text.split('## 关键配置')[1] ?? ''
+  // testConfig sets these two away from the shipped defaults, so they appear.
+  assert.match(section, /maxBackups=/)
+  assert.match(section, /usageRetentionDays=/)
+  // A value still at its default must not be listed.
+  assert.equal(section.includes('exposeDelete=false'), false)
+})

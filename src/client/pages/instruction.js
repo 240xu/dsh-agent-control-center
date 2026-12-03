@@ -32,12 +32,6 @@
   /** The session picker lists the host's first page of sessions. */
   const SESSION_PAGE_SIZE = 50
 
-  const VIEWS = [
-    { id: 'files', labelKey: 'instruction.tabFiles' },
-    { id: 'session', labelKey: 'instruction.tabSession' },
-    { id: 'compare', labelKey: 'instruction.tabCompare' },
-  ]
-
   /** @param {unknown} value @returns {string} */
   function textOf(value) {
     return value === null || value === undefined ? '' : String(value)
@@ -314,7 +308,11 @@
     )
   }
 
-  /** Files view: discovery and rendering are independent requests. */
+  /**
+   * The main block: the discovery chain and its budget, which is the answer a
+   * visitor comes here for. Rendering and the session comparison used to be two
+   * tabs of their own; they are one disclosure below this card now.
+   */
   function FilesView(props) {
     const t = props.t
     const state = ACC.useAsync(
@@ -582,8 +580,8 @@
     const t = props.t
     const summary = ACC.useAsync((context) => ACC.api('instruction.summary', {}, context), [])
     const sessions = ACC.useAsync((context) => ACC.api('sessions.list', { page: 1, limit: SESSION_PAGE_SIZE }, context), [])
-    const [view, setView] = ACC.useState('files')
     const [sessionId, setSessionId] = ACC.useState('')
+    const [injected, setInjected] = ACC.useState(false)
 
     // Picking the most recent session keeps the exact/compare views usable
     // without a second interaction; the user can change it at any time.
@@ -603,34 +601,25 @@
     } else if (summary.data === null || typeof summary.data !== 'object' || summary.data.available !== true) {
       body = h(UnavailablePanel, { data: summary.data, t, title: t('instruction.unavailableTitle'), onRetry: summary.reload })
     } else {
-      const tabs = h(
-        'div',
-        { className: 'acc-tabs', role: 'tablist', 'aria-label': t('instruction.tabsLabel') },
-        VIEWS.map((entry) =>
-          h(
-            'button',
-            {
-              key: entry.id,
-              type: 'button',
-              role: 'tab',
-              'aria-selected': view === entry.id,
-              className: `acc-tab${view === entry.id ? ' is-active' : ''}`,
-              onClick: () => setView(entry.id),
-            },
-            t(entry.labelKey),
-          ),
-        ),
-      )
       body = h(
         'div',
         { style: STACK_STYLE },
         summary.data.moduleA === false ? h(C.Notice, { tone: 'warn' }, t('instruction.moduleAUnavailable')) : null,
-        h(C.Toolbar, null, tabs),
-        view === 'files'
-          ? h(FilesView, { t })
-          : view === 'session'
-            ? h(SessionView, { t, sessions, sessionId, onSelect: setSessionId })
-            : h(CompareView, { t, sessions, sessionId, onSelect: setSessionId }),
+        h(FilesView, { t }),
+        // One disclosure replaces the two extra tabs: the rendered text and the
+        // session comparison answer a follow-up question, not the first one.
+        h(Disclosure, {
+          open: injected,
+          label: t('instruction.injectedTitle'),
+          hint: t('instruction.injectedHint'),
+          onToggle: () => setInjected((value) => !value),
+          children: h(
+            'div',
+            { style: STACK_STYLE },
+            h(SessionView, { t, sessions, sessionId, onSelect: setSessionId }),
+            h(CompareView, { t, sessions, sessionId, onSelect: setSessionId }),
+          ),
+        }),
       )
     }
     return h('div', { style: PAGE_STYLE }, readOnly, body)

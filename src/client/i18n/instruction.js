@@ -6,6 +6,8 @@
  * Chinese. */
 ACC.addI18n({
   zh: {
+    'instruction.injectedTitle': '这一轮实际注入了什么',
+    'instruction.injectedHint': '选一个会话后按会话查看；默认收起，不占版面',
     'nav.instruction': '指令预览',
     'nav.desc.instruction': '按文件与会话两条视角只读查看模型实际收到的指令内容',
 
@@ -120,6 +122,8 @@ ACC.addI18n({
     'instruction.compareNote': '对比说明',
   },
   en: {
+    'instruction.injectedTitle': 'What this turn actually received',
+    'instruction.injectedHint': 'Pick a session to inspect it; collapsed by default',
     'nav.instruction': 'Instruction preview',
     'nav.desc.instruction': 'Read-only view of the instruction text the model actually received, by files and by session',
 

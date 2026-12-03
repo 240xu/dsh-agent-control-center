@@ -276,37 +276,6 @@
     )
   }
 
-  /** Collapsible block with a real button header. */
-  function Disclosure(props) {
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-      h(
-        'button',
-        {
-          type: 'button',
-          onClick: props.onToggle,
-          'aria-expanded': props.open,
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: 0,
-            border: 0,
-            background: 'transparent',
-            color: 'inherit',
-            font: 'inherit',
-            cursor: 'pointer',
-            textAlign: 'left',
-          },
-        },
-        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
-        h('strong', null, props.label),
-      ),
-      props.open ? props.children : null,
-    )
-  }
-
   /**
    * One provider bar with model segments. The row is keyboard focusable and
    * carries a full text equivalent (aria-label + title); the model breakdown is
@@ -848,10 +817,11 @@
     return h(
       C.Card,
       { title: props.t('usage.caliberTitle'), subtitle: props.t('usage.caliberSummary') },
-      h(
-        Disclosure,
-        { open: props.open, onToggle: props.onToggle, label: props.t('usage.caliberToggle') },
-        h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
+      h(C.Disclosure, {
+        open: props.open,
+        onToggle: props.onToggle,
+        label: props.t('usage.caliberToggle'),
+        children: h('ul', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [
           h('li', { key: 'total' }, props.t('usage.caliberTotal')),
           h('li', { key: 'input' }, props.t('usage.caliberBilledInput')),
           h('li', { key: 'calls' }, props.t('usage.caliberCalls')),
@@ -862,7 +832,7 @@
           h('li', { key: 'cost' }, props.t('usage.caliberCost')),
           h('li', { key: 'retention' }, props.t('usage.caliberRetention', { days })),
         ]),
-      ),
+      }),
     )
   }
 

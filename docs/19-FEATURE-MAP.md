@@ -29,10 +29,10 @@
 | `sessions` (C) | `sessions.summary` `sessions.list` `sessions.detail` `sessions.trace` `sessions.archive` `sessions.unarchive` | 会话浏览与归档 |
 | `usage` (D) | `usage.summary` `usage.overview` `usage.today` `usage.recompute` `usage.setEnabled` `usage.diagnose` `usage.byProvider` `usage.byModel` | token 台账（幂等回放 + 实时采集）+ 供应商/模型维度与成本 |
 | `meta` (E) | `meta.summary` `meta.agents` `meta.presets` `meta.preset` `meta.export` `meta.importPreview` `meta.importApply` | Agent 元信息与脱敏导出 |
-| `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` | 22 探针诊断 |
+| `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` `diagnostics.prompt` | 22 探针诊断 + 一键生成可复制的 AI 追问提示词（按本次结果动态组装、脱敏、8 KB 上限） |
 | `templates` (G) | `templates.summary` `templates.list` `templates.get` `templates.preview` `templates.render` `templates.apply` `templates.create` `templates.update` `templates.delete` `templates.export` `templates.import` | 模板 CRUD + 应用 |
 | `overview` (H) | `overview.summary` `overview.summary.short` | 聚合首页 |
-| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` `recovery.resumePlan` `recovery.resumeOnce` `recovery.autoContinue.get` `recovery.autoContinue.set` `recovery.autoContinue.run` `recovery.writes` | 中断检测 + 手动续跑（`resumeOnce` 支持 `dryRun` 预览）+ 自动续跑开关 + 写入核账 |
+| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` `recovery.resumePlan` `recovery.resumeOnce` `recovery.autoContinue.get` `recovery.autoContinue.set` `recovery.autoContinue.run` `recovery.writes` | 页面只有**一个开关**（关 / 重启后自动续跑）+ 上次运行计数；扫描、续跑计划、审计与写入核账仍以方法形式保留，由启动时的自动续跑与测试使用 |
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |

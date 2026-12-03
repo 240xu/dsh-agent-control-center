@@ -1,5 +1,18 @@
 ACC.addI18n({
   zh: {
+    'diagnostics.promptOpen': '生成 AI 追问',
+    'diagnostics.promptGenerating': '生成中…',
+    'diagnostics.promptTitle': 'AI 追问提示词',
+    'diagnostics.promptSubtitle': '这段文字按本次诊断结果自动组装，可直接粘给任意 AI；可先改成你自己的问题再复制',
+    'diagnostics.promptQuestion': '我的问题',
+    'diagnostics.promptQuestionHint': '留空则按最严重的异常自动拟定',
+    'diagnostics.promptRegenerate': '重新生成',
+    'diagnostics.promptCopy': '复制提示词',
+    'diagnostics.promptCopyHint': '复制后直接粘给 AI；失败时请手动全选复制',
+    'diagnostics.promptMeta': '{kb} KB · error {errors} · warn {warns}',
+    'diagnostics.promptRedactions': '已脱敏 {count} 处',
+    'diagnostics.promptTruncated': '已丢弃 {count} 项',
+    'diagnostics.promptFailed': '生成提示词失败',
     'nav.diagnostics': '诊断',
 
     'diagnostics.title': '系统诊断',
@@ -166,6 +179,19 @@ ACC.addI18n({
     'diagnostics.capabilityDetailGeneric': '宿主补充说明已收起到折叠区。',
   },
   en: {
+    'diagnostics.promptOpen': 'Ask an AI',
+    'diagnostics.promptGenerating': 'Generating…',
+    'diagnostics.promptTitle': 'Prompt for an AI',
+    'diagnostics.promptSubtitle': 'Assembled from this run; paste it into any AI. Edit it first if you like',
+    'diagnostics.promptQuestion': 'My question',
+    'diagnostics.promptQuestionHint': 'Leave empty to derive it from the worst failure',
+    'diagnostics.promptRegenerate': 'Regenerate',
+    'diagnostics.promptCopy': 'Copy prompt',
+    'diagnostics.promptCopyHint': 'Paste into your AI; if copying fails, select the text manually',
+    'diagnostics.promptMeta': '{kb} KB · error {errors} · warn {warns}',
+    'diagnostics.promptRedactions': '{count} redacted',
+    'diagnostics.promptTruncated': '{count} dropped',
+    'diagnostics.promptFailed': 'Could not build the prompt',
     'nav.diagnostics': 'Diagnostics',
 
     'diagnostics.title': 'System diagnostics',

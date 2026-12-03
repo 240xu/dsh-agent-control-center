@@ -270,6 +270,78 @@
     )
   }
 
+  /**
+   * The prompt panel: generated text stays editable, and the question line can
+   * be re-aimed and regenerated without losing anything already copied.
+   * @param {{ t: Function, prompt: any, question: string, onQuestion: Function, busy: boolean, onRegenerate: Function, onClose: Function }} props
+   */
+  function PromptPanel(props) {
+    const { t, prompt } = props
+    const [draft, setDraft] = ACC.useState(prompt.text)
+    ACC.useEffect(() => setDraft(prompt.text), [prompt.text])
+    const meta = [
+      t('diagnostics.promptMeta', {
+        kb: (prompt.bytes / 1024).toFixed(1),
+        errors: String(prompt.items.error),
+        warns: String(prompt.items.warn),
+      }),
+      prompt.redactions > 0 ? t('diagnostics.promptRedactions', { count: String(prompt.redactions) }) : null,
+      prompt.truncated > 0 ? t('diagnostics.promptTruncated', { count: String(prompt.truncated) }) : null,
+    ].filter(Boolean)
+    return h(
+      C.Card,
+      {
+        title: t('diagnostics.promptTitle'),
+        subtitle: t('diagnostics.promptSubtitle'),
+        actions: h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
+      },
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
+          h('span', { className: 'acc-muted', style: { flex: '0 0 auto' } }, t('diagnostics.promptQuestion')),
+          h('input', {
+            type: 'text',
+            value: props.question,
+            placeholder: t('diagnostics.promptQuestionHint'),
+            onChange: (event) => props.onQuestion(event.target.value),
+            style: { flex: '1 1 260px', minWidth: 0, padding: '4px 8px', borderRadius: 'var(--dsw-radius-sm, 8px)', border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))', background: 'transparent', color: 'inherit', font: 'inherit' },
+          }),
+          h(C.Btn, { disabled: props.busy, onClick: props.onRegenerate }, props.busy ? t('diagnostics.promptGenerating') : t('diagnostics.promptRegenerate')),
+        ),
+        h(
+          'textarea',
+          {
+            value: draft,
+            onChange: (event) => setDraft(event.target.value),
+            spellCheck: 'false',
+            rows: 14,
+            'aria-label': t('diagnostics.promptTitle'),
+            style: {
+              width: '100%',
+              boxSizing: 'border-box',
+              resize: 'vertical',
+              padding: '10px 12px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
+              background: 'var(--dsw-alias-bg-layer-2, transparent)',
+              color: 'inherit',
+              font: '12px/1.55 var(--ds-font-family-code, ui-monospace, monospace)',
+            },
+          },
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+          h(CopyButton, { text: draft, t, label: t('diagnostics.promptCopy'), title: t('diagnostics.promptCopyHint') }),
+          h('span', { className: 'acc-muted', 'aria-live': 'polite' }, meta.join(' · ')),
+        ),
+      ),
+    )
+  }
+
   /** @param {{ report: any, t: Function, statusFilter: string, onStatus: Function, openGroups: any, toggleGroup: Function, onFix: Function, fixing: string | null, expanded: Function }} props */
   function DiagnosticsBody(props) {
     const { report, t } = props
@@ -496,6 +568,25 @@
     const [exporting, setExporting] = ACC.useState(null)
     const [exported, setExported] = ACC.useState(null)
     const [exportError, setExportError] = ACC.useState(null)
+    const [prompt, setPrompt] = ACC.useState(null)
+    const [promptQuestion, setPromptQuestion] = ACC.useState('')
+    const [promptBusy, setPromptBusy] = ACC.useState(false)
+    const [promptError, setPromptError] = ACC.useState(null)
+    // The server derives the question from the worst failing group; the field
+    // stays empty until the operator types their own wording.
+    const buildPrompt = ACC.useCallback(async (question) => {
+      setPromptError(null)
+      setPromptBusy(true)
+      try {
+        const params = question.length > 0 ? { question } : {}
+        const result = await ACC.api('diagnostics.prompt', params)
+        setPrompt(result)
+      } catch (error) {
+        setPromptError(error)
+      } finally {
+        setPromptBusy(false)
+      }
+    }, [])
 
     const runFix = ACC.useCallback(async (id) => {
       setFixing(id)
@@ -546,6 +637,7 @@
           subtitle: t('diagnostics.subtitle'),
           actions: [
             h(C.Btn, { key: 'run', tone: 'primary', onClick: () => { forceRun.current = true; state.reload() } }, t('diagnostics.run')),
+            h(C.Btn, { key: 'prompt', disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
             h(C.Btn, { key: 'md', disabled: exporting !== null, onClick: () => runExport('md') }, exporting === 'md' ? t('diagnostics.exporting') : t('diagnostics.exportMd')),
             h(C.Btn, { key: 'json', disabled: exporting !== null, onClick: () => runExport('json') }, exporting === 'json' ? t('diagnostics.exporting') : t('diagnostics.exportJson')),
           ],
@@ -575,6 +667,18 @@
             fixReport.recheckedAt ? h('div', { className: 'acc-muted' }, `${t('diagnostics.rechecked')}: ${ACC.l10n.dateTime(fixReport.recheckedAt, t)}`) : null,
           )
         : null,
+      promptError ? h(C.ErrorBox, { error: promptError, label: t('diagnostics.promptFailed') }) : null,
+      prompt === null
+        ? null
+        : h(PromptPanel, {
+            t,
+            prompt,
+            question: promptQuestion,
+            onQuestion: setPromptQuestion,
+            busy: promptBusy,
+            onRegenerate: () => buildPrompt(promptQuestion),
+            onClose: () => setPrompt(null),
+          }),
       state.data && state.data.items && state.data.items.length === 0
         ? h(C.Empty, {
             title: t('diagnostics.empty'),

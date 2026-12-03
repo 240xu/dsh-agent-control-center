@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.28.0 — 2026-12-03
+
+### Added
+
+- **`diagnostics.prompt`: a prompt for a second opinion, assembled from this run.** The diagnostics
+  page gains one button that turns the live probe results into text a user can paste into any AI:
+  only the groups that actually failed get a heading, a clean deployment has no failure section at
+  all, the question line follows the worst failing group, config lines list only values that differ
+  from the shipped defaults, and the closing question asks for root cause, evidence and next
+  commands. Secrets are redacted and the home prefix becomes `~`; the response reports how many
+  replacements were made. The anomaly list is capped at 8 KB (a caller may ask for less), dropping
+  the lowest-priority items first and saying how many it dropped.
+
+### Changed
+
+- **The recovery page is one switch.** Off / on, one sentence, the last pass's counts. The scan
+  summary, candidate table, resume plans, policy numbers, execution buttons, audit and write tables
+  are no longer rendered — the `recovery.*` methods and all nine config keys remain, and the
+  startup pass and its tests still use them. 911 lines of page code became 137.
+- **The instruction page is one block plus one disclosure.** The three tabs are gone: the
+  AGENTS.md chain is the page, and "what this turn actually received" (session picker, rendered
+  preview, file-vs-session comparison) sits behind a single collapsed block.
+- **The template page says what it is for.** The subtitle is the three steps (pick → preview →
+  apply), the apply hint names the target file, and the empty state explains that a template is a
+  reusable AGENTS.md section.
+- `C.Disclosure` is now a shared component; the usage page's private copy is gone.
+
+### Notes
+
+- 509 tests, `verify: ok`.
 ## 0.27.1 — 2026-12-02
 
 ### Fixed

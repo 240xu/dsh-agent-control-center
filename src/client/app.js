@@ -251,6 +251,18 @@ body, .acc-root {
 .acc-card-subtitle { margin: 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; margin-inline-start: auto; }
 .acc-card-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
+/* Collapsible block: the header is a real button so the state is announced. */
+.acc-disclosure { display: flex; flex-direction: column; gap: 8px; }
+.acc-disclosure-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
+  border: 0; background: transparent; color: var(--acc-fg); font: inherit;
+  text-align: left; cursor: pointer;
+}
+.acc-disclosure-head:focus-visible { outline-width: var(--dsw-focus-ring-width, 2px); outline-style: solid; outline-color: var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: 3px; border-radius: var(--acc-radius); }
+.acc-disclosure-caret { flex: none; color: var(--acc-fg-weak); font-size: 11px; line-height: 1; }
+.acc-disclosure-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* The switch reads as one control with a state word, never colour alone. */
+.acc-switch { min-width: 72px; justify-content: center; font-variant-numeric: tabular-nums; }
 
 /* ---- toolbar & buttons -------------------------------------------------- */
 .acc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }

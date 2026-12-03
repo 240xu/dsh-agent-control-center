@@ -1204,3 +1204,17 @@ test('recovery: recovery.writes lists every continuation write and nothing else'
   const afterScan = await module.methods['recovery.writes']({})
   assert.equal(afterScan.entries.length, 2, 'scans are excluded from the write list')
 })
+
+test('recovery: the switch round-trips between off and auto', async (t) => {
+  // The page exposes exactly one control, so its mapping is the whole contract:
+  // off must stop everything, and on must select the automatic strategy.
+  const env = await buildModule(await makeTempHome(t), {})
+  const before = await env.module.methods['recovery.autoContinue.get']({})
+  assert.equal(before.available, true)
+  const on = await env.module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  assert.equal(on.enabled, true)
+  assert.equal(on.mode, 'auto')
+  const off = await env.module.methods['recovery.autoContinue.set']({ enabled: false, mode: 'off' })
+  assert.equal(off.enabled, false)
+  assert.equal(off.mode, 'off')
+})

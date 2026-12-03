@@ -350,6 +350,32 @@ C.Card = function Card(props) {
   )
 }
 
+/**
+ * A collapsible block whose header is a real button (`aria-expanded` carries the
+ * state). Used where a second layer of detail exists but the first answer is
+ * what a visitor came for; the caller owns the open state.
+ * @param {{ open: boolean, label: unknown, hint?: unknown, onToggle: Function, children?: unknown }} props
+ */
+C.Disclosure = function Disclosure(props) {
+  return h(
+    'div',
+    { className: 'acc-disclosure' },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'acc-disclosure-head',
+        onClick: props.onToggle,
+        'aria-expanded': props.open,
+      },
+      h('span', { 'aria-hidden': 'true', className: 'acc-disclosure-caret' }, props.open ? '▾' : '▸'),
+      h('strong', null, props.label),
+      props.hint === undefined || props.hint === null ? null : h('span', { className: 'acc-muted' }, props.hint),
+    ),
+    props.open ? h('div', { className: 'acc-disclosure-body' }, props.children) : null,
+  )
+}
+
 /** @param {{ children?: unknown, className?: string, label?: unknown }} props */
 C.Toolbar = function Toolbar(props) {
   return h('div', { className: `acc-toolbar${props.className ? ` ${props.className}` : ''}`, role: 'group' }, props.children)

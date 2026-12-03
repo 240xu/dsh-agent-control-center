@@ -387,7 +387,7 @@
       applyOpen
         ? h(
             C.Card,
-            { title: t('templates.applyTitle'), subtitle: t('templates.applyHint') },
+            { title: t('templates.applyTitle'), subtitle: t('templates.applyHint', { path: pathValue.length > 0 ? pathValue : 'AGENTS.md' }) },
             h(
               'div',
               { className: 'acc-field' },
