@@ -8,7 +8,7 @@
  * touches the real `$DSH_HOME` or a real session.
  */
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
@@ -1062,4 +1062,91 @@ test('usage: usage.today reports only today with cost and peak state', async (t)
   // Same answer within the TTL: one ledger read, no recompute.
   const again = await env.module.methods['usage.today']({})
   assert.equal(again.cost, answer.cost)
+})
+
+test('usage: a restart keeps attribution through the route the ledger remembers', async (t) => {
+  // The live fold learns the route from events, but a turn already in flight when
+  // the process restarts has no such event to learn from. The ledger's own
+  // `routes` record is what keeps those facts off the unknown bucket.
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const cell = (input, output, calls) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls })
+  const env = buildUsage({ home, services: { sessionQuery: fakeSessionQuery({}) } })
+  await env.module.init()
+  // Seed a ledger that already knows the route, then drop the in-memory map: that
+  // is exactly the state a fresh process starts in.
+  const doc = ledgerDoc({ [today]: { opendesgin: { 'deepseek-v4.1-flash-eco': cell(100, 10, 1) } } })
+  doc.routes = { s1: { provider: 'opendesgin', model: 'deepseek-v4.1-flash-eco' } }
+  await writeFile(env.ledgerPath, `${JSON.stringify(doc)}\n`)
+
+  const time = localNoon(new Date())
+  env.emit({ id: 's1' }, callEvent(7, time, { inputTokens: 50, outputTokens: 5, cacheReadTokens: 0 }))
+  // A read flushes the pending batch; the write is what this test inspects.
+  await env.module.methods['usage.overview']({})
+  const written = JSON.parse(await readFile(env.ledgerPath, 'utf8'))
+  const rows = written.days[today] ?? {}
+  assert.equal(rows.unknown, undefined, `nothing may land in unknown after a restart: ${JSON.stringify(Object.keys(rows))}`)
+  assert.equal(rows.opendesgin?.['deepseek-v4.1-flash-eco']?.calls, 2, 'both the seeded call and the live one')
+})
+
+test('usage: a forked session inherits the parent route instead of going unknown', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const time = localNoon(new Date())
+  const parentEvents = mixedSessionEvents(time)
+  const env = buildUsage({
+    home,
+    services: {
+      sessionQuery: fakeSessionQuery({
+        parent: { createdAt: now - 5_000, events: parentEvents },
+        child: {
+          createdAt: now,
+          events: [...parentEvents, callEvent(3, time, { inputTokens: 1, outputTokens: 1 })],
+          inheritedEventCount: parentEvents.length,
+        },
+      }),
+    },
+  })
+  await env.module.init()
+  await env.module.methods['usage.recompute']?.({ mode: 'full' })
+  const written = JSON.parse(await readFile(env.ledgerPath, 'utf8'))
+  const rows = written.days[localDayKey()] ?? {}
+  assert.equal(rows.unknown, undefined, `a fork carries the parent route: ${JSON.stringify(Object.keys(rows))}`)
+})
+
+test('usage: a capped rebuild keeps days it had no session to cover', async (t) => {
+  // usage.replaySessions caps how many sessions a rebuild reads. Rebuilding from
+  // scratch would then delete every day those sessions never touched, which is a
+  // silent history loss rather than a repair.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const time = localNoon(new Date())
+  const today = localDayKey()
+  // Inside testConfig's 30-day retention but outside the rebuilt sessions, so the
+  // only reason it could disappear is the rebuild itself.
+  const oldDate = new Date(); oldDate.setDate(oldDate.getDate() - 20)
+  const old = oldDate.toLocaleDateString('sv-SE')
+  const cell = (input, output, calls) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls })
+  const env = buildUsage({
+    home,
+    config: { usageReplaySessions: 1 },
+    // Two sessions with a one-session cap: the rebuild provably cannot see them all.
+    services: {
+      sessionQuery: fakeSessionQuery({
+        a: { createdAt: now, events: mixedSessionEvents(time) },
+        b: { createdAt: now - 1_000, events: mixedSessionEvents(time - 1_000) },
+      }),
+    },
+  })
+  await env.module.init()
+  const seeded = ledgerDoc({ [old]: { deepseek: { 'deepseek-reasoner': cell(10_000, 1_000, 40) } } })
+  await writeFile(env.ledgerPath, `${JSON.stringify(seeded)}\n`)
+
+  const result = await env.module.methods['usage.recompute']({ mode: 'full' })
+  assert.equal(result.ok, true)
+  const written = JSON.parse(await readFile(env.ledgerPath, 'utf8'))
+  assert.ok(written.days[today] !== undefined, 'the rebuilt day is present')
+  assert.ok(written.days[old] !== undefined, 'a day no session covers is carried, not deleted')
+  assert.equal(written.days[old].deepseek?.['deepseek-reasoner']?.calls, 40)
+  assert.equal(result.carriedDays, 1)
 })

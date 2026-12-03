@@ -70,8 +70,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.29.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.29.2.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.29.3.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.29.3.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -80,7 +80,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.29.2
+dsh plugin --profile web add dsh-agent-control-center@0.29.3
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -90,7 +90,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.29.2
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.29.2","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.29.3","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -117,7 +117,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.29.2
+# → dsh-agent-control-center@0.29.3
 ```
 
 ---

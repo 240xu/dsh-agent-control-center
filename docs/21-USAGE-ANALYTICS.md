@@ -180,3 +180,20 @@ Copilot、Gemini Code Assist 等）；但**按模型的用量/账单报表**多�
 - 模型别名不合并（`deepseek-v4.1-flash` ≠ `deepseek/deepseek-v4.1-flash`）。
 - `calls` 只统计成功提交且带 usage 的消息；失败重试的 `assistant/attempt` 不计。
 - 多币种分别求和，单一币种才给总额。
+
+## 9. 数据准确性：口径与已知边界（0.29.3）
+
+| 维度 | 口径 | 现状 |
+| --- | --- | --- |
+| 供应商标识 | 事件里的 `request/context` / `request/header` / `model/selection` 提供 provider+model | 账本**按会话记住最后一次路由**（`routes`），重启后仍能归属；fork 会话从前缀继承 |
+| 缓存命中率 | `cacheRead / (uncachedInput + cacheRead + cacheWrite)`，四桶按宿主 `TokenUsageProjection` 互斥 | 真实数据约 98.9% |
+| 峰谷 | 每条事实按**事件时间**归窗；峰时价计峰段、谷段乘 `usageOffPeakRatio` | 新写入/重算覆盖的天为 100%；早于 0.24.1 且超出回放上限的天显示 `flat`（无法精确拆分） |
+| 成本 | 价格来源优先级：配置 > 本地 LiteLLM 表 > 宿主目录 > 内置 DeepSeek 价；非 DeepSeek 不加谷时折扣 | 每行带 `costMethod`（split / partial / flat） |
+| 重算 | `usage.recompute` 最多读 `usageReplaySessions` 个会话 | 覆盖不到的更早日期**保留不删**（`carriedDays`）；活动会话的尾部由实时 fold 补齐 |
+
+### 为什么要「按会话记住路由」
+
+插件只在 `session/event` 上看到事件。一次请求的 provider/model 来自请求头事件，而用量事件
+（`assistant/message`）不一定紧跟在它后面。进程重启时若某一轮正在进行，此刻只有用量事件、
+没有可学的路由事件 —— 早期版本会把它们记成 `unknown/unknown`，且游标已推进，回放无法纠正。
+现在账本自身保存 `routes[sessionId]`，实时 fold 优先用它。

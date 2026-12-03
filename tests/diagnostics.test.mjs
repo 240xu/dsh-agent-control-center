@@ -633,3 +633,32 @@ test('diagnostics: config lines only list what differs from the shipped defaults
   // A value still at its default must not be listed.
   assert.equal(section.includes('exposeDelete=false'), false)
 })
+
+test('diagnostics: a preset whose declared export does not exist says so', async (t) => {
+  // "never started" is what the host knows; the missing export is the cause, and
+  // the probe should name it instead of leaving the operator to guess.
+  const installDir = await makeTempHome(t)
+  const pkgDir = path.join(installDir, 'node_modules', '@deepseek-ai', 'dsh-tool-subagent-control')
+  await mkdir(pkgDir, { recursive: true })
+  await writeFile(path.join(pkgDir, 'package.json'), JSON.stringify({
+    name: '@deepseek-ai/dsh-tool-subagent-control',
+    exports: { '.': './lib/index.js', './locale/*.json': './locale/*.json' },
+  }))
+  const presets = {
+    defaultId: 'standard',
+    list: async () => [
+      { id: 'standard' },
+      { id: 'android-re', broken: 'tool-subagent-list-agents (@deepseek-ai/dsh-tool-subagent-control/list-agents): never started' },
+    ],
+  }
+  const { module } = await setup(t, { services: { agentPresets: presets }, withInstall: false })
+  // Point the install dir at the fixture so the probe resolves that package.
+  process.env.DSH_INSTALL_DIR = installDir
+  const report = await module.methods['diagnostics.run']({ refresh: true })
+  const item = itemOf(report, 'presets.roster')
+  assert.equal(item.status, 'warn')
+  const row = item.details.broken.find((entry) => entry.id === 'android-re')
+  assert.ok(row, JSON.stringify(item.details.broken))
+  assert.match(String(row.hint), /没有导出 \.\/list-agents/)
+  assert.match(String(row.hint), /\.\//, 'the hint lists what the version does provide')
+})

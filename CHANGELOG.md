@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.29.3 — 2026-12-04
+
+### Fixed
+
+- **Usage was mis attributed to `unknown/unknown` after every restart.** The live fold learned a
+  session's provider/model only from route events, and held that map in memory. A turn already in
+  flight when the process restarted had no such event to learn from, so its facts were recorded as
+  `unknown/unknown` and the advanced cursor stopped a replay from repairing them. On a real ledger
+  this hit 1017 calls on 2026-12-03, 1466 on 12-02 and 1348 on 12-01. The ledger now remembers each
+  session's last route (`routes`) and the live fold uses it, and a forked session inherits the route
+  recorded in the prefix it skips. Verified on the real ledger: 3 days with unknown rows → 0.
+- **A capped rebuild deleted history it never read.** `usage.recompute` rebuilt the ledger from
+  scratch but reads at most `usageReplaySessions` sessions, so every day those sessions did not cover
+  was silently dropped (33 days → 6 on a real deployment). Days older than the oldest fact the
+  rebuild actually saw are now carried over, and the result reports `carriedDays`.
+- **The preset warning said "never started" without the cause.** When a preset declares
+  `package/subpath` and the installed package's `exports` map has no such subpath, the probe now says
+  so and lists what the version does provide — the real cause of the `android-re` warning on this
+  deployment (`@deepseek-ai/dsh-tool-subagent-control/list-agents`).
+
+### Notes
+
+- 531 tests, `verify: ok`. Three of the new tests were confirmed to fail against the unfixed code.
+- Run `usage.recompute` while no long session is active: a live log is read as it exists at that
+  moment, so an in-flight turn's tail is folded live afterwards rather than rebuilt.
 ## 0.29.2 — 2026-12-03
 
 ### Fixed
