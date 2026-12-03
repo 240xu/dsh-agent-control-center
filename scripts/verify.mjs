@@ -185,10 +185,34 @@ if (await exists('package.json')) {
   if (!pkg.exports?.['./client']) problems.push('package.json: exports["./client"] missing')
 }
 
+await checkPageComponents()
 process.stdout.write(`modules: ${present.map((entry) => `${entry.id}:${entry.done ? 'ready' : 'incomplete'}`).join(' ')}\n`)
 for (const note of notes) process.stdout.write(`note: ${note}\n`)
 if (problems.length > 0) {
   for (const problem of problems) process.stderr.write(`ERROR ${problem}\n`)
   process.exit(1)
 }
+/**
+ * Page files share one closure with the kernel: `ACC`, `h` and `C` come from the
+ * bundle preamble. A component call must therefore go through `C` — a bare name
+ * resolves to nothing at runtime and renders a blank page instead of failing a
+ * gate. This caught `h(Disclosure, …)` after its local helper was removed.
+ */
+async function checkPageComponents() {
+  const dir = path.join(ROOT, 'src', 'client', 'pages')
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.js'))
+  const known = new Set(['h', 'ACC', 'C', 'String', 'Number', 'Math', 'Object', 'Array', 'Boolean', 'JSON', 'Date'])
+  for (const name of files) {
+    const text = await readFile(path.join(dir, name), 'utf8')
+    const declared = new Set()
+    for (const match of text.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)) declared.add(match[1])
+    for (const match of text.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=/g)) declared.add(match[1])
+    for (const match of text.matchAll(/(?:^|[^\w$.])h\(\s*([A-Z][A-Za-z0-9_$]*)\b/g)) {
+      const label = match[1]
+      if (declared.has(label) || known.has(label)) continue
+      problems.push(`src/client/pages/${name}: h(${label}, …) is not declared in this file and is not a bundle global; call C.${label} instead`)
+    }
+  }
+}
+
 process.stdout.write('verify: ok\n')

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.29.2 — 2026-12-03
+
+### Fixed
+
+- **The README could not be followed.** Installation showed a `<gui-port>` placeholder, the
+  卸载 line was buried in prose, the overview image link was malformed (missing its closing
+  parenthesis), and the usage/quota numbers quoted an old release. Both READMEs are rewritten
+  with the exact `dsh plugin` commands (install from npm, from a tarball, from a checkout,
+  pinned version, upgrade, uninstall, disable-without-removing, and `why` to verify), a real
+  endpoint example, and current figures.
+- **Screenshots were excluded from the npm tarball**, so every image on the registry page was
+  broken. `docs/assets` now ships, downscaled to 1200 px and palette-quantised (≈1.3 MB total).
+- **The instruction page rendered blank.** Its three tabs became one block plus a
+  `C.Disclosure`, but the call still used a bare `Disclosure` that no longer existed in the
+  file, so the page threw at render. `verify` now rejects any page calling a component name
+  that is neither declared locally nor a bundle global — the check was proven to fail on this
+  exact regression.
+- The 中断续跑 nav description still said “不会自动续跑”, which the 0.27.0 switch reversed.
+
+### Added
+
+- A feature tour, screenshot gallery, usage accounting table, configuration table, security
+  posture and troubleshooting list in both READMEs.
+
+527 tests, `verify: ok`.
 ## 0.29.1 — 2026-12-03
 
 ### Fixed

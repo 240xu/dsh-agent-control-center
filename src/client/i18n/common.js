@@ -20,7 +20,7 @@ ACC.addI18n({
     'nav.desc.usage': '按本地日聚合的 Token 与调用用量',
     'nav.desc.diagnostics': '宿主能力、权限与指令链的只读自检',
     'nav.desc.templates': '内置与用户模板的浏览、渲染与应用',
-    'nav.desc.recovery': '只读检测中断的会话；不会自动续跑',
+    'nav.desc.recovery': '重启后自动续跑：一个开关，按官方 retry 的方式接上中断的回合',
     'nav.empty': '还没有可用页面',
     'nav.emptyHint': '插件模块尚未就绪。打开「诊断」或查看宿主日志以确认原因。',
 
@@ -74,7 +74,7 @@ ACC.addI18n({
     'nav.desc.usage': 'Token and call usage aggregated by local day',
     'nav.desc.diagnostics': 'Read-only self-check of host capabilities, permissions and the instruction chain',
     'nav.desc.templates': 'Browse, render and apply built-in and user templates',
-    'nav.desc.recovery': 'Detects interrupted sessions read-only; never resumes automatically',
+    'nav.desc.recovery': 'Continue interrupted turns after a restart: one switch that resumes them the way an official retry does',
     'nav.empty': 'No pages available yet',
     'nav.emptyHint': 'Plugin modules are not ready. Open Diagnostics or check the host log for the reason.',
 

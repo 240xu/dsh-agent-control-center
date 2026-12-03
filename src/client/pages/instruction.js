@@ -608,7 +608,7 @@
         h(FilesView, { t }),
         // One disclosure replaces the two extra tabs: the rendered text and the
         // session comparison answer a follow-up question, not the first one.
-        h(Disclosure, {
+        h(C.Disclosure, {
           open: injected,
           label: t('instruction.injectedTitle'),
           hint: t('instruction.injectedHint'),
