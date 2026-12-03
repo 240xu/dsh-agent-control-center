@@ -48,3 +48,16 @@
 额度来源（`detectSource: 'model-provider-daemon'`），共用同一 daemon 的多个路由合并成一张卡并列出全部
 路由名；daemon 未运行时按「daemon 未运行」写进 `detection.skipped`，不猜测。
 
+## 5. OpenDesign 额度：三条云端 GET，一次授权
+
+| 用途 | 端点 | 凭据 |
+| --- | --- | --- |
+| 发起设备授权 | `POST /api/v1/cli/device-authorizations` `{cliVersion,host,profile}` | 无 |
+| 轮询结果 | `POST /api/v1/cli/device-authorizations/{deviceId}/token` `{deviceSecret}` | deviceSecret |
+| 当前工作区 | `GET /api/v1/workspaces/current` | `Bearer <controlKey>` |
+| 额度快照 | `GET /api/v1/workspaces/{id}/billing/snapshot` | 同上 |
+| 账户余额 | `GET /api/v1/wallet/balance` | 同上 |
+
+- `billing/snapshot` 返回 `plan`、`wallet.balanceUsd`、`designPlanWindows[{kind,resetsAt,remainingCredits,limitCredits}]`——**不需要本机实例**。
+- `coding-plan-usage` 那条用 control key 会 401（它是浏览器会话路线），插件不走。
+- `deviceSecret` 只保存在插件进程内（≤4 条、15 分钟），永不下发客户端、不写状态文档。

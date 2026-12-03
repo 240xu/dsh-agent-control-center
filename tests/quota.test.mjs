@@ -86,8 +86,8 @@ function clearEnv(env) {
 /* Catalog shape                                                              */
 /* -------------------------------------------------------------------------- */
 
-test('quota catalog: thirteen flavours, each with a source and a parser', () => {
-  assert.equal(QUOTA_FLAVORS.length, 16)
+test('quota catalog: every flavour carries a source and a parser', () => {
+  assert.equal(QUOTA_FLAVORS.length, 19)
   for (const flavor of QUOTA_FLAVORS) {
     const spec = CATALOG[flavor]
     assert.equal(typeof spec.label, 'string', `${flavor}: label`)
@@ -441,7 +441,7 @@ test('quota.list: without configured providers nothing is requested', async (t) 
   assert.match(listed.hint, /anthropic-oauth/)
   assert.deepEqual(server.calls, [])
   const catalog = await methods['quota.catalog']({})
-  assert.equal(catalog.flavors.length, 16)
+  assert.equal(catalog.flavors.length, 19)
 })
 
 test('quota.list: a disabled entry is skipped without becoming a problem', async (t) => {
@@ -1115,7 +1115,9 @@ test('quota: a configured OpenDesign route adopts the local daemon as its data s
     else process.env.OPEN_DESIGN_PORTAL = previousPortal
   })
   const llm = { listProviders: () => [{ id: 'opendesgin' }, { id: 'myopendesign' }] }
-  const ctx = fakeCtx({ services: { llm, credentials: { resolve: async () => ({ value: 'sk-test' }) } } })
+  // No control key: the daemon is the only source, and that is what this case pins.
+  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
+  const ctx = fakeCtx({ services: { llm, credentials } })
   const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
   const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
   await module.init()
@@ -1149,12 +1151,186 @@ test('quota: an OpenDesign route stays skipped when the daemon is down', async (
     else process.env.OPEN_DESIGN_PORTAL = previousPortal
   })
   const llm = { listProviders: () => [{ id: 'opendesgin' }] }
-  const ctx = fakeCtx({ services: { llm, credentials: { resolve: async () => ({ value: 'sk-test' }) } } })
+  // Neither credential exists, so both routes are unavailable.
+  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
+  const ctx = fakeCtx({ services: { llm, credentials } })
   const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
   const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
   const listed = await module.methods['quota.list']({ force: true })
   assert.equal(listed.providers.some((entry) => entry.flavor === 'opendesign-vela'), false)
+  assert.equal(listed.providers.some((entry) => entry.flavor === 'opendesign-vela-cloud'), false)
   const skip = listed.detection.skipped.find((entry) => entry.name === 'opendesgin')
   assert.ok(skip, JSON.stringify(listed.detection.skipped))
   assert.match(skip.reason, /daemon 未运行/)
+  assert.match(skip.reason, /VELA_CONTROL_KEY/)
+})
+
+/* OpenDesign: the control plane replaces the daemon, and the windows come with it. */
+
+test('quota: an OpenDesign control key reads the plan, wallet and windows from the control plane', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/workspaces/current': () => ({
+      body: {
+        workspaceId: 'w1',
+        workspaceName: 'acc',
+        role: 'owner',
+        memberStatus: 'active',
+        lifecycleState: 'active',
+      },
+    }),
+    '/api/v1/workspaces/w1/billing/snapshot': () => ({
+      body: {
+        schemaVersion: 1,
+        billingMode: 'shared',
+        memberCount: 1,
+        plan: { tier: 'go', interval: 'month' },
+        wallet: { balanceUsd: '1.0000' },
+        designPlanWindows: [
+          { kind: '5h', resetsAt: '2026-12-03T07:45:31.000Z', remainingCredits: '49998', limitCredits: '50000' },
+          { kind: '7d', resetsAt: '2026-12-06T03:45:31.000Z', remainingCredits: '4374', limitCredits: '150000' },
+        ],
+      },
+    }),
+  })
+  // A daemon that answers everything, to prove it is never asked.
+  const daemon = await startServer(t, { '/api/mcp/install-info': () => ({ body: { daemonUrl: 'http://elsewhere' } }) })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'od', flavor: 'opendesign-vela-cloud', baseUrl: server.base, apiKey: 'vela_ctrl_test' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'od')
+  assert.ok(provider, JSON.stringify(listed.providers.map((entry) => entry.id)))
+  assert.equal(provider.status, 'ok')
+  assert.equal(provider.plan, 'go')
+  assert.equal(provider.balance.amount, 1)
+  assert.equal(provider.balance.currency, 'USD')
+  assert.equal(provider.windows.length, 2, 'both allowance windows are mapped')
+  const five = provider.windows.find((window) => window.key === 'five_hour')
+  assert.equal(five.usedPercent, 0)
+  assert.equal(five.limit, 50000)
+  const week = provider.windows.find((window) => window.key === 'weekly')
+  // 1 - 4374/150000 = 97.084 % → the panel keeps one decimal.
+  assert.equal(week.usedPercent, 97.1)
+  assert.equal(week.windowSeconds, 7 * 24 * 3600)
+  // The daemon's install-info was never requested.
+  assert.deepEqual(daemon.calls.filter((call) => call.url.startsWith('/api/mcp')), [])
+  assert.equal(JSON.stringify(listed).includes('vela_ctrl_test'), false, 'the key never reaches the client')
+})
+
+test('quota: a pinned workspace skips the discovery call', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/workspaces/w2/billing/snapshot': () => ({
+      body: { plan: { tier: 'max' }, wallet: { balanceUsd: '0' }, designPlanWindows: [{ kind: '5h', remainingCredits: '10', limitCredits: '100' }] },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'od', flavor: 'opendesign-vela-cloud', baseUrl: server.base, apiKey: 'k', workspaceId: 'w2' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'od')
+  assert.equal(provider.status, 'ok')
+  assert.deepEqual(server.calls.map((call) => call.url), ['/api/v1/workspaces/w2/billing/snapshot'])
+})
+
+test('quota: control-plane failures keep their own classification', async (t) => {
+  for (const [status, expected] of [[401, 'unauthorized'], [403, 'forbidden'], [500, 'server']]) {
+    const server = await startServer(t, {
+      '/api/v1/workspaces/current': () => ({ status, body: { error: 'nope' } }),
+    })
+    const { methods } = await buildQuota(t, {
+      providers: [{ id: 'od', flavor: 'opendesign-vela-cloud', baseUrl: server.base, apiKey: 'k' }],
+    })
+    const listed = await methods['quota.list']({})
+    const provider = listed.providers.find((entry) => entry.id === 'od')
+    assert.notEqual(provider.status, 'ok', `${status} must not read as ok`)
+    if (expected === 'unauthorized' || expected === 'forbidden') {
+      assert.match(String(provider.status), /unauthenticated|forbidden/, `${status} → ${provider.status}`)
+    }
+  }
+})
+
+test('quota: a snapshot without windows or balance is a parse failure, not an empty success', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/workspaces/current': () => ({ body: { workspaceId: 'w1' } }),
+    '/api/v1/workspaces/w1/billing/snapshot': () => ({ body: { plan: { tier: 'go' } } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'od', flavor: 'opendesign-vela-cloud', baseUrl: server.base, apiKey: 'k' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'od')
+  assert.notEqual(provider.status, 'ok')
+  assert.match(String(provider.detail), /designPlanWindows|快照/)
+})
+
+/* ZenMux and LiteLLM: the two window sources taken from a documented contract. */
+
+test('quota: ZenMux maps its two quota blocks and its PAYG balance', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/management/subscription/detail': () => ({
+      body: {
+        success: true,
+        data: {
+          plan: { tier: 'pro', expires_at: '2026-12-30T00:00:00.000Z' },
+          account_status: 'healthy',
+          quota_5_hour: { usage_percentage: 0.25, max_flows: 100, used_flows: 25, remaining_flows: 75, resets_at: '2026-12-03T09:00:00.000Z' },
+          quota_7_day: { usage_percentage: 0.8, max_flows: 500, used_flows: 400, remaining_flows: 100, resets_at: '2026-12-08T00:00:00.000Z' },
+        },
+      },
+    }),
+    '/api/v1/management/payg/balance': () => ({ body: { data: { currency: 'usd', total_credits: 12.5 } } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'zm', flavor: 'zenmux', baseUrl: server.base, apiKey: 'mgmt' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'zm')
+  assert.equal(provider.status, 'ok')
+  assert.equal(provider.plan, 'pro', 'the tier is reported as the plan')
+  assert.equal(provider.windows.length, 2)
+  const five = provider.windows.find((window) => window.key === 'five_hour')
+  assert.equal(five.usedPercent, 25, 'the upstream fraction becomes a percentage')
+  assert.equal(five.windowSeconds, 5 * 3600)
+  const week = provider.windows.find((window) => window.key === 'weekly')
+  assert.equal(week.usedPercent, 80)
+  assert.equal(week.limit, 500)
+})
+
+test('quota: ZenMux rejects a response without success/data', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/management/subscription/detail': () => ({ body: { plan: { tier: 'pro' } } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'zm', flavor: 'zenmux', baseUrl: server.base, apiKey: 'mgmt' }],
+  })
+  const listed = await methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'zm')
+  assert.notEqual(provider.status, 'ok')
+  assert.match(String(provider.detail), /success/)
+})
+
+test('quota: LiteLLM shows a budget window and falls back to a spend figure', async (t) => {
+  const routes = {
+    '/key/info': () => ({ body: { info: { spend: 4.5, max_budget: 15, budget_reset_at: '2026-12-31T00:00:00.000Z', key_name: 'acc' } } }),
+  }
+  const withBudget = await startServer(t, routes)
+  const budgeted = await buildQuota(t, { providers: [{ id: 'll', flavor: 'litellm', baseUrl: withBudget.base, apiKey: 'sk-1' }] })
+  const listed = await budgeted.methods['quota.list']({})
+  const provider = listed.providers.find((entry) => entry.id === 'll')
+  assert.equal(provider.status, 'ok')
+  assert.equal(provider.plan, 'acc')
+  assert.equal(provider.windows.length, 1, 'a key with a budget gets one window')
+  assert.equal(provider.windows[0].used, 4.5)
+  assert.equal(provider.windows[0].limit, 15)
+  assert.equal(provider.windows[0].usedPercent, 30)
+  assert.equal(provider.balance.amount, 10.5, 'remaining budget')
+  assert.equal(provider.balance.label, 'Key 剩余预算')
+
+  const noBudget = await startServer(t, { '/key/info': () => ({ body: { info: { spend: 9.25, max_budget: 0 } } }) })
+  const spent = await buildQuota(t, { providers: [{ id: 'll', flavor: 'litellm', baseUrl: noBudget.base, apiKey: 'sk-2' }] })
+  const listedSpend = await spent.methods['quota.list']({})
+  const spentProvider = listedSpend.providers.find((entry) => entry.id === 'll')
+  assert.equal(spentProvider.windows.length, 0, 'no budget means no window')
+  assert.equal(spentProvider.balance.amount, 9.25)
+  assert.equal(spentProvider.balance.label, 'Key 已用（无预算上限）', 'spend is labelled as spend, never as balance')
 })

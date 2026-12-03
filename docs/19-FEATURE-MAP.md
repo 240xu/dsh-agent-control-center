@@ -36,7 +36,7 @@
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
-| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` | 16 家订阅额度与余额（默认离线） |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
 | `remote` (N) | `remote.summary` `remote.status` `remote.setToken` `remote.clearToken` `remote.zones` `remote.tunnels` `remote.preview` `remote.apply` `remote.connector` `remote.verify` | Cloudflare Tunnel 一键搭建（不启动进程） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
@@ -97,3 +97,23 @@
 3. Export 对超大会话会截断（预算内设计）。
 4. 设置页不能手动切换目标工作区（默认跟随最近会话）。
 5. 额度：Cursor / Perplexity / Mistral 需 cookie 或 SQLite；Kimi 编码 / Grok / Devin / Meta 字段未核实；本地日志类未做。
+
+## 额度来源：能做 / 不能做（0.29.0）
+
+**A. 插件可做（API key / Bearer / 设备授权）**
+
+| 来源 | 凭据 | 数据 |
+| --- | --- | --- |
+| OpenDesign（`opendesign-vela-cloud`） | `VELA_CONTROL_KEY`（设备授权一次） | 套餐、钱包余额、5h/7d 窗口 |
+| OpenDesign（`opendesign-vela`） | 无（本机 daemon） | 同上，daemon 在跑即可 |
+| ZenMux（`zenmux`） | `ZENMUX_MANAGEMENT_API_KEY` | 5h/7d 滚动窗口、PAYG 余额 |
+| LiteLLM 代理（`litellm`） | `LITELLM_API_KEY` | key 预算窗口 / 已用金额 |
+| 其余 15 家（claude / codex / gemini / copilot / opencode-go / minimax / zai / deepseek / moonshot / xai / mimo / openrouter / command-code / sub2api / new-api） | 各自声明 | 见 `lib/core/quota.js` 的 `CATALOG` |
+
+**B. 只能靠浏览器 cookie —— 插件不做**
+
+WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrains、Devin、Manus、Qwen Cloud，
+以及 OpenDesign 的 `coding-plan-usage` 端点（要 better-auth 会话 cookie）。
+
+理由：插件拿不到宿主浏览器 cookie；按 `AGENTS.md` §13，插件也不接管宿主的 cookie/凭据。
+这类供应商要显示额度，只能等宿主提供受控的 cookie 读取能力。

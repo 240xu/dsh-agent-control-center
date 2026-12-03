@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.29.0 — 2026-12-03
+
+### Added
+
+- **OpenDesign sign-in, run by the plugin itself.** The panel gains a 登录 Open Design button that runs
+  the official device-authorization protocol in-process: one browser jump to the approval page (the
+  six-digit code is shown next to it), then the plugin polls until the account is approved and stores
+  the `controlKey` through the host's credential service. No CLI, no OpenDesign instance, and the
+  `deviceSecret` never leaves the plugin process.
+- **Allowance windows without a local daemon.** With that key the plugin reads
+  `GET /api/v1/workspaces/current` and `GET /api/v1/workspaces/{id}/billing/snapshot` directly, which
+  returns the plan, the wallet balance and the 5-hour/weekly `designPlanWindows`. The daemon remains
+  the fallback when no key is stored.
+- **Two more window sources, taken from a documented contract**: `zenmux` (Management API: 5-hour and
+  weekly rolling quotas plus PAYG balance) and `litellm` (proxy `/key/info`: a key budget window when
+  `max_budget` is set, otherwise the spend figure labelled as spend, never as a balance).
+
+### Changed
+
+- The quota catalog now has 19 flavours, and the supported/unsupported split is written down in
+  `docs/19-FEATURE-MAP.md`: the providers that only answer with browser cookies (WorkBuddy, Cursor,
+  Windsurf, Kiro, Warp, Amp, Factory, Augment, JetBrains, Devin, Manus, Qwen Cloud, and OpenDesign's
+  `coding-plan-usage`) are listed as out of scope with the reason.
+
+### Notes
+
+- 527 tests, `verify: ok`. The cloud endpoints were verified against a live key on this machine;
+  ZenMux and LiteLLM are implemented from their published contracts and covered by fixtures, so their
+  first real read happens after install.
 ## 0.28.1 — 2026-12-03
 
 ### Fixed

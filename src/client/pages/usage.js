@@ -134,6 +134,131 @@
     )
   }
 
+  /**
+   * OpenDesign sign-in card: the device-authorization flow, run by this plugin
+   * instead of the OD CLI. One browser jump, then a poll; the key is stored by
+   * the host's credential service, never shown here.
+   * @param {{ t: Function, onDone: Function }} props
+   */
+  function OpenDesignSignIn(props) {
+    const t = props.t
+    const [nonce, setNonce] = ACC.useState(0)
+    const [ticket, setTicket] = ACC.useState(null)
+    const [busy, setBusy] = ACC.useState(false)
+    const [error, setError] = ACC.useState(null)
+    const [left, setLeft] = ACC.useState(0)
+    const status = ACC.useAsync((context) => ACC.api('quota.opendesign.status', {}, context), [nonce])
+
+    // Poll only while a ticket is open and the code still has time on it.
+    ACC.useEffect(() => {
+      if (ticket === null) return undefined
+      let alive = true
+      const timer = setInterval(() => {
+        if (!alive) return
+        ACC.api('quota.opendesign.poll', { deviceId: ticket.deviceId })
+          .then((answer) => {
+            if (!alive) return
+            if (answer?.state === 'authorized') {
+              setTicket(null)
+              setBusy(false)
+              setError(null)
+              setNonce((value) => value + 1)
+              if (typeof props.onDone === 'function') props.onDone()
+              return
+            }
+            setLeft(Number(answer?.expiresInSeconds ?? 0))
+          })
+          .catch((reason) => {
+            if (!alive) return
+            setTicket(null)
+            setBusy(false)
+            setError(reason)
+            setNonce((value) => value + 1)
+          })
+      }, Math.max(1, Number(ticket.intervalSeconds || 2)) * 1000)
+      return () => {
+        alive = false
+        clearInterval(timer)
+      }
+    }, [ticket])
+
+    const start = ACC.useCallback(() => {
+      setBusy(true)
+      setError(null)
+      ACC.api('quota.opendesign.start', {})
+        .then((answer) => {
+          setTicket({
+            deviceId: answer.deviceId,
+            userCode: String(answer.userCode || ''),
+            activationUrl: String(answer.activationUrl || ''),
+            intervalSeconds: Number(answer.intervalSeconds || 2),
+          })
+          setLeft(Number(answer.expiresInSeconds ?? 0))
+          // Opened inside the click's user gesture, so the browser allows it.
+          if (typeof window !== 'undefined' && typeof answer.activationUrl === 'string' && answer.activationUrl.length > 0) {
+            window.open(answer.activationUrl, '_blank', 'noopener,noreferrer')
+          }
+        })
+        .catch((reason) => setError(reason))
+        .finally(() => setBusy(false))
+    }, [])
+
+    const signOut = ACC.useCallback(() => {
+      setBusy(true)
+      ACC.api('quota.opendesign.signOut', {})
+        .then(() => {
+          setError(null)
+          setNonce((value) => value + 1)
+          if (typeof props.onDone === 'function') props.onDone()
+        })
+        .catch((reason) => setError(reason))
+        .finally(() => setBusy(false))
+    }, [])
+
+    if (status.status === 'loading') return null
+    if (status.status === 'error') return null
+    const state = status.data !== null && typeof status.data === 'object' ? status.data : {}
+    const signedIn = state.signedIn === true
+
+    return h(
+      C.Card,
+      { title: t('usage.odTitle'), subtitle: signedIn ? t('usage.odSignedInHint') : t('usage.odSignedOutHint') },
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        ticket === null
+          ? h(
+              'div',
+              { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+              signedIn
+                ? h(C.Badge, { tone: 'success' }, t('usage.odSignedIn'))
+                : h(C.Btn, { tone: 'primary', disabled: busy, onClick: start }, busy ? t('usage.odStarting') : t('usage.odSignIn')),
+              signedIn ? h(C.Btn, { tone: 'ghost', disabled: busy, onClick: signOut }, t('usage.odSignOut')) : null,
+            )
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+              h(C.Notice, { tone: 'info' }, t('usage.odAwaitingOpen')),
+              h(
+                'div',
+                { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+                h('strong', { className: 'acc-mono', style: { fontSize: '14px', letterSpacing: '.08em' } }, ticket.userCode),
+                h(C.Btn, {
+                  tone: 'ghost',
+                  onClick: () => {
+                    if (typeof window !== 'undefined') window.open(ticket.activationUrl, '_blank', 'noopener,noreferrer')
+                  },
+                }, t('usage.odReopen')),
+                h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odCountdown', { seconds: String(Math.max(0, left)) })),
+              ),
+              h('span', { className: 'acc-mono', style: { fontSize: '11px', color: TOKENS.weak, wordBreak: 'break-all' } }, ticket.activationUrl),
+            ),
+        error !== null ? h(C.ErrorBox, { error, label: t('usage.odFailed') }) : null,
+        h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odScopeNote')),
+      ),
+    )
+  }
+
   /** Subscription windows reported by the configured provider(s). */
   function QuotaBlock(props) {
     const t = props.t
@@ -930,7 +1055,8 @@
     const [switching, setSwitching] = useState(false)
     const [openCaliber, setOpenCaliber] = useState(false)
     const [toggleError, setToggleError] = useState(null)
-    const quotaNonce = 0
+    // Bumped after an OpenDesign sign-in or sign-out so the quota block re-reads.
+    const [quotaNonce, setQuotaNonce] = useState(0)
     const state = useOverview({ date, enabled: true })
     const data = state.status === 'ready' ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
@@ -1120,6 +1246,7 @@
             h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
+      h(OpenDesignSignIn, { t, onDone: () => setQuotaNonce((value) => value + 1) }),
       h(QuotaBlock, { t, nonce: quotaNonce }),
       empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(ProviderModelBlock, { t }),
