@@ -142,6 +142,9 @@
    */
   function OpenDesignSignIn(props) {
     const t = props.t
+    // A deployment that never configured OpenDesign gets no card until the user
+    // signs in; once a key is stored the card stays so it can be signed out.
+    const relevant = props.relevant === true
     const [nonce, setNonce] = ACC.useState(0)
     const [ticket, setTicket] = ACC.useState(null)
     const [busy, setBusy] = ACC.useState(false)
@@ -187,6 +190,10 @@
       setError(null)
       ACC.api('quota.opendesign.start', {})
         .then((answer) => {
+          // Polling needs the device id; a response without one is a bug, not a reason to retry blind.
+          if (typeof answer?.deviceId !== 'string' || answer.deviceId.length === 0) {
+            throw new Error(t('usage.odStartIncomplete'))
+          }
           setTicket({
             deviceId: answer.deviceId,
             userCode: String(answer.userCode || ''),
@@ -219,10 +226,21 @@
     if (status.status === 'error') return null
     const state = status.data !== null && typeof status.data === 'object' ? status.data : {}
     const signedIn = state.signedIn === true
+    if (!signedIn && !relevant) return null
 
     return h(
-      C.Card,
-      { title: t('usage.odTitle'), subtitle: signedIn ? t('usage.odSignedInHint') : t('usage.odSignedOutHint') },
+      'div',
+      {
+        style: {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+          paddingTop: '10px',
+          borderTop: `1px solid ${TOKENS.border}`,
+        },
+      },
+      h('strong', { style: { fontSize: '13px', color: TOKENS.text } }, t('usage.odTitle')),
+      h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, signedIn ? t('usage.odSignedInHint') : t('usage.odSignedOutHint')),
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
@@ -251,7 +269,24 @@
                 }, t('usage.odReopen')),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odCountdown', { seconds: String(Math.max(0, left)) })),
               ),
-              h('span', { className: 'acc-mono', style: { fontSize: '11px', color: TOKENS.weak, wordBreak: 'break-all' } }, ticket.activationUrl),
+              // The full URL matters when the popup was blocked, so it wraps instead of clipping.
+              h(
+                'div',
+                {
+                  className: 'acc-mono',
+                  title: ticket.activationUrl,
+                  style: {
+                    display: 'block',
+                    width: '100%',
+                    fontSize: '11px',
+                    color: TOKENS.weak,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-all',
+                    lineHeight: '16px',
+                  },
+                },
+                ticket.activationUrl,
+              ),
             ),
         error !== null ? h(C.ErrorBox, { error, label: t('usage.odFailed') }) : null,
         h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odScopeNote')),
@@ -328,6 +363,15 @@
                     ? h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, provider.notes.join('；'))
                     : null,
                 )),
+                h(OpenDesignSignIn, {
+                  t,
+                  relevant: (() => {
+                    const skipped = Array.isArray(data.detection?.skipped) ? data.detection.skipped : []
+                    if (skipped.some((entry) => /OpenDesign|VELA_CONTROL_KEY/.test(String(entry.reason ?? '')))) return true
+                    return data.providers.some((entry) => String(entry.flavor ?? '').startsWith('opendesign'))
+                  })(),
+                  onDone: props.onSignedIn,
+                }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
                 data.detection && data.detection.enabled === true
                   ? detectionLine(data.detection, t)
@@ -1246,8 +1290,7 @@
             h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
           ),
 
-      h(OpenDesignSignIn, { t, onDone: () => setQuotaNonce((value) => value + 1) }),
-      h(QuotaBlock, { t, nonce: quotaNonce }),
+      h(QuotaBlock, { t, nonce: quotaNonce, onSignedIn: () => setQuotaNonce((value) => value + 1) }),
       empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
       empty ? null : h(ProviderModelBlock, { t }),
       empty ? null : h(DayTable, { day, t }),

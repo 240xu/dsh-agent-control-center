@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.29.1 — 2026-12-03
+
+### Fixed
+
+- **The sign-in card could not start a flow.** `quota.opendesign.start` withheld `deviceId` along with the
+  secret, but the client needs it to poll, so every "登录 Open Design" click failed with
+  `缺少参数：deviceId`. `deviceId` now travels with the response (it is already part of the activation
+  URL); only `deviceSecret` stays inside the plugin process.
+- The sign-in section now lives inside the 订阅额度窗口 card instead of being a separate card above it, and
+  it only appears when OpenDesign is part of the deployment (an OpenDesign provider, a skip naming it, or a
+  stored key), so a profile without OpenDesign is not offered a login it does not need.
+- The activation URL wraps instead of clipping, because it has to be copyable when the popup is blocked.
+- The heading reads `OpenDesign 账户`, which fits both the signed-out and signed-in states.
+
+### Notes
+
+Verified in a browser against an isolated instance: signed-out (button), awaiting (code + countdown +
+wrapped URL), and signed-in (green 已登录, 退出登录, and the cloud card replacing the daemon one).
+527 tests, `verify: ok`.
 ## 0.29.0 — 2026-12-03
 
 ### Added

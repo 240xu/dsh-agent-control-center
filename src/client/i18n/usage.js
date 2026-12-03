@@ -1,6 +1,7 @@
 ACC.addI18n({
   zh: {
-    'usage.odTitle': 'OpenDesign 登录',
+    'usage.odStartIncomplete': '登录应答不完整（缺少 deviceId），请重试',
+    'usage.odTitle': 'OpenDesign 账户',
     'usage.odSignedOutHint': '用官方设备授权登录一次；插件不读你本机的 OpenDesign 配置',
     'usage.odSignedInHint': '已保存 control key；额度由 Vela 控制面直接读取，不需要本机实例',
     'usage.odSignIn': '登录 Open Design',
@@ -233,7 +234,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
-    'usage.odTitle': 'OpenDesign sign-in',
+    'usage.odStartIncomplete': 'The sign-in answer was incomplete (no deviceId); please retry',
+    'usage.odTitle': 'OpenDesign account',
     'usage.odSignedOutHint': 'Sign in once with the official device authorization; the plugin never reads your local OpenDesign config',
     'usage.odSignedInHint': 'Control key stored; the allowance is read from the Vela control plane, no local instance needed',
     'usage.odSignIn': 'Sign in to Open Design',
