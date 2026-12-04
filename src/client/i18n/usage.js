@@ -1,5 +1,6 @@
 ACC.addI18n({
   zh: {
+    'usage.quotaBalanceExpires': '{at} 到期，未用完不结转',
     'usage.advancedTitle': '高级设置',
     'usage.advancedSummary': '端口来自{portal} · 上限来自{limit}',
     'usage.endpointFromConfig': '配置',
@@ -256,6 +257,7 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.quotaBalanceExpires': 'expires {at}; unused credit does not roll over',
     'usage.advancedTitle': 'Advanced',
     'usage.advancedSummary': 'portal from {portal} · limit from {limit}',
     'usage.endpointFromConfig': 'config',

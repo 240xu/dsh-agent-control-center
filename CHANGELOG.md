@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.30.2 — 2026-12-04
+
+### Fixed
+
+- **`Vela 账户余额 $1` read like money the user had paid.** It is not: the control plane's
+  `walletBreakdown[0].kind` is `plan_grant`, and its `expiresAt` equals the plan period end
+  (`2026-12-29`), so it is the `go` plan's monthly grant that lapses unused. The label now
+  follows the breakdown (`套餐赠送额度` / `充值余额` / `Vela 账户余额`) and the period end is
+  shown under the amount. Both facts came from the live endpoints
+  (`/api/v1/wallet/balance`, `/api/v1/workspaces/{id}/billing/snapshot`), not from a guess.
+
+538 tests, `verify: ok`.
 ## 0.30.1 — 2026-12-04
 
 ### Fixed

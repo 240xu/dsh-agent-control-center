@@ -500,9 +500,22 @@
                         provider.balance
                           ? h(
                               'div',
-                              { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } },
-                              h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, String(provider.balance.label || t('usage.quotaBalance'))),
-                              h('strong', { style: { fontSize: '15px', color: TOKENS.text } }, amountText(provider.balance, t)),
+                              { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                              h(
+                                'div',
+                                { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } },
+                                h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, String(provider.balance.label || t('usage.quotaBalance'))),
+                                h('strong', { style: { fontSize: '15px', color: TOKENS.text } }, amountText(provider.balance, t)),
+                              ),
+                              // A grant balance lapses at the period end; without the
+                              // date the number looks like money the user paid.
+                              typeof provider.balance.expiresAt === 'number' && provider.balance.expiresAt > 0
+                                ? h(
+                                    'span',
+                                    { style: { fontSize: '11px', color: TOKENS.faint, textAlign: 'right' } },
+                                    t('usage.quotaBalanceExpires', { at: ACC.l10n.dateTime(provider.balance.expiresAt * 1000, t) }),
+                                  )
+                                : null,
                             )
                           : null,
                         ...provider.windows.map((window, index) => h(QuotaWindow, { key: `${provider.id}-${index}`, window, t })),

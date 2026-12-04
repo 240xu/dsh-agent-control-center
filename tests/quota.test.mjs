@@ -1184,7 +1184,8 @@ test('quota: an OpenDesign control key reads the plan, wallet and windows from t
         billingMode: 'shared',
         memberCount: 1,
         plan: { tier: 'go', interval: 'month' },
-        wallet: { balanceUsd: '1.0000' },
+        wallet: { balanceUsd: '1.0000', expiresAt: '2026-12-29T03:45:31.000Z' },
+        walletBreakdown: [{ kind: 'plan_grant', amountUsd: '1.0000', expiresAt: '2026-12-29T03:45:31.000Z', restriction: null }],
         designPlanWindows: [
           { kind: '5h', resetsAt: '2026-12-03T07:45:31.000Z', remainingCredits: '49998', limitCredits: '50000' },
           { kind: '7d', resetsAt: '2026-12-06T03:45:31.000Z', remainingCredits: '4374', limitCredits: '150000' },
@@ -1204,6 +1205,10 @@ test('quota: an OpenDesign control key reads the plan, wallet and windows from t
   assert.equal(provider.plan, 'go')
   assert.equal(provider.balance.amount, 1)
   assert.equal(provider.balance.currency, 'USD')
+  // A `plan_grant` is not a paid top-up: the label says so, and the period end
+  // travels with it instead of being dropped.
+  assert.equal(provider.balance.label, '套餐赠送额度')
+  assert.equal(provider.balance.expiresAt, Math.round(Date.parse('2026-12-29T03:45:31.000Z') / 1000))
   assert.equal(provider.windows.length, 2, 'both allowance windows are mapped')
   const five = provider.windows.find((window) => window.key === 'five_hour')
   assert.equal(five.usedPercent, 0)
