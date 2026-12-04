@@ -17,7 +17,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.30.2'
+export const VERSION = '0.31.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -62,7 +62,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'overview', load: () => import('./lib/modules/h-overview.js') },
   { id: 'recovery', load: () => import('./lib/modules/i-recovery.js') },
   { id: 'instruction', load: () => import('./lib/modules/j-instruction.js') },
-  { id: 'export', load: () => import('./lib/modules/k-export.js') },
+  { id: 'workspace', load: () => import('./lib/modules/k-workspace.js') },
   { id: 'health', load: () => import('./lib/modules/l-health.js') },
   { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
   { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
@@ -191,6 +191,18 @@ export function apply(ctx, rawConfig) {
           }
         }
         return registry.dispatch(method, params, context)
+      },
+      // Streams a finished workspace package; the module owns the file and the
+      // HTTP layer only decides who may ask for it.
+      download: async (request, response, url) => {
+        const owner = registry.get('workspace')?.module
+        if (owner === undefined || typeof owner.download !== 'function') {
+          response.statusCode = 503
+          response.setHeader('content-type', 'text/plain; charset=utf-8')
+          response.end('workspace module unavailable')
+          return
+        }
+        await owner.download(request, response, url)
       },
       health: async () => ({
         version: VERSION,

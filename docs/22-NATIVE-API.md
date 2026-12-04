@@ -24,7 +24,7 @@
 | 账本聚合 | `lib/core/usage-ledger.js` | 宿主的 token meter 是**单次请求计量**，没有「按天 / 供应商 / 模型 + 峰谷分桶」的窗口视图 |
 | 价格表 | `lib/core/price-table.js` | 宿主没有定价服务；价格来源（配置 / 本地 LiteLLM 表 / 内置官方价）是插件配置面的一部分 |
 | 额度探测 | `lib/core/quota*.js` | 宿主的 `llm` 只管路由与模型元数据，不暴露供应商的订阅窗口 / 余额接口 |
-| 导出 / 诊断报告 | `lib/modules/k-export.js`、`f-diagnostics.js` | 宿主没有对应的产物格式 |
+| 工作区打包 / 诊断报告 | `lib/modules/k-workspace.js`、`f-diagnostics.js` | 宿主 `/export` 只导出**当前会话日志**（ZIP + Markdown），不打包工作区文件；诊断报告宿主也没有产物格式 |
 
 ## 3. 待评估（有宿主服务，但改造代价大于收益）
 

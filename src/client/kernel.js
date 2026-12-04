@@ -14,6 +14,7 @@ const ACC = {
   /** transport prefixes (document-relative, subpath-safe) */
   apiPath: '__agent-control-center/api',
   healthPath: '__agent-control-center/health',
+  packPath: '__agent-control-center/pack',
   pages: [],
   i18n: { zh: Object.create(null), en: Object.create(null) },
 }
@@ -272,6 +273,12 @@ const ACC_ICONS = {
     ['path', { d: 'M3.9 1.9h4.85L12.1 5.25v8.85H3.9z' }],
     ['path', { d: 'M8.6 2.1v3.4h3.4' }],
     ['path', { d: 'M5.9 7.5h4.2M5.9 10h4.2' }],
+  ],
+  // A box with a lid: the workspace package page.
+  package: [
+    ['path', { d: 'M2.6 5.4 8 2.6l5.4 2.8v5.2L8 13.4 2.6 10.6z' }],
+    ['path', { d: 'M2.6 5.4 8 8.2l5.4-2.8' }],
+    ['path', { d: 'M8 8.2v5.2' }],
   ],
   download: [
     ['path', { d: 'M8 2.2v7.1' }],

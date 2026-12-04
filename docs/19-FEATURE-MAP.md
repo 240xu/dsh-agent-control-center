@@ -142,3 +142,23 @@ WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrain
 | --- | --- | --- |
 | `usageMaxLogBytes` | 128 MiB | 自动回放单会话日志上限；超过的会话不参与统计并在页面列出 |
 | `state.settings.limits.maxLogBytes` | — | 页面「高级设置」里的按部署覆盖（优先于配置） |
+
+## 工作区打包（0.31.0）
+
+| 方法 | 作用 |
+| --- | --- |
+| `workspace.summary` | 概览页用：已知工作区数、最近一个、上次打包结果 |
+| `workspace.pack.info` | 观察到的真实工作区根目录（来自会话 header 的 `cwd`）+ 忽略清单 + 上限 |
+| `workspace.pack.scan` | 只读预演：会打进多少文件/字节，跳过哪些（不读文件内容） |
+| `workspace.pack.start` / `status` / `cancel` | 后台打包，同一时刻只允许一个 |
+| `workspace.pack.setIgnore` | 把忽略清单写进插件自有设置，扫描与打包共用 |
+
+- 归档由 `lib/core/zip.js` 在**进程内**生成（插件不起子进程），`unzip -t` 校验通过；
+- 走宿主 `fs` 服务（`resolve`/`listDir`/`readBytes`），不绕过沙箱，也不跟随符号链接；
+- 上限：单文件 32 MiB、总量 256 MiB、5000 个文件、深度 24；超出的条目逐个计数并显示；
+- 下载走 `GET /__agent-control-center/pack?token=…`，与 `/api` 共用宿主的准入与插件的 browser-auth 校验。
+
+### 为什么不做「导出会话」
+
+宿主自带 `@deepseek-ai/dsh-session-log-export`（`/export` 命令：当前会话 → ZIP，并可复制 Markdown）。
+插件原来那页是重复实现，已删除，把位置让给宿主没有的能力：打包工作区文件。

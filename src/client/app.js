@@ -576,6 +576,7 @@ const ACC_PAGE_ICONS = {
   templates: 'templates',
   recovery: 'recovery',
   remote: 'remote',
+  workspace: 'package',
 }
 
 /** Fallback one-line descriptions when a page registers no `descriptionKey`. */

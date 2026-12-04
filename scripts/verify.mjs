@@ -114,7 +114,7 @@ const MODULES = [
   ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
   ['recovery', 'lib/modules/i-recovery.js', 'src/client/pages/recovery.js', 'src/client/i18n/recovery.js', 'tests/recovery.test.mjs'],
   ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/instruction.js', 'src/client/i18n/instruction.js', 'tests/instruction.test.mjs'],
-  ['export', 'lib/modules/k-export.js', 'src/client/pages/export.js', 'src/client/i18n/export.js', 'tests/export.test.mjs'],
+  ['workspace', 'lib/modules/k-workspace.js', 'src/client/pages/workspace.js', 'src/client/i18n/workspace.js', 'tests/workspace.test.mjs'],
   ['health', 'lib/modules/l-health.js', 'src/client/pages/health.js', 'src/client/i18n/health.js', 'tests/health-check.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
   ['remote', 'lib/modules/n-remote.js', 'src/client/pages/remote.js', 'src/client/i18n/remote.js', 'tests/remote.test.mjs'],

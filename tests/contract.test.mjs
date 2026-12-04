@@ -27,7 +27,7 @@ import createTemplates from '../lib/modules/g-templates.js'
 import createOverview from '../lib/modules/h-overview.js'
 import createRecovery from '../lib/modules/i-recovery.js'
 import createInstruction from '../lib/modules/j-instruction.js'
-import createExport from '../lib/modules/k-export.js'
+import createWorkspace from '../lib/modules/k-workspace.js'
 import createHealth from '../lib/modules/l-health.js'
 import createQuota from '../lib/modules/m-quota.js'
 import createRemote from '../lib/modules/n-remote.js'
@@ -45,17 +45,17 @@ const MODULES = [
   ['templates', createTemplates, '../lib/modules/g-templates.js'],
   ['recovery', createRecovery, '../lib/modules/i-recovery.js'],
   ['instruction', createInstruction, '../lib/modules/j-instruction.js'],
-  ['export', createExport, '../lib/modules/k-export.js'],
+  ['workspace', createWorkspace, '../lib/modules/k-workspace.js'],
   ['health', createHealth, '../lib/modules/l-health.js'],
   ['quota', createQuota, '../lib/modules/m-quota.js'],
   ['remote', createRemote, '../lib/modules/n-remote.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'export', 'health', 'quota', 'remote']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'workspace', 'health', 'quota', 'remote']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'recovery', 'export']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'recovery']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -69,7 +69,7 @@ const EMPTY_STATES = {
   templates: 'FULL',
   recovery: 'BLOCKED',
   instruction: 'BLOCKED',
-  export: 'BLOCKED',
+  workspace: 'BLOCKED',
   health: 'FULL',
   remote: 'FULL',
 }
@@ -86,7 +86,7 @@ const FULL_STATES = {
   templates: 'FULL',
   recovery: 'PARTIAL',
   instruction: 'FULL',
-  export: 'FULL',
+  workspace: 'FULL',
   health: 'FULL',
   remote: 'FULL',
 }
@@ -98,6 +98,9 @@ function fullServices() {
   const fs = {
     readText: async () => '',
     writeText: async () => {},
+    resolve: async (value) => ({ path: value }),
+    listDir: async () => [],
+    readBytes: async () => new Uint8Array(0),
     stat: async () => ({ size: 0, mtimeMs: 0, version: 1 }),
     listDir: async () => [],
     resolve: (candidate) => candidate,
@@ -298,7 +301,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 85, 90, 110],
+    [10, 20, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 85, 90],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)

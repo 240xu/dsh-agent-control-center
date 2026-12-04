@@ -57,8 +57,9 @@
   不同的项、密钥自动脱敏——复制就能粘给任意 AI 要第二意见。
 - 中断续跑只有一个开关：引擎仍保留三条官方续跑路径、次数/冷却/陈旧/超时预算与审计流水，
   页面只呈现你要做的那个决定。
-- 会话：列表、搜索、按工作区分组、批量归档、可展开的活动统计与继承关系；只读导出
-  Markdown/JSON（有字节预算）。
+- 会话：列表、搜索、按工作区分组、批量归档、可展开的活动统计与继承关系。
+- **工作区打包**：先扫描，看清会装进什么、跳过什么，再在进程内打成一个 ZIP 下载。
+  会话日志导出用宿主自带的 `/export`；这一页补的是它不做的部分——工作区文件。
 - 插件健康：清单、设置命名空间（密钥已脱敏）、`settings.section` id 冲突、活的兼容判定。
 
 ---
@@ -72,8 +73,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.30.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.30.2.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.31.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.31.0.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -82,7 +83,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.30.2
+dsh plugin --profile web add dsh-agent-control-center@0.31.0
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -92,7 +93,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.30.2
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.30.2","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.31.0","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -119,7 +120,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.30.2
+# → dsh-agent-control-center@0.31.0
 ```
 
 ---

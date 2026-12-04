@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.31.0 — 2026-12-04
+
+### Changed
+
+- **The 会话导出 page is gone.** The host already ships
+  `@deepseek-ai/dsh-session-log-export` (`/export`: the current session as a ZIP, plus Markdown
+  copy), so that page was a second implementation of a first-class feature.
+
+### Added
+
+- **工作区打包** replaces it: pick a workspace (roots come from session headers, so the list is
+  observed rather than guessed), scan to see exactly how many files and bytes would go in and
+  what is skipped, then build one ZIP and download it.
+  - The archive is written **in process** (`lib/core/zip.js`) — the plugin still spawns no
+    subprocess — and `unzip -t` accepts it.
+  - The walk goes through the host `fs` service (`resolve`/`listDir`/`readBytes`), so the sandbox
+    applies and symlinks are never followed.
+  - Limits are stated and reported per reason: 32 MiB per file, 256 MiB total, 5000 files, depth
+    24. Nothing is dropped silently.
+  - Download is `GET /__agent-control-center/pack?token=…`, which shares the host's admission
+    and the plugin's browser-auth check with `/api`.
+
+### Fixed
+
+- The page icon set had no `package` glyph, so a page could register an icon name that silently
+  rendered as a dot; the icon exists now.
+
+535 tests (8 new for this module), `verify: ok`.
 ## 0.30.2 — 2026-12-04
 
 ### Fixed
