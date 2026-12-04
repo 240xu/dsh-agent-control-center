@@ -87,7 +87,7 @@ function clearEnv(env) {
 /* -------------------------------------------------------------------------- */
 
 test('quota catalog: every flavour carries a source and a parser', () => {
-  assert.equal(QUOTA_FLAVORS.length, 19)
+  assert.equal(QUOTA_FLAVORS.length, 18)
   for (const flavor of QUOTA_FLAVORS) {
     const spec = CATALOG[flavor]
     assert.equal(typeof spec.label, 'string', `${flavor}: label`)
@@ -441,7 +441,7 @@ test('quota.list: without configured providers nothing is requested', async (t) 
   assert.match(listed.hint, /anthropic-oauth/)
   assert.deepEqual(server.calls, [])
   const catalog = await methods['quota.catalog']({})
-  assert.equal(catalog.flavors.length, 19)
+  assert.equal(catalog.flavors.length, 18)
 })
 
 test('quota.list: a disabled entry is skipped without becoming a problem', async (t) => {
@@ -643,62 +643,6 @@ test('quota transport: an https endpoint through a CONNECT proxy reaches the ser
   assert.deepEqual(connectLines, [`127.0.0.1:${tlsPort}`])
 })
 
-test('quota.list: OpenDesign reads its daemon and maps design-plan windows', async (t) => {
-  const daemon = await startServer(t, {
-    '/api/integrations/vela/status': () => ({
-      body: { loggedIn: true, profile: 'prod', account: { plan: 'go', balanceUsd: '1.0000' } },
-    }),
-    '/api/workspace/directory': () => ({ body: { items: [{ isDefault: true, workspaceId: 'ws-1' }], activeWorkspaceId: 'ws-1' } }),
-    '/api/workspace/billing?scope=workspace&workspaceId=ws-1': () => ({
-      body: {
-        summary: { membershipTier: 'go', totalAvailableCredits: 10000, balanceUsd: '1.0000', subscriptionStatus: 'active' },
-        workspaceSnapshot: {
-          designPlanWindows: [
-            { kind: '5h', windowStart: '2026-11-30T04:45:31.000Z', resetsAt: '2026-11-30T09:45:31.000Z', remainingCredits: '37520', limitCredits: '50000' },
-            { kind: '7d', windowStart: '2026-11-29T03:45:31.000Z', resetsAt: '2026-12-06T03:45:31.000Z', remainingCredits: '48153', limitCredits: '150000' },
-          ],
-        },
-      },
-    }),
-  })
-  // The portal advertises the daemon; a single base URL is all the config needs.
-  const portal = await startServer(t, {
-    '/api/mcp/install-info': () => ({ body: { daemonUrl: daemon.base } }),
-  })
-  const { methods } = await buildQuota(t, {
-    providers: [{ id: 'od', flavor: 'opendesign-vela', baseUrl: portal.base }],
-  })
-  const listed = await methods['quota.list']({})
-  const provider = listed.providers[0]
-  assert.equal(provider.status, 'ok', provider.detail)
-  assert.equal(provider.plan, 'go')
-  assert.deepEqual(provider.windows.map((window) => window.key), ['five_hour', 'weekly'])
-  assert.equal(provider.windows[0].usedPercent, 25)
-  assert.equal(provider.windows[1].usedPercent, 67.9)
-  assert.equal(provider.balance.amount, 1)
-  assert.equal(provider.balance.currency, 'USD')
-  // No credential, and none invented: nothing is sent as Authorization.
-  for (const call of [...daemon.calls, ...portal.calls]) {
-    assert.equal(call.headers.authorization, undefined, 'the local daemon needs no token')
-  }
-  assert.equal(listed.ok, 1)
-})
-
-test('quota.list: OpenDesign reports a signed-out daemon as unauthenticated', async (t) => {
-  const daemon = await startServer(t, {
-    '/api/integrations/vela/status': () => ({ body: { loggedIn: false, account: null } }),
-    '/api/workspace/directory': () => ({ body: { activeWorkspaceId: 'ws-1' } }),
-    '/api/workspace/billing?scope=workspace&workspaceId=ws-1': () => ({ body: { summary: {}, workspaceSnapshot: null } }),
-  })
-  const portal = await startServer(t, { '/api/mcp/install-info': () => ({ body: { daemonUrl: daemon.base } }) })
-  const { methods } = await buildQuota(t, {
-    providers: [{ id: 'od', flavor: 'opendesign-vela', baseUrl: portal.base }],
-  })
-  const provider = (await methods['quota.list']({})).providers[0]
-  assert.equal(provider.status, 'unauthenticated')
-  assert.match(provider.detail, /未登录 Vela/)
-})
-
 test('quota.list: Sub2API returns wallet, key quota and rolling windows in one request', async (t) => {
   const server = await startServer(t, {
     '/v1/usage': () => ({
@@ -822,8 +766,9 @@ test('quota detect: composition providers are classified by host and reference',
   assert.equal(classifyProvider(parsed[0]).flavor, 'opencode-go')
   assert.equal(classifyProvider(parsed[1]).flavor, 'zai-coding-plan', 'the reference decides when the endpoint is default')
   assert.equal(classifyProvider(parsed[2]).flavor, 'deepseek')
-  // The AMR gateway is daemon-backed, not a bare skip: the daemon is its quota source.
-  assert.equal(classifyProvider(parsed[3]).daemonFlavor, 'opendesign-vela')
+  // The AMR gateway maps to the control-plane flavour: the device-authorization
+  // flow stores the key that reads it, and no local instance is involved.
+  assert.equal(classifyProvider(parsed[3]).flavor, 'opendesign-vela-cloud')
   assert.match(classifyProvider(parsed[4]).unknown, /未识别的端点/)
 })
 
@@ -1085,88 +1030,6 @@ test('quota detect: local logins stay out unless the operator opts in', async (t
   assert.ok(on.providers.some((entry) => entry.id === 'auto-github-copilot'), JSON.stringify(on.providers.map((entry) => entry.id)))
 })
 
-test('quota: a configured OpenDesign route adopts the local daemon as its data source', async (t) => {
-  // The AMR gateway answers /v1/models only; its quota lives in the local
-  // daemon. Several routes sharing that daemon produce one card, and the daemon
-  // is adopted *because* a provider is configured — not because a port listens.
-  const daemon = await startServer(t, {
-    '/api/mcp/install-info': () => ({ body: { ok: true, version: 'test' } }),
-    '/api/quota': () => ({ body: { currency: 'USD', amount: 12.5 } }),
-  })
-  const home = await makeTempHome(t)
-  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
-  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
-    '      providers:',
-    '        opendesgin:',
-    '          apiKeyEnv: OPENDESGIN_API_KEY',
-    '          baseURL: https://amr-link.open-design.ai/v1',
-    '        myopendesign:',
-    '          apiKeyEnv: MYOPENDESIGN_API_KEY',
-    '          baseURL: https://amr-link.open-design.ai/v1',
-  ].join('\n'))
-  const previousHome = process.env.DSH_HOME
-  const previousPortal = process.env.OPEN_DESIGN_PORTAL
-  process.env.DSH_HOME = home
-  process.env.OPEN_DESIGN_PORTAL = daemon.base
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
-    else process.env.OPEN_DESIGN_PORTAL = previousPortal
-  })
-  const llm = { listProviders: () => [{ id: 'opendesgin' }, { id: 'myopendesign' }] }
-  // No control key: the daemon is the only source, and that is what this case pins.
-  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
-  const ctx = fakeCtx({ services: { llm, credentials } })
-  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
-  const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
-  await module.init()
-  const listed = await module.methods['quota.list']({ force: true })
-  const cards = listed.providers.filter((entry) => entry.flavor === 'opendesign-vela')
-  assert.equal(cards.length, 1, `one card per daemon: ${listed.providers.map((entry) => entry.id).join(',')}`)
-  assert.match(cards[0].label, /opendesgin/)
-  assert.match(cards[0].label, /myopendesign/, 'both routes are named')
-  assert.equal(cards[0].detectSource, 'model-provider-daemon')
-  assert.equal(cards[0].detected, true)
-})
-
-test('quota: an OpenDesign route stays skipped when the daemon is down', async (t) => {
-  const home = await makeTempHome(t)
-  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
-  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
-    '      providers:',
-    '        opendesgin:',
-    '          apiKeyEnv: OPENDESGIN_API_KEY',
-    '          baseURL: https://amr-link.open-design.ai/v1',
-  ].join('\n'))
-  const previousHome = process.env.DSH_HOME
-  const previousPortal = process.env.OPEN_DESIGN_PORTAL
-  process.env.DSH_HOME = home
-  // Nothing listens here: the refusal is a skip with the reason, never a guess.
-  process.env.OPEN_DESIGN_PORTAL = 'http://127.0.0.1:9'
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
-    else process.env.OPEN_DESIGN_PORTAL = previousPortal
-  })
-  const llm = { listProviders: () => [{ id: 'opendesgin' }] }
-  // Neither credential exists, so both routes are unavailable.
-  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
-  const ctx = fakeCtx({ services: { llm, credentials } })
-  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
-  const module = createQuotaModule(createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } }))
-  const listed = await module.methods['quota.list']({ force: true })
-  assert.equal(listed.providers.some((entry) => entry.flavor === 'opendesign-vela'), false)
-  assert.equal(listed.providers.some((entry) => entry.flavor === 'opendesign-vela-cloud'), false)
-  const skip = listed.detection.skipped.find((entry) => entry.name === 'opendesgin')
-  assert.ok(skip, JSON.stringify(listed.detection.skipped))
-  assert.match(skip.reason, /daemon 未运行/)
-  assert.match(skip.reason, /VELA_CONTROL_KEY/)
-})
-
-/* OpenDesign: the control plane replaces the daemon, and the windows come with it. */
-
 test('quota: an OpenDesign control key reads the plan, wallet and windows from the control plane', async (t) => {
   const server = await startServer(t, {
     '/api/v1/workspaces/current': () => ({
@@ -1341,69 +1204,3 @@ test('quota: LiteLLM shows a budget window and falls back to a spend figure', as
 })
 
 /* Endpoint overrides: a deployment can move the query port without touching env vars. */
-
-test('quota endpoints: the shipped default is reported when nothing overrides it', async (t) => {
-  const { methods } = await buildQuota(t, { providers: [] })
-  const answer = await methods['quota.endpoints.get']({})
-  assert.equal(answer.opendesignPortal, 'http://127.0.0.1:7457')
-  assert.equal(answer.opendesignSource, 'default')
-  assert.equal(answer.defaultPortal, 'http://127.0.0.1:7457')
-})
-
-test('quota endpoints: a stored portal wins and is reported as such', async (t) => {
-  const { methods } = await buildQuota(t, { providers: [] })
-  const saved = await methods['quota.endpoints.set']({ opendesignPortal: 'http://127.0.0.1:7555/' })
-  assert.equal(saved.opendesignPortal, 'http://127.0.0.1:7555', 'trailing slash is normalised')
-  assert.equal(saved.opendesignSource, 'settings')
-  const read = await methods['quota.endpoints.get']({})
-  assert.equal(read.opendesignPortal, 'http://127.0.0.1:7555')
-  assert.equal(read.opendesignSource, 'settings')
-  // An empty value clears the override instead of storing a blank target.
-  const cleared = await methods['quota.endpoints.set']({ opendesignPortal: '' })
-  assert.equal(cleared.opendesignSource, process.env.OPEN_DESIGN_PORTAL ? 'environment' : 'default')
-})
-
-test('quota endpoints: an invalid portal is refused with a readable reason', async (t) => {
-  const { methods } = await buildQuota(t, { providers: [] })
-  for (const value of ['ftp://127.0.0.1:7457', 'not a url', 'http://']) {
-    await assert.rejects(() => methods['quota.endpoints.set']({ opendesignPortal: value }), /合法 URL|只支持 http|缺少主机名/)
-  }
-  const read = await methods['quota.endpoints.get']({})
-  assert.equal(read.opendesignSource, process.env.OPEN_DESIGN_PORTAL ? 'environment' : 'default', 'a refusal writes nothing')
-})
-
-test('quota detect: the stored portal is the one probed', async (t) => {
-  const home = await makeTempHome(t)
-  await mkdir(path.join(home, 'profiles', 'web'), { recursive: true })
-  await writeFile(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), [
-    '      providers:',
-    '        opendesgin:',
-    '          apiKeyEnv: OPENDESGIN_API_KEY',
-    '          baseURL: https://amr-link.open-design.ai/v1',
-  ].join('\n'))
-  const daemon = await startServer(t, { '/api/mcp/install-info': () => ({ body: { daemonUrl: 'http://elsewhere' } }) })
-  const previousHome = process.env.DSH_HOME
-  const previousPortal = process.env.OPEN_DESIGN_PORTAL
-  process.env.DSH_HOME = home
-  delete process.env.OPEN_DESIGN_PORTAL
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    if (previousPortal === undefined) delete process.env.OPEN_DESIGN_PORTAL
-    else process.env.OPEN_DESIGN_PORTAL = previousPortal
-  })
-  const llm = { listProviders: () => [{ id: 'opendesgin' }] }
-  const credentials = { resolve: async (ref) => (ref === 'VELA_CONTROL_KEY' ? undefined : { value: 'sk-test' }) }
-  const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), quotaAutoDetect: true }))
-  const module = createQuotaModule(createCore({ ctx: fakeCtx({ services: { llm, credentials } }), config, log: { info() {}, warn() {}, error() {} } }))
-  await module.methods['quota.endpoints.set']({ opendesignPortal: daemon.base })
-  const listed = await module.methods['quota.list']({ force: true })
-  const card = listed.providers.find((entry) => entry.flavor === 'opendesign-vela')
-  assert.ok(card, JSON.stringify(listed.detection))
-  // The proof is the request the daemon received: that is the port the plugin used.
-  assert.ok(
-    daemon.calls.some((call) => call.url.startsWith('/api/mcp/install-info')),
-    `the configured port must be probed: ${JSON.stringify(daemon.calls.map((call) => call.url))}`,
-  )
-
-})

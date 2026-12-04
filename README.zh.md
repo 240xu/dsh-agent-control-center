@@ -46,8 +46,8 @@
 - **OpenDesign 登录在插件里完成**：浏览器只跳一次官方设备授权页，插件自己轮询、
   把 `controlKey` 存进宿主凭据，然后直接向控制面读套餐、钱包与 5 小时/每周窗口——
   **不需要跑一个 OpenDesign 实例**。
-- **查询端点可以在页面里改**：LiteLLM 或 OpenDesign daemon 跑在别的端口时，直接在使用统计页
-  填端口，不用去导环境变量；优先级是「页面设置 → `OPEN_DESIGN_PORTAL` → 内置默认」。
+- **OpenDesign 只有一条路，而且是授权那条**：存下 control key 后直接向账号的控制面读套餐、
+  钱包与额度窗口；没有「本机 daemon」这条路要配置，所以要么授权过一次，要么页面给出登录按钮。
 
 **运维**
 
@@ -73,8 +73,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.31.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.31.2.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.32.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.32.0.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -83,7 +83,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.31.2
+dsh plugin --profile web add dsh-agent-control-center@0.32.0
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -93,7 +93,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.31.2
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.31.2","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.32.0","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -120,7 +120,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.31.2
+# → dsh-agent-control-center@0.32.0
 ```
 
 ---
@@ -181,6 +181,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | `usagePrices` | `[]` | 手写价格：`{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeakRatio?}`，单位 $/1M |
 | `usagePriceTablePath` | `''` | 本地 LiteLLM `model_prices_and_context_window.json` |
 | `usageCatalogAliases` | `{}` | 把某条路由钉到某个目录，例如 `{opendesign: "opencode-go"}` |
+| `usageMaxLogBytes` | 128 MiB | 自动回放单个会话日志的上限 |
 | `usageRetentionDays` | `180` | 账本保留天数 |
 | `usageOffPeakRatio` | `0.5` | 谷时折扣，只对声明了谷时价的价格生效 |
 | `quotaProviders` | `[]` | 显式额度来源；为空即「不发任何请求」 |

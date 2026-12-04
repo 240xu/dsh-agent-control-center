@@ -23,7 +23,6 @@
 | `moonshot` | Moonshot / Kimi API | 余额 | `GET {base}/v1/users/me/balance`（国内 `api.moonshot.cn`，国际 `api.moonshot.ai`） | `MOONSHOT_API_KEY` / `MOONSHOTAI_API_KEY` / `KIMI_API_KEY` | OpenUsage、dsh-quota-monitor |
 | `xai` | xAI / Grok | 余额 | `GET {base}/api-key` | `XAI_API_KEY` | OpenUsage |
 | `xiaomi-mimo` | 小米 MiMo | 余额 | `GET {base}/v1/platform/balance`（`tp-` 开头的套餐密钥走 `/v1/platform/token_plan`） | `XIAOMI_API_KEY` / `MIMO_API_KEY` | dsh-quota-monitor |
-| `opendesign-vela` | **OpenDesign（本地 daemon / Vela 订阅）** | 窗口+余额 | portal `GET /api/mcp/install-info` → daemon → `GET /api/integrations/vela/status`、`/api/workspace/directory`、`/api/workspace/billing?scope=workspace&workspaceId=…` | **不需要凭据**（本机 daemon 只读） | OpenDesign 0.27.2 daemon 路由实测 |
 | `sub2api` | **Sub2API 中转站** | 窗口+余额 | `GET {base}/v1/usage`（钱包、Key 额度、`rate_limits[]` 的 5h/1d/7d 窗口，一次拿全） | `SUB2API_API_KEY`（sk- Key） | sub2api `handler/gateway_handler.go` |
 | `new-api` | **New-API / One-API 家族中转站** | 余额 | `GET {base}/api/user/self` → `data.quota`（剩余）/`data.used_quota`（已用），单位 = `quota_per_unit`（默认 500000/USD） | 站点**访问令牌**（sk- Key 会被拒） | new-api `router/api-router.go`、`controller/user.go` |
 
@@ -95,7 +94,7 @@
 
 ## 界面
 
-![Usage 页的 OpenDesign 额度（真实本机 daemon）](assets/usage-quota-opendesign.png)
+![Usage 页的 OpenDesign 额度（真实控制面）](assets/usage-quota-opendesign.png)
 
 *0.10.0 实测：OpenDesign 真实数据（`go` 计划、$1 余额、5 小时窗口 25%、每周 67.9%）；同块的 Claude / OpenRouter 分别因为未登录和没配 key 显示 `Not signed in` 并给出原因。*
 

@@ -36,7 +36,7 @@
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
-| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` `quota.endpoints.get` `quota.endpoints.set` `usage.limits.get` `usage.limits.set` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` `usage.limits.get` `usage.limits.set` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
 | `remote` (N) | `remote.summary` `remote.status` `remote.setToken` `remote.clearToken` `remote.zones` `remote.tunnels` `remote.preview` `remote.apply` `remote.connector` `remote.verify` | Cloudflare Tunnel 一键搭建（不启动进程） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
@@ -49,7 +49,7 @@
 
 ## 四、配置字段（14）
 
-`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaDetectLocalDaemon`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`、`remoteProxy`。
+`enabled`、`storageDir`、`exposeDelete`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageReplayDays`、`aiAnalysisEnabled`、`quotaProviders`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaMaxLogBytes`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`allowedOrigins`、`remoteProxy`。
 写错字段名/类型/范围 → 加载时直接报错（不做静默兜底）。
 
 ### 4.1 访问白名单 `allowedOrigins`
@@ -105,7 +105,6 @@
 | 来源 | 凭据 | 数据 |
 | --- | --- | --- |
 | OpenDesign（`opendesign-vela-cloud`） | `VELA_CONTROL_KEY`（设备授权一次） | 套餐、钱包余额、5h/7d 窗口 |
-| OpenDesign（`opendesign-vela`） | 无（本机 daemon） | 同上，daemon 在跑即可 |
 | ZenMux（`zenmux`） | `ZENMUX_MANAGEMENT_API_KEY` | 5h/7d 滚动窗口、PAYG 余额 |
 | LiteLLM 代理（`litellm`） | `LITELLM_API_KEY` | key 预算窗口 / 已用金额 |
 | 其余 15 家（claude / codex / gemini / copilot / opencode-go / minimax / zai / deepseek / moonshot / xai / mimo / openrouter / command-code / sub2api / new-api） | 各自声明 | 见 `lib/core/quota.js` 的 `CATALOG` |
@@ -126,15 +125,6 @@ WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrain
 | `agent-control-usage` | 使用统计 | 只有使用统计页，无内部分组导航（每天要看的东西不该先开控制台） |
 
 同一页两处可达是有意的：一级入口给日常查看，控制台内的页面让站内链接仍然可用。
-
-## 查询端点（0.30.0）
-
-`quota.endpoints.get` / `quota.endpoints.set` 读写插件自有设置
-`state.settings.endpoints.opendesignPortal`，用于把 OpenDesign 查询指到非默认端口：
-
-- 优先级：设置 > 环境变量 `OPEN_DESIGN_PORTAL` > 内置 `http://127.0.0.1:7457`；
-- 只接受 http/https + 有主机名的 URL，非法值直接拒绝且不落盘；
-- 保存后清除发现缓存，下一次 `quota.list` 生效。
 
 ## 统计上限（0.30.1）
 

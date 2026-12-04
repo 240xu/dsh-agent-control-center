@@ -39,7 +39,7 @@
 额度发现**只采纳宿主真正在用的供应商**：
 
 1. `llm.listProviders()` 返回的 id 集合是权威名单；配置文件里有、但宿主没在路由的供应商会被跳过，理由写进 `detection.skipped`；
-2. 本机登录文件（`gh` / Claude / Codex / Gemini / Command Code）与本机 daemon **默认不采纳**，需要显式打开 `quotaDetectLocalLogins` / `quotaDetectLocalDaemon`；
+2. 本机登录文件（`gh` / Claude / Codex / Gemini / Command Code）**默认不采纳**，需要显式打开 `quotaDetectLocalLogins`；OpenDesign 只走控制面（设备授权），不读本机实例；
 3. 这样面板里出现的每一张额度卡，都能回答「这条额度在给哪条模型路由付钱」，不会把 `gh` 登录误当成这个 harness 的供应商。
 
 **例外一条：额度来自本机 daemon 的供应商。** OpenDesign 的 AMR 网关（`amr-link.open-design.ai`）

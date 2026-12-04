@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.32.0 — 2026-12-04
+
+### Removed
+
+- **The local-daemon OpenDesign path.** A running instance on `127.0.0.1:7457` is a deployment
+  detail, not a source this plugin should support; the authorized control-plane route is the one
+  that is right everywhere. Gone with it: the `opendesign-vela` flavour, the daemon probe, the
+  `quotaDetectLocalDaemon` opt-in, and the query-endpoint setting (`quota.endpoints.get/set`),
+  which only existed to point at that daemon.
+- Detection for the AMR gateway now has one answer: with a stored control key the card reads the
+  plan, wallet and windows from the control plane; without one the skip says "用下面的「登录
+  Open Design」授权一次即可查询" instead of suggesting an instance be started.
+
+### Changed
+
+- 高级设置 became **统计上限**: with the endpoint setting gone, one field is left (the replay log
+  limit), so the block is named for what it holds.
+
+Verification on this machine: with the daemon running *and* `OPEN_DESIGN_PORTAL` exported,
+`quota.list` returns only `auto-opendesign-vela-cloud` (套餐赠送额度 · $1 · 2026-12-29 到期), and
+`quota.endpoints.get` is `not_found`. 527 tests.
+
+### Notes
+
+- Upgrading removes a configured `opendesign-vela` provider with a loud problem entry rather than
+  silently ignoring it; delete that line from `quotaProviders` if you had one.
 ## 0.31.2 — 2026-12-04
 
 ### Changed

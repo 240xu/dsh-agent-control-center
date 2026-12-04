@@ -56,9 +56,9 @@ that link to their pages.*
   device-authorization page, then the plugin polls, stores the `controlKey` through the
   host's credential service, and reads the plan, wallet and 5-hour/weekly windows straight
   from the control plane — no OpenDesign instance required.
-- **Query endpoints are editable in place.** A deployment that runs LiteLLM or an OpenDesign
-  daemon on another port sets it in the Usage page instead of exporting a variable; the
-  precedence is your setting, then `OPEN_DESIGN_PORTAL`, then the shipped default.
+- **One OpenDesign path, and it is the authorized one.** A stored control key reads the plan,
+  wallet and allowance windows from the account's control plane; there is no local-daemon
+  fallback to configure, so a deployment either signed in once or it shows the sign-in button.
 
 **Operate**
 
@@ -90,8 +90,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.31.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.31.2.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.32.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.32.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -100,7 +100,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.31.2
+dsh plugin --profile web add dsh-agent-control-center@0.32.0
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -111,7 +111,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.31.2","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.32.0","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -139,7 +139,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.31.2
+# → dsh-agent-control-center@0.32.0
 ```
 
 ---
