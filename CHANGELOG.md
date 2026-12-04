@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.31.2 — 2026-12-04
+
+### Changed
+
+- **The four headline numbers follow the pattern mature usage panels use.** OpenRouter's Activity
+  overview leads with a row of equal metrics — spend, requests, token volume, cache hit rate, blended
+  cost — each compact, with the token-type breakdown as its own chart rather than four more
+  headline cards ([announcement](https://openrouter.ai/blog/announcements/activity-dashboard/)).
+  This page now leads with **总 tokens** (hero), then 调用次数, 输出 and **缓存命中率**, and the four
+  buckets are one muted line under the row: `输入 713,949,545：未缓存 6,465,641 + 缓存读
+  707,483,904 + 缓存写 0`.
+- **Cache hit rate became a metric instead of a footnote.** It is the number that explains why a
+  huge token count is cheap, so it gets a number and a slim bar; LiteLLM presents it the same way
+  ([prompt-caching alerts](https://docs.litellm.ai/blog/prompt-caching-alerts)).
+- Input dropped out of the headline row: it was the same magnitude as the total, so two near-equal
+  hero numbers read as a contradiction. It is the detail line now.
+- The card subtitle went away — the bucket line already states the definition.
+
+535 tests, `verify: ok`.
 ## 0.31.1 — 2026-12-04
 
 ### Changed

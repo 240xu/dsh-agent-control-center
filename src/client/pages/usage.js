@@ -589,19 +589,45 @@
   }
 
   /** @param {{ label: unknown, value: unknown, hint?: unknown, tone?: string, title?: string }} props */
-  function StatCell(props) {
+  /**
+   * One compact metric. A hero number carries the weight; the rest are the same
+   * size, because four equal numbers read as a row instead of four cards. The bar
+   * is only for a 0–100% share.
+   * @param {{ label: string, value: string, hero?: boolean, bar?: number | null, title?: string }} props
+   */
+  function Metric(props) {
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }, title: props.title },
       h('span', { className: 'acc-stat-label' }, props.label),
       h(
         'span',
-        { className: 'acc-stat-value', style: props.tone === 'weak' ? { fontSize: '13px', color: TOKENS.weak } : undefined },
+        { className: 'acc-stat-value', style: props.hero === true ? { fontSize: '26px', lineHeight: '34px' } : undefined },
         props.value,
       ),
-      props.hint ? h('span', { className: 'acc-stat-label', style: { fontSize: '11px' } }, props.hint) : null,
+      typeof props.bar === 'number'
+        ? h(
+            'div',
+            { style: { height: '3px', borderRadius: '2px', background: TOKENS.hover, overflow: 'hidden', marginTop: '2px' } },
+            h('div', { style: { height: '100%', width: `${Math.max(0, Math.min(100, props.bar))}%`, background: TOKENS.bar } }),
+          )
+        : null,
     )
   }
+
+  /** Cache reads as a share of billed input, the usual definition of "hit rate". */
+  function hitShare(totals) {
+    const billed = Number(totals?.billedInputTokens ?? 0)
+    if (!(billed > 0)) return null
+    return (Number(totals?.cacheReadTokens ?? 0) / billed) * 100
+  }
+
+  /** @returns {string} one decimal, or an em dash when there is nothing to divide */
+  function hitRate(totals) {
+    const share = hitShare(totals)
+    return share === null ? '—' : `${share.toFixed(1)}%`
+  }
+
 
   /**
    * Accessible switch: real `role="switch"` with `aria-checked`, plus a visible
@@ -1405,7 +1431,7 @@
           })
         : h(
             C.Card,
-            { title: t('usage.summaryTitle'), subtitle: hasDayData ? t('usage.summarySubtitle') : t('usage.dayNoData', { date: selected }) },
+            { title: t('usage.summaryTitle'), subtitle: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) },
             h(
               'div',
               { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
@@ -1451,21 +1477,35 @@
                 ),
             h(
               'div',
-              { className: 'acc-stat-grid' },
-              h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
-              h(StatCell, {
-                label: t('usage.statInput'),
-                value: cellValue(totals.billedInputTokens),
-                hint: t('usage.inputHint', {
-                  uncached: num(totals.uncachedInputTokens),
-                  read: num(totals.cacheReadTokens),
-                  write: num(totals.cacheWriteTokens),
-                }),
+              { className: 'acc-stat-grid is-dense' },
+              h(Metric, {
+                label: t('usage.statTotal'),
+                value: cellValue(totals.totalTokens),
+                hero: true,
+                title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }),
               }),
-              h(StatCell, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
-              h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
-              h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
-              h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
+              h(Metric, { label: t('usage.statCalls'), value: cellValue(totals.calls) }),
+              h(Metric, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens) }),
+              // Cache hit rate is its own metric, the way mature usage panels show
+              // it: it is the number that explains why a huge token count is
+              // cheap, so it should not be buried in a footnote.
+              h(Metric, {
+                label: t('usage.statCacheHit'),
+                value: hasDayData && pending !== true ? hitRate(totals) : '—',
+                bar: hasDayData && pending !== true ? hitShare(totals) : null,
+              }),
+            ),
+            // The four buckets stay one muted line: they are the detail behind the
+            // four numbers above, not four more numbers to read first.
+            h(
+              'p',
+              { style: { margin: 0, fontSize: '11px', lineHeight: '16px', color: TOKENS.faint } },
+              t('usage.bucketLine', {
+                input: num(totals.billedInputTokens),
+                uncached: num(totals.uncachedInputTokens),
+                read: num(totals.cacheReadTokens),
+                write: num(totals.cacheWriteTokens),
+              }),
             ),
           ),
 

@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.statCacheHit': '缓存命中率',
+    'usage.bucketLine': '输入 {input}：未缓存 {uncached} + 缓存读 {read} + 缓存写 {write}；reasoning 已含在输出',
     'usage.analysisTitle': '数据分析',
     'usage.analysisHint': '近 {days} 天趋势、成本、供应商与模型、当日分布、口径',
     'usage.quotaBalanceExpires': '{at} 到期，未用完不结转',
@@ -259,6 +261,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.statCacheHit': 'Cache hit',
+    'usage.bucketLine': 'input {input}: uncached {uncached} + cache read {read} + cache write {write}; reasoning is inside output',
     'usage.analysisTitle': 'Analysis',
     'usage.analysisHint': 'Trend, cost, providers and models, daily breakdown, definitions',
     'usage.quotaBalanceExpires': 'expires {at}; unused credit does not roll over',
