@@ -1218,3 +1218,40 @@ test('recovery: the switch round-trips between off and auto', async (t) => {
   assert.equal(off.enabled, false)
   assert.equal(off.mode, 'off')
 })
+
+test('recovery: the scan budget covers the sessions that were running, not the first N listed', async (t) => {
+  // The host lists hundreds of sessions in its own order. A slice of them that
+  // ignores recency can miss the session that was mid-turn when the process
+  // died, which is the only session this feature exists for.
+  const home = await makeTempHome(t)
+  const interrupted = [
+    turnStart(0),
+    userMessage(1, '继续'),
+    stepStart(2),
+  ]
+  const finished = [turnStart(0), userMessage(1, '做完了'), turnEnd(2)]
+  // 40 finished sessions listed first, then the one that was interrupted.
+  const sessions = []
+  for (let index = 0; index < 40; index += 1) {
+    const record = sessionRecord(`s-old-${index}`)
+    record.header.createdAt = T0 - 1000 - index
+    record.header.updatedAt = T0 - 1000 - index
+    sessions.push({ record, events: finished })
+  }
+  const live = sessionRecord('s-interrupted')
+  live.header.createdAt = T0 - 50_000
+  live.header.updatedAt = T0 - 10
+  sessions.push({ record: live, events: interrupted })
+
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery(sessions),
+    agents: fakeAgents({}),
+  })
+  const result = await module.methods['recovery.scan']({})
+  assert.equal(result.available, true)
+  assert.equal(result.scanned, 30, 'the budget is still 30')
+  assert.ok(
+    result.candidates.some((candidate) => candidate.sessionId === 's-interrupted'),
+    `the recently-active session must be inside the budget: ${JSON.stringify(result.candidates.map((c) => c.sessionId))}`,
+  )
+})

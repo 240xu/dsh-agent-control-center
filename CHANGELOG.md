@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.32.1 — 2026-12-04
+
+### Fixed
+
+- **The restart scan looked at the wrong 30 sessions.** `recovery.scan` read the first `limit`
+  entries of the host's session list, whatever order that happens to be. On a corpus of 514
+  sessions this deployment's boot pass examined two subagent sessions (correctly skipped) and never
+  saw the conversation that was actually mid-turn when the process died — so auto-continue reported
+  `candidates=2 continued=0 skipped=2` on every boot and never resumed anything. The scan now ranks
+  by last activity before applying the budget, and keeps the host's order in its output.
+
+### Notes
+
+- `/tmp/restart-watch.log` from the interrupted restart showed the watcher itself dying with the GUI
+  process, so the GUI stayed down until it was started by hand; the next restart launches the
+  replacement from a detached script that only waits for the port, so it cannot be reaped with the
+  tool call that triggered it.
+
+528 tests (1 new: a recently-active session must be inside the budget even when older sessions are
+listed first), `verify: ok`.
 ## 0.32.0 — 2026-12-04
 
 ### Removed
