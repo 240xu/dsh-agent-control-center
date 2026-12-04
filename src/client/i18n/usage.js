@@ -1,5 +1,7 @@
 ACC.addI18n({
   zh: {
+    'usage.analysisTitle': '数据分析',
+    'usage.analysisHint': '近 {days} 天趋势、成本、供应商与模型、当日分布、口径',
     'usage.quotaBalanceExpires': '{at} 到期，未用完不结转',
     'usage.advancedTitle': '高级设置',
     'usage.advancedSummary': '端口来自{portal} · 上限来自{limit}',
@@ -257,6 +259,8 @@ ACC.addI18n({
     'usage.refreshUsage': '刷新用量统计',
   },
   en: {
+    'usage.analysisTitle': 'Analysis',
+    'usage.analysisHint': 'Trend, cost, providers and models, daily breakdown, definitions',
     'usage.quotaBalanceExpires': 'expires {at}; unused credit does not roll over',
     'usage.advancedTitle': 'Advanced',
     'usage.advancedSummary': 'portal from {portal} · limit from {limit}',

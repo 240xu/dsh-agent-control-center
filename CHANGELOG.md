@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.31.1 — 2026-12-04
+
+### Changed
+
+- **The Usage page opens on two cards instead of seven blocks.** Today's six numbers, the date
+  picker, the collection switch and refresh now live in one card; the subscription windows are the
+  second. The trend chart, the cost/provider table, the daily breakdown and the definitions moved
+  into one collapsed 「数据分析」 disclosure — the same data, one click away, but the first screen
+  answers the question the page exists for.
+- **Auto-detection reads as a count, not a log.** "自动发现 2 家，跳过 4 个端点" stays visible; the
+  per-endpoint reasons open on demand. Printed in full they were eight faint lines at the bottom
+  of the quota card.
+- A dead `detectionLine` builder was removed rather than left beside its replacement.
+
+535 tests, `verify: ok`.
 ## 0.31.0 — 2026-12-04
 
 ### Changed

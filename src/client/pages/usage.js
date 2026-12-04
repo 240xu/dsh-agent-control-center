@@ -47,21 +47,38 @@
   }
 
   /**
-   * One line about auto-detection: how many providers were found, and every
-   * endpoint it deliberately did not use, with the reason. Silence would read as
-   * "nothing was detected" even when providers were seen and refused.
+   * Auto-detection summary: the counts stay visible, the per-endpoint reasons open
+   * on demand. Printed in full they were eight faint lines at the bottom of the
+   * card, which is what made it look like a log dump.
+   * @param {{ detection: Record<string, any>, t: Function }} props
    */
-  function detectionLine(detection, t) {
+  function DetectionNote(props) {
+    const [open, setOpen] = useState(false)
+    const detection = props.detection
     const found = Number(detection.detected ?? 0)
     const skipped = Array.isArray(detection.skipped) ? detection.skipped : []
     const notes = Array.isArray(detection.notes) ? detection.notes : []
-    const parts = [t('usage.quotaDetectedLine', { count: String(found), skipped: String(skipped.length) })]
-    for (const entry of skipped.slice(0, 4)) parts.push(`${entry.name}：${entry.reason}`)
-    for (const note of notes.slice(0, 2)) parts.push(note)
+    if (skipped.length === 0 && notes.length === 0) {
+      return h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, props.t('usage.quotaDetectedLine', { count: String(found), skipped: '0' }))
+    }
     return h(
-      'span',
-      { style: { fontSize: '11px', color: TOKENS.faint, display: 'flex', flexDirection: 'column', gap: '2px' } },
-      ...parts.map((part, index) => h('span', { key: `detect-${index}` }, part)),
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+      h(
+        'button',
+        { type: 'button', className: 'acc-disclosure-head', onClick: () => setOpen((value) => !value), 'aria-expanded': open, style: { padding: '2px 0' } },
+        h('span', { 'aria-hidden': 'true', className: 'acc-disclosure-caret' }, open ? '▾' : '▸'),
+        h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, props.t('usage.quotaDetectedLine', { count: String(found), skipped: String(skipped.length) })),
+      ),
+      open
+        ? h(
+            'div',
+            { style: { fontSize: '11px', color: TOKENS.faint, display: 'flex', flexDirection: 'column', gap: '2px', paddingLeft: '18px' } },
+            ...[...skipped.slice(0, 12).map((entry) => `${entry.name}：${entry.reason}`), ...notes.slice(0, 4)].map((part, index) =>
+              h('span', { key: `detect-${index}` }, part),
+            ),
+          )
+        : null,
     )
   }
 
@@ -537,7 +554,7 @@
                 h(AdvancedBlock, { t }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
                 data.detection && data.detection.enabled === true
-                  ? detectionLine(data.detection, t)
+                  ? h(DetectionNote, { detection: data.detection, t })
                   : null,
               ),
     )
@@ -1261,6 +1278,7 @@
     const [date, setDate] = useState('')
     const [switching, setSwitching] = useState(false)
     const [openCaliber, setOpenCaliber] = useState(false)
+    const [openAnalysis, setOpenAnalysis] = useState(false)
     const [toggleError, setToggleError] = useState(null)
     // Bumped after an OpenDesign sign-in or sign-out so the quota block re-reads.
     const [quotaNonce, setQuotaNonce] = useState(0)
@@ -1358,9 +1376,9 @@
                   size: ACC.fmt.bytes(partial.skippedBytes),
                   limit: ACC.fmt.bytes(partial.maxBytes),
                 }),
-                ids.length > 0 ? h('div', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.partialSessions', { ids: ids.join('、') })) : null,
-                h('div', { style: { color: TOKENS.faint, fontSize: '11px' } }, t('usage.partialAction')),
               ),
+              ids.length > 0 ? h('div', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.partialSessions', { ids: ids.join('、') })) : null,
+              h('div', { style: { color: TOKENS.faint, fontSize: '11px' } }, t('usage.partialAction')),
             ),
           )
         : null,
@@ -1368,71 +1386,14 @@
         ? h(
             C.Notice,
             { tone: 'info' },
-            h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
-              h('span', null, t('usage.pendingTitle')),
-              h('span', { style: { color: TOKENS.weak, fontSize: '11px' } }, `${progressText} · ${t('usage.pendingHint')}`),
-            ),
+            h('div', null, t('usage.pendingTitle')),
+            h('div', { style: { color: TOKENS.weak } }, progressText),
           )
         : null,
-      h(
-        C.Card,
-        {
-          title: t('usage.cardTitle'),
-          subtitle: t('usage.description'),
-          actions: h(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-            h('span', { style: { fontSize: '11px', color: TOKENS.weak } }, t('usage.updatedAt', { time: updatedAt })),
-            h(
-              C.Btn,
-              { onClick: () => state.reload(true), disabled: state.refreshing === true || switching, title: t('usage.refresh'), ariaLabel: t('usage.refreshUsage') },
-              state.refreshing === true ? t('usage.refreshing') : t('usage.refresh'),
-            ),
-          ),
-        },
-        h(
-          'div',
-          { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'flex-end' } },
-          h(
-            'label',
-            { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
-            h('span', { style: { color: TOKENS.weak } }, t('usage.dateLabel')),
-            h(DatePicker, { dates: dates.length > 0 ? dates : [today], today, selected, onPick: (key) => setDate(key === today ? '' : key), t }),
-          ),
-          h(
-            'div',
-            { className: 'acc-row' },
-            h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, t('usage.switch')),
-            h(Switch, { enabled, busy: switching, onToggle: toggle, t }),
-          ),
-        ),
-        h('p', { style: { margin: 0, fontSize: '11px', color: TOKENS.faint } }, t('usage.switchHint')),
-        enabled ? null : h(C.Notice, { tone: 'warn' }, `${t('usage.disabledTitle')} — ${t('usage.disabledHint')}`),
-        toggleError ? h(C.ErrorBox, { error: toggleError, label: t('usage.toggleFailed'), onRetry: toggle }) : null,
-        source.historyReplay === false
-          ? h(
-              C.Notice,
-              { tone: 'warn' },
-              h('div', null, t('usage.since', { since: source.since ? ACC.fmt.dateTime(source.since) : t('usage.never') })),
-              h('div', null, ACC.l10n.host('usage.sinceReasonGeneric', source.sinceReason) || t('usage.replayUnavailable')),
-              ACC.l10n.raw(t('usage.rawHostText'), source.sinceReason),
-            )
-          : null,
-        Number(consistency.invalidDayKeyCount) > 0
-          ? h(C.Notice, { tone: 'warn' }, t('usage.consistencyWarn', { count: num(consistency.invalidDayKeyCount) }))
-          : null,
-        hasDayData || empty
-          ? null
-          : h(
-              C.Notice,
-              { tone: 'info' },
-              h('div', null, t('usage.dayNoData', { date: selected })),
-              h('div', { style: { color: TOKENS.weak } }, t('usage.dayNoDataHint')),
-            ),
-      ),
 
+      // One card answers the question the page exists for: how much did I use
+      // today. The date, the switch and the refresh live in its header row so the
+      // first screen is two cards and one disclosure, not seven blocks.
       empty
         ? h(C.Empty, {
             title: t('usage.empty'),
@@ -1446,30 +1407,89 @@
             C.Card,
             { title: t('usage.summaryTitle'), subtitle: hasDayData ? t('usage.summarySubtitle') : t('usage.dayNoData', { date: selected }) },
             h(
-            'div',
-            { className: 'acc-stat-grid' },
-            h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
-            h(StatCell, {
-              label: t('usage.statInput'),
-              value: cellValue(totals.billedInputTokens),
-              hint: t('usage.inputHint', {
-                uncached: num(totals.uncachedInputTokens),
-                read: num(totals.cacheReadTokens),
-                write: num(totals.cacheWriteTokens),
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+              h(
+                'label',
+                { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' } },
+                h('span', { style: { color: TOKENS.weak } }, t('usage.dateLabel')),
+                h(DatePicker, { dates: dates.length > 0 ? dates : [today], today, selected, onPick: (key) => setDate(key === today ? '' : key), t }),
+              ),
+              h(
+                'div',
+                { className: 'acc-row', style: { gap: '10px' } },
+                h('span', { title: t('usage.switchHint'), style: { fontSize: '12px', color: TOKENS.weak } }, t('usage.switch')),
+                h(Switch, { enabled, busy: switching, onToggle: toggle, t }),
+                h(
+                  C.Btn,
+                  { tone: 'ghost', onClick: () => state.reload(true), disabled: state.refreshing === true || switching, title: t('usage.updatedAt', { time: updatedAt }), ariaLabel: t('usage.refreshUsage') },
+                  state.refreshing === true ? t('usage.refreshing') : t('usage.refresh'),
+                ),
+              ),
+            ),
+            enabled ? null : h(C.Notice, { tone: 'warn' }, `${t('usage.disabledTitle')} — ${t('usage.disabledHint')}`),
+            toggleError ? h(C.ErrorBox, { error: toggleError, label: t('usage.toggleFailed'), onRetry: toggle }) : null,
+            source.historyReplay === false
+              ? h(
+                  C.Notice,
+                  { tone: 'warn' },
+                  h('div', null, t('usage.since', { since: source.since ? ACC.fmt.dateTime(source.since) : t('usage.never') })),
+                  h('div', null, ACC.l10n.host('usage.sinceReasonGeneric', source.sinceReason) || t('usage.replayUnavailable')),
+                  ACC.l10n.raw(t('usage.rawHostText'), source.sinceReason),
+                )
+              : null,
+            Number(consistency.invalidDayKeyCount) > 0
+              ? h(C.Notice, { tone: 'warn' }, t('usage.consistencyWarn', { count: num(consistency.invalidDayKeyCount) }))
+              : null,
+            hasDayData
+              ? null
+              : h(
+                  C.Notice,
+                  { tone: 'info' },
+                  h('div', null, t('usage.dayNoData', { date: selected })),
+                  h('div', { style: { color: TOKENS.weak } }, t('usage.dayNoDataHint')),
+                ),
+            h(
+              'div',
+              { className: 'acc-stat-grid' },
+              h(StatCell, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens), title: hasDayData ? undefined : t('usage.dayNoData', { date: selected }) }),
+              h(StatCell, {
+                label: t('usage.statInput'),
+                value: cellValue(totals.billedInputTokens),
+                hint: t('usage.inputHint', {
+                  uncached: num(totals.uncachedInputTokens),
+                  read: num(totals.cacheReadTokens),
+                  write: num(totals.cacheWriteTokens),
+                }),
               }),
-            }),
-            h(StatCell, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
-            h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
-            h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
-            h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
+              h(StatCell, { label: t('usage.statOutput'), value: cellValue(totals.outputTokens), hint: `${t('usage.caliberReasoning')}` }),
+              h(StatCell, { label: t('usage.statCacheRead'), value: cellValue(totals.cacheReadTokens) }),
+              h(StatCell, { label: t('usage.statCacheWrite'), value: cellValue(totals.cacheWriteTokens) }),
+              h(StatCell, { label: t('usage.statCalls'), value: cellValue(totals.calls), hint: t('usage.callsHint') }),
             ),
           ),
 
       h(QuotaBlock, { t, nonce: quotaNonce, onSignedIn: () => setQuotaNonce((value) => value + 1) }),
-      empty ? null : h(TrendChart, { trend: overview.trend, t, tz }),
-      empty ? null : h(ProviderModelBlock, { t }),
-      empty ? null : h(DayTable, { day, t }),
-      h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
+
+      // Everything analytical is one collapsed disclosure: the daily answer is
+      // above it, and a chart plus two tables on first paint is what made this
+      // page unreadable.
+      empty
+        ? null
+        : h(C.Disclosure, {
+            open: openAnalysis,
+            label: t('usage.analysisTitle'),
+            hint: t('usage.analysisHint', { days: String(TREND_DAYS) }),
+            onToggle: () => setOpenAnalysis((value) => !value),
+            children: h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+              h(TrendChart, { trend: overview.trend, t, tz }),
+              h(ProviderModelBlock, { t }),
+              h(DayTable, { day, t }),
+              h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
+            ),
+          }),
     ])
   }
 
