@@ -36,7 +36,7 @@
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |
-| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` `quota.endpoints.get` `quota.endpoints.set` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
+| `quota` (M) | `quota.summary` `quota.list` `quota.catalog` `quota.opendesign.status` `quota.opendesign.start` `quota.opendesign.poll` `quota.opendesign.signOut` `quota.endpoints.get` `quota.endpoints.set` `usage.limits.get` `usage.limits.set` | 19 家订阅额度与余额（默认离线）；OpenDesign 可「纯协议」登录：只跳一次官网授权页，插件自己轮询并保存 control key |
 | `remote` (N) | `remote.summary` `remote.status` `remote.setToken` `remote.clearToken` `remote.zones` `remote.tunnels` `remote.preview` `remote.apply` `remote.connector` `remote.verify` | Cloudflare Tunnel 一键搭建（不启动进程） |
 
 另有 `GET /__agent-control-center/health`（无鉴权只读状态）与 `POST /__agent-control-center/api`（方法白名单）。
@@ -135,3 +135,10 @@ WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrain
 - 优先级：设置 > 环境变量 `OPEN_DESIGN_PORTAL` > 内置 `http://127.0.0.1:7457`；
 - 只接受 http/https + 有主机名的 URL，非法值直接拒绝且不落盘；
 - 保存后清除发现缓存，下一次 `quota.list` 生效。
+
+## 统计上限（0.30.1）
+
+| 键 | 默认 | 作用 |
+| --- | --- | --- |
+| `usageMaxLogBytes` | 128 MiB | 自动回放单会话日志上限；超过的会话不参与统计并在页面列出 |
+| `state.settings.limits.maxLogBytes` | — | 页面「高级设置」里的按部署覆盖（优先于配置） |

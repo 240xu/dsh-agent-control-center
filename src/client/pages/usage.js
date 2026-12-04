@@ -295,47 +295,96 @@
   }
 
   /**
-   * Endpoint overrides: a deployment that runs LiteLLM or an OpenDesign daemon on
-   * another port edits it here instead of exporting an environment variable.
-   * @param {{ t: Function, onSaved: Function }} props
+   * Deployment settings that are not worth a config edit: the port the quota
+   * query goes to, and how large a session log the statistics will read. Both are
+   * stored in the plugin's own settings and take effect on the next read.
+   * @param {{ t: Function }} props
    */
-  function EndpointBlock(props) {
+  function AdvancedBlock(props) {
     const t = props.t
     const [open, setOpen] = ACC.useState(false)
-    const [draft, setDraft] = ACC.useState('')
+    const [portal, setPortal] = ACC.useState('')
+    const [limit, setLimit] = ACC.useState('')
     const [busy, setBusy] = ACC.useState(false)
     const [error, setError] = ACC.useState(null)
     const [saved, setSaved] = ACC.useState(false)
     const [nonce, setNonce] = ACC.useState(0)
-    const state = ACC.useAsync((context) => (open ? ACC.api('quota.endpoints.get', {}, context) : Promise.resolve(null)), [open, nonce])
+    const state = ACC.useAsync(
+      (context) =>
+        open
+          ? Promise.all([
+              ACC.api('quota.endpoints.get', {}, context).catch((reason) => ({ error: reason })),
+              ACC.api('usage.limits.get', {}, context).catch((reason) => ({ error: reason })),
+            ]).then(([endpoints, limits]) => ({ endpoints, limits }))
+          : Promise.resolve(null),
+      [open, nonce],
+    )
 
     ACC.useEffect(() => {
       if (state.status !== 'ready' || state.data === null || state.data === undefined) return
-      setDraft(String(state.data.opendesignPortal || ''))
+      const endpoints = state.data.endpoints && typeof state.data.endpoints === 'object' ? state.data.endpoints : {}
+      const limits = state.data.limits && typeof state.data.limits === 'object' ? state.data.limits : {}
+      setPortal(String(endpoints.opendesignPortal || ''))
+      const bytes = limits.maxLogBytes
+      setLimit(typeof bytes === 'number' && Number.isFinite(bytes) ? String(Math.round(bytes / (1024 * 1024))) : '')
     }, [state.status, state.data])
 
     const save = ACC.useCallback(() => {
       setBusy(true)
       setError(null)
       setSaved(false)
-      ACC.api('quota.endpoints.set', { opendesignPortal: draft })
-        .then((answer) => {
+      const mib = limit.trim() === '' ? null : Number(limit.trim())
+      if (mib !== null && (!Number.isFinite(mib) || mib < 1)) {
+        setError({ message: t('usage.limitInvalid') })
+        setBusy(false)
+        return
+      }
+      ACC.api('quota.endpoints.set', { opendesignPortal: portal })
+        .then(() => ACC.api('usage.limits.set', { maxLogBytes: mib === null ? null : Math.round(mib * 1024 * 1024) }))
+        .then(() => {
           setSaved(true)
           // Re-read this block only: refreshing the whole card would unmount it and
           // throw away the confirmation the user is owed.
           setNonce((value) => value + 1)
-          if (answer !== null && typeof answer === 'object') setDraft(String(answer.opendesignPortal || ''))
         })
         .catch((reason) => setError(reason))
         .finally(() => setBusy(false))
-    }, [draft])
+    }, [portal, limit])
 
-    const source = state.status === 'ready' && state.data ? String(state.data.opendesignSource || '') : ''
-    const sourceText =
+    const data = state.status === 'ready' && state.data ? state.data : {}
+    const endpoints = data.endpoints && typeof data.endpoints === 'object' ? data.endpoints : {}
+    const limits = data.limits && typeof data.limits === 'object' ? data.limits : {}
+    const sourceText = (source) =>
       source === 'settings' ? t('usage.endpointFromSettings')
         : source === 'environment' ? t('usage.endpointFromEnv')
-          : source === 'default' ? t('usage.endpointFromDefault')
-            : ''
+          : source === 'config' ? t('usage.endpointFromConfig')
+            : source === 'default' ? t('usage.endpointFromDefault')
+              : ''
+    const portalSource = sourceText(String(endpoints.opendesignSource || ''))
+    const limitSource = sourceText(String(limits.source || ''))
+
+    const row = (id, label, value, onChange, placeholder, hint, source) =>
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+          h('label', { className: 'acc-muted', htmlFor: id, style: { flex: '0 0 auto', minWidth: '92px' } }, label),
+          h('input', {
+            id,
+            type: 'text',
+            className: 'acc-input acc-mono',
+            value,
+            placeholder,
+            onChange: (event) => onChange(event.target.value),
+            spellCheck: 'false',
+            style: { flex: '1 1 200px', minWidth: 0 },
+          }),
+          source === '' ? null : h('span', { style: { fontSize: '11px', color: TOKENS.faint, flex: '0 0 auto' } }, source),
+        ),
+        h('span', { style: { fontSize: '11px', color: TOKENS.faint, paddingLeft: '100px' } }, hint),
+      )
 
     return h(
       'div',
@@ -349,35 +398,45 @@
           'aria-expanded': open,
         },
         h('span', { 'aria-hidden': 'true', className: 'acc-disclosure-caret' }, open ? '▾' : '▸'),
-        h('strong', null, t('usage.endpointTitle')),
-        sourceText === '' ? null : h('span', { className: 'acc-muted' }, sourceText),
+        h('strong', null, t('usage.advancedTitle')),
+        portalSource === '' ? null : h('span', { className: 'acc-muted' }, t('usage.advancedSummary', { portal: portalSource, limit: limitSource })),
       ),
       open
         ? h(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingLeft: '18px' } },
+            { style: { display: 'flex', flexDirection: 'column', gap: '10px', paddingLeft: '18px' } },
             state.status === 'loading' ? h(C.Loading, { label: t('common.loading') }) : null,
             state.status === 'error' ? h(C.ErrorBox, { error: state.error, onRetry: state.reload }) : null,
             state.status === 'ready'
               ? h(
                   'div',
-                  { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-                  h('label', { className: 'acc-muted', htmlFor: 'acc-od-portal', style: { flex: '0 0 auto' } }, t('usage.endpointOpenDesign')),
-                  h('input', {
-                    id: 'acc-od-portal',
-                    type: 'text',
-                    className: 'acc-input acc-mono',
-                    value: draft,
-                    placeholder: String(state.data?.defaultPortal || 'http://127.0.0.1:7457'),
-                    onChange: (event) => setDraft(event.target.value),
-                    spellCheck: 'false',
-                    style: { flex: '1 1 220px', minWidth: 0 },
-                  }),
-                  h(C.Btn, { tone: 'primary', disabled: busy, onClick: save }, busy ? t('usage.endpointSaving') : t('usage.endpointSave')),
+                  { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+                  row(
+                    'acc-od-portal',
+                    t('usage.endpointOpenDesign'),
+                    portal,
+                    setPortal,
+                    String(endpoints.defaultPortal || 'http://127.0.0.1:7457'),
+                    t('usage.endpointHint'),
+                    portalSource,
+                  ),
+                  row(
+                    'acc-max-log-mib',
+                    t('usage.limitLabel'),
+                    limit,
+                    setLimit,
+                    String(Math.round((limits.defaultMaxLogBytes || 0) / (1024 * 1024)) || '128'),
+                    t('usage.limitHint'),
+                    limitSource,
+                  ),
+                  h(
+                    'div',
+                    { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
+                    h(C.Btn, { tone: 'primary', disabled: busy, onClick: save }, busy ? t('usage.endpointSaving') : t('usage.endpointSave')),
+                    saved ? h('span', { style: { fontSize: '11px', color: TOKENS.weak } }, t('usage.endpointSaved')) : null,
+                  ),
                 )
               : null,
-            h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.endpointHint')),
-            saved ? h('span', { style: { fontSize: '11px', color: TOKENS.weak } }, t('usage.endpointSaved')) : null,
             error !== null ? h(C.ErrorBox, { error, label: t('usage.endpointFailed') }) : null,
           )
         : null,
@@ -462,7 +521,7 @@
                   })(),
                   onDone: props.onSignedIn,
                 }),
-                h(EndpointBlock, { t }),
+                h(AdvancedBlock, { t }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
                 data.detection && data.detection.enabled === true
                   ? detectionLine(data.detection, t)
@@ -1255,6 +1314,9 @@
     const pending = overview.pending === true
     const partial = overview.partial && typeof overview.partial === 'object' ? overview.partial : {}
     const partialVisible = partial.available === true && num(partial.skippedLarge) > 0
+    // Naming the sessions is what makes the warning actionable; the server keeps
+    // at most 20 ids and the notice shows the first few.
+    const ids = Array.isArray(partial.ids) ? partial.ids.filter((id) => typeof id === 'string').slice(0, 3) : []
     const replay = overview.replay && typeof overview.replay === 'object' && overview.replay.progress && typeof overview.replay.progress === 'object'
       ? overview.replay.progress
       : {}
@@ -1277,9 +1339,14 @@
                 { style: { color: TOKENS.weak, fontSize: '11px' } },
                 t('usage.partialHint', {
                   count: num(partial.skippedLarge),
-                  size: ACC.fmt.bytes(num(partial.skippedBytes)),
-                  limit: ACC.fmt.bytes(num(partial.maxBytes)),
+                  // These must stay numbers: fmt.num returns a formatted string,
+                  // and fmt.bytes rejects a string, which is how both values used
+                  // to render as 未知 next to a real count.
+                  size: ACC.fmt.bytes(partial.skippedBytes),
+                  limit: ACC.fmt.bytes(partial.maxBytes),
                 }),
+                ids.length > 0 ? h('div', { style: { color: TOKENS.weak, fontSize: '11px' } }, t('usage.partialSessions', { ids: ids.join('、') })) : null,
+                h('div', { style: { color: TOKENS.faint, fontSize: '11px' } }, t('usage.partialAction')),
               ),
             ),
           )

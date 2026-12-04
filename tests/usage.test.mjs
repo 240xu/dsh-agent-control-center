@@ -675,8 +675,8 @@ test('usage: a slow first pass answers pending with progress instead of blocking
 })
 
 test('usage: an oversized log is skipped, counted and never read', async (t) => {
-  // The real corpus holds a 131 MiB session; buffering it costs hundreds of MB and
-  // stalls the pass. The replay must skip it and say so, never silently drop it.
+  // A 131 MiB session would cost hundreds of MB to buffer and stall the pass. The
+  // replay must skip it, say so, and name it — never silently drop it.
   const home = await makeTempHome(t)
   const now = Date.now()
   const read = []
@@ -707,7 +707,7 @@ test('usage: an oversized log is skipped, counted and never read', async (t) => 
   assert.equal(overview.partial.available, true)
   assert.equal(overview.partial.skippedLarge, 1)
   assert.equal(overview.partial.skippedBytes, 131 * 1024 * 1024)
-  assert.equal(overview.partial.maxBytes, 24 * 1024 * 1024)
+  assert.equal(overview.partial.maxBytes, 128 * 1024 * 1024, 'the shipped default limit is reported')
   assert.match(overview.partial.reason, /131/)
   assert.deepEqual(read, ['small'], 'the oversized log was never read')
   assert.equal(overview.day.totals.calls, 2, 'the readable session is still counted')
@@ -1159,4 +1159,64 @@ test('usage: the page is reachable as its own settings section', async () => {
   assert.ok(app.includes("id: 'agent-control-usage'"), 'a second settings.section must be registered')
   assert.ok(app.includes("pageId: 'usage'"), 'that section renders the usage page')
   assert.ok(app.includes('function StandaloneSection'), 'the section shell must exist')
+})
+
+test('usage: the log limit is a deployment setting, not a constant', async (t) => {
+  // A profile can raise it in cordis.yml, and the page can override that without a
+  // config edit. Above the limit the log is skipped and reported; below it is read.
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const morning = localNoon(new Date())
+  const query = fakeSessionQuery({ huge: { createdAt: now, events: mixedSessionEvents(morning) } })
+  const reads = []
+  const originalRead = query.readSession
+  query.readSession = async (id) => {
+    reads.push(id)
+    return originalRead(id)
+  }
+  query.listSessions = async () => [{ header: { id: 'huge', createdAt: now, sizeBytes: 40 * 1024 * 1024 } }]
+  const env = buildUsage({
+    home,
+    config: { usageMaxLogBytes: 8 * 1024 * 1024 },
+    services: {
+      sessionQuery: query,
+      sessionPersistence: {
+        list: async () => [{ header: { id: 'huge' }, sizeBytes: 40 * 1024 * 1024, eventCount: 5000, revision: 'r1' }],
+      },
+    },
+  })
+  await env.module.init()
+
+  const limits = await env.module.methods['usage.limits.get']({})
+  assert.equal(limits.maxLogBytes, 8 * 1024 * 1024, 'the config value wins over the default')
+  assert.equal(limits.source, 'config')
+
+  const skipped = await env.module.methods['usage.overview']({})
+  assert.equal(skipped.partial.skippedLarge, 1)
+  assert.deepEqual(skipped.partial.ids, ['huge'], 'the skipped session is named')
+  assert.equal(skipped.partial.maxBytes, 8 * 1024 * 1024)
+
+  // Raising it from the page makes the same log readable without touching cordis.yml.
+  const raised = await env.module.methods['usage.limits.set']({ maxLogBytes: 64 * 1024 * 1024 })
+  assert.equal(raised.maxLogBytes, 64 * 1024 * 1024)
+  assert.equal(raised.source, 'settings')
+  const afterRaise = await env.module.methods['usage.overview']({ refresh: true })
+  assert.equal(afterRaise.partial.skippedLarge, 0, 'nothing is skipped once the limit covers the log')
+  assert.ok(reads.includes('huge'), 'the log is read once it fits')
+
+  // Clearing the override falls back to the profile config.
+  const cleared = await env.module.methods['usage.limits.set']({ maxLogBytes: null })
+  assert.equal(cleared.maxLogBytes, 8 * 1024 * 1024)
+  assert.equal(cleared.source, 'config')
+})
+
+test('usage: an out-of-range limit is refused and writes nothing', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home })
+  await env.module.init()
+  for (const value of [0, 1024, -5, 8 * 1024 * 1024 * 1024, '4096']) {
+    await assert.rejects(() => env.module.methods['usage.limits.set']({ maxLogBytes: value }), /上限/)
+  }
+  const limits = await env.module.methods['usage.limits.get']({})
+  assert.equal(limits.source, 'default', 'a refusal writes nothing')
 })

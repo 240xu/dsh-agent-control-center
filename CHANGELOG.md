@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.30.1 — 2026-12-04
+
+### Fixed
+
+- **The oversized-log warning showed `未知` for both numbers.** The notice passed a
+  formatted *string* from `fmt.num` into `fmt.bytes`, which rejects strings, so a real
+  count sat next to "超过 未知（合计 未知）". Both sizes now render (`8.00 MiB`,
+  `114.11 MiB`), the notice names the sessions it skipped, and it points at the setting
+  that changes the outcome.
+- **The 24 MiB log cap was a hardcoded constant.** It is now `usageMaxLogBytes` (default
+  **128 MiB**, configurable in `cordis.yml`) with a per-deployment override in the page's
+  高级设置. On this deployment the one skipped session was 31.9 MiB compressed / 105 MB of
+  JSON / 46,483 events, folding in under a second — the old cap was simply too low, and
+  raising it moved that session into the totals (skipped 1 → 0, today's calls 274 → 521).
+
+### Changed
+
+- 查询端点 became **高级设置**: one disclosure with the quota port and the log limit, one
+  Save. Out-of-range values (below 1 MiB, above 4 GiB, non-numeric) are refused and write
+  nothing.
+
+538 tests, `verify: ok`.
 ## 0.30.0 — 2026-12-04
 
 ### Added
