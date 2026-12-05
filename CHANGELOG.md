@@ -2,26 +2,79 @@
 
 ## 0.32.6 — 2026-12-05
 
-### Changed
+**重启/异常中断后，自动补一次 DSH 官方形状的 retry。**
 
-- **One official retry, always.** The executor now tries the host's own retry first — the empty
-  `prompt({content: []})` the 「继续生成」 button sends — and when the host refuses it because the turn
-  is not a continuable failure (`session/agent-busy … NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT`, which
-  is what a restart's `aborted/disposed` turn always produces), it sends **the identical message**
-  through `agent.followup({content: [], source:{kind:'retry'}})`. Any other refusal is still an
-  error, so a real failure is never masked.
-- The retry append is one shared function now, so the explicit `retry` strategy and the fallback
-  cannot drift apart, and the ledger records `strategy: 'retry'` when the fallback was what ran.
+### 修的是什么
 
-### What this means for 重启/异常中断
+中断续跑（`恢复 → 中断续跑` 那个开关）此前只实现了"官方入口"——用空内容调
+`prompt({content: []})`，也就是聊天框里「继续生成」按钮发的东西。但宿主对重启这个结束原因永远拒绝：
 
-| 上一轮怎么结束 | 走哪条 | 结果 |
+```js
+// dsh-api-session-controller：官方续跑的门槛
+const ending = reason.kind === 'error' && CONTINUABLE_FAILURES.has(code)
+  && state.admitted && state.failedAttempt ? event.seq : null
+```
+
+关机写的是 `turn/end {kind:'aborted', reason:{kind:'disposed'}}`，`kind` 不是 `error`，所以
+`ending` 恒为 null，`prompt` 抛 `session/agent-busy … NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT`。
+于是"重启后自动续跑"从来没真正发出过任何东西。
+
+### 现在怎么走
+
+| 上一轮怎么结束 | 走哪条 | 发出去的东西 |
 | --- | --- | --- |
-| 模型报可重试的错（429/超时/流断…） | 官方 `prompt({content:[]})` | 宿主自己的续跑 |
-| 重启/被叫停（`aborted/disposed`） | 同一条消息经 `followup` 补发 | 一次官方形状的 retry |
-| 官方路径临时拒绝（状态已变） | 同上，自动降级 | 一次官方形状的 retry |
+| 模型报可重试的错（RATE_LIMIT / TIMEOUT / STREAM_CLOSED …） | 宿主官方 retry：`prompt({content: []})` | 空内容 + `source.kind='retry'` |
+| 重启 / 被叫停（`aborted/disposed`） | 官方必然拒绝 → 用**完全相同**的消息经 `agent.followup` 补发 | 同上 |
+| 官方入口临时拒绝（状态已变） | 自动降级到补发 | 同上 |
 
-531 tests (1 new: the refused official retry falls back to the identical message), `verify: ok`.
+其他拒绝（真的恢复不了、写占用等）仍然抛错并记录，不掩盖真实故障。
+
+### 你需要做什么
+
+**重启 DSH。** 这是插件 `lib/` 的改动，刷新页面不会加载。
+
+### 怎么确认生效
+
+`~/.dsh/dsh-agent-control-center/audit.jsonl` 里会依次出现：
+
+```
+recovery.boot            autoContinue scheduled（记录开关状态）
+recovery.scan            scanned=… candidates=…
+recovery.autoContinue    mode=auto candidates=N continued=1 skipped=…
+recovery.resume          target=<会话id> detail=auto kind=interrupted strategy=retry
+```
+
+没生效的话，同一位置会写明确原因：`bail=mode-off` / `bail=no-continuation-api` /
+`result=failed error=…`，或被跳过时的 `code=queued|subagent|too-fresh|attempts`。
+
+### 边界
+
+- **子代理会话不续**：由父级会话负责。
+- **次数与冷却**：每次启动最多 2 次尝试、间隔 2 分钟；每轮最多处理 3 个会话。
+- **只动"没跑完"的会话**：正常结束、用户主动停止（`aborted/user`）的都不碰。
+- **扫描取最近活跃的 30 个**（按插件自己的用量账本游标排序，宿主 header 只有创建时间）。
+
+### 状态（如实）
+
+- **理论**：逐条对照宿主源码验证过——关机签名（`dsh-agent-loop` 的 `turn/end`）、官方续跑门槛
+  （`dsh-api-session-controller` 状态机）、retry 消息合法性（`source.kind==='retry'` + 空内容
+  → `admitted`）、`followup` 会唤醒 driver、`resolveAgent` 能恢复无主会话。
+- **端到端**：**尚未验证**。上一次尝试在扫描之后中断且没有留下记录；0.32.4/0.32.5 已把这处静默
+  补成审计，下一次重启会直接给出结论。
+
+### 同一天的版本链（一个功能，六个补丁）
+
+| 版本 | 修掉的卡点 |
+| --- | --- |
+| 0.32.1 | 扫描取"前 30 个"，活跃会话不在里面 |
+| 0.32.2 | 改按 `header.updatedAt` 排序，但宿主 header 没这个字段 |
+| 0.32.3 | 关机写的是 `aborted/disposed`，判据只认 `interrupted` |
+| 0.32.4 | 早退路径不留痕，补 `bail=` 审计 |
+| 0.32.5 | pass 抛错不留痕，补 `error=` 审计 |
+| 0.32.6 | 执行层只有官方入口，被拒即止；改为官方优先 + 同消息降级 |
+
+531 tests (1 new), `verify: ok`.
+
 ## 0.32.5 — 2026-12-05
 
 ### Changed
