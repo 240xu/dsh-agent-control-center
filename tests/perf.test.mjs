@@ -820,3 +820,25 @@ test('cache: a hung factory times out instead of pinning the key forever', async
   assert.equal(recovered.value, 'ok')
   assert.equal((await cache.resolve('hung', async () => 'unused')).cached, true)
 })
+
+test('cache: the factory timeout settles its promise with nothing else on the loop', async () => {
+  // CI caught this: with the guard timer unref'd, an otherwise-idle event loop
+  // drains with the promise still pending, and node --test reports "Promise
+  // resolution is still pending but the event loop has already resolved". A child
+  // process is the only way to reproduce that condition honestly — the test
+  // runner itself keeps timers alive.
+  const { spawnSync } = await import('node:child_process')
+  const script = `
+    import { createCache } from ${JSON.stringify(new URL('../lib/core/cache.js', import.meta.url).href)}
+    const cache = createCache({ factoryTimeoutMs: 25 })
+    try {
+      await cache.resolve('hung', () => new Promise(() => {}))
+      console.log('settled:resolved')
+    } catch (error) {
+      console.log('settled:' + (/超时/.test(String(error)) ? 'timeout' : 'other'))
+    }
+  `
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000 })
+  assert.equal(child.status, 0, `child exited with ${child.status}: ${child.stderr}`)
+  assert.match(String(child.stdout), /settled:timeout/, 'the timeout must fire instead of the loop draining')
+})

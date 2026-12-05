@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.32.7 — 2026-12-05
+
+**CI 的失败不是文档提交造成的，是一个真实的定时器缺陷。**
+
+### 修的是什么
+
+`cache` 的工厂超时守卫被 `unref()` 了：
+
+```js
+const guard = setTimeout(() => { … settle.reject(new Error('缓存工厂超时…')) }, factoryTimeoutMs)
+if (typeof guard.unref === 'function') guard.unref()   // ← 问题在这
+```
+
+`unref` 之后这个定时器**不再把事件循环撑住**，而它正是唯一会 settle 那个 promise 的东西。于是在"没有别的活儿"的情况下事件循环先排空、promise 永远 pending——`node --test` 报：
+
+```
+not ok - cache: a hung factory times out instead of pinning the key forever
+  error: 'Promise resolution is still pending but the event loop has already resolved'
+```
+
+本机一直绿是因为测试进程里总有别的定时器；CI 的 Node 22 分片里没有，就必现。**这解释了今天 5 次 push 的 5 次 CI 失败**（`gates (22)` 先挂，`gates (24)` 被 fail-fast 取消）。
+
+修法：守卫定时器改为**保持引用**，并写清原因；代价是工厂挂住时进程最多多活 `factoryTimeoutMs`（默认 30 s），而这本来就是超时该做的事。
+
+### 新测试（能抓回这个回归）
+
+`cache: the factory timeout settles its promise with nothing else on the loop` —— 用一个**子进程**复现"事件循环里没有别的活儿"这个条件，断言超时必须触发。已验证：把 `unref` 加回去这条测试立刻红，恢复后绿。
+
+532 tests, `verify: ok`.
+
 ## 0.32.6 — 2026-12-05
 
 **重启/异常中断后，自动补一次 DSH 官方形状的 retry。**
