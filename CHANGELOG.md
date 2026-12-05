@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.32.4 — 2026-12-05
+
+### Changed
+
+- **Every way the boot pass can do nothing is now recorded.** A pass that returned early — mode off,
+  no continuation API, scan unavailable — wrote neither an audit line nor a `lastPass`, so "nothing
+  happened at boot" was indistinguishable from "the pass never ran". Each bail audits
+  `result=skipped` with its reason, and the boot tick audits the decision it took
+  (`recovery.boot result=scheduled|disabled`) before the pass starts.
+
+### Verified against the host source (not inferred)
+
+- `dsh-agent-loop` writes `turn/end {kind:'aborted', reason: <AgentCancelCause>}`; the causes are
+  `user | parent | hook | disposed`. A SIGTERM shutdown is `disposed`, so 0.32.3's criterion matches
+  the host exactly.
+- The host's *official* empty continuation (`prompt` with `content: []`) requires
+  `continuation.stateOf(session).ending !== null`, which is only set when
+  `turn/end.reason.kind === 'error'` with a code in `CONTINUABLE_FAILURES`. An aborted turn never
+  qualifies — so the `official` strategy cannot work for a restart and only the retry message can.
+- That retry message is legitimate: `UserMessage.source` may be `{kind:'retry'}`, and the controller's
+  state machine treats `source.kind === 'retry' && content.length === 0` as `admitted`.
+- `resolveAgent` restores a session with no live agent (`this.resume(...)`), so appending that retry
+  message after a restart is possible.
+
+530 tests, `verify: ok`.
 ## 0.32.3 — 2026-12-05
 
 ### Fixed
