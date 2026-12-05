@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.32.6 — 2026-12-05
+
+### Changed
+
+- **One official retry, always.** The executor now tries the host's own retry first — the empty
+  `prompt({content: []})` the 「继续生成」 button sends — and when the host refuses it because the turn
+  is not a continuable failure (`session/agent-busy … NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT`, which
+  is what a restart's `aborted/disposed` turn always produces), it sends **the identical message**
+  through `agent.followup({content: [], source:{kind:'retry'}})`. Any other refusal is still an
+  error, so a real failure is never masked.
+- The retry append is one shared function now, so the explicit `retry` strategy and the fallback
+  cannot drift apart, and the ledger records `strategy: 'retry'` when the fallback was what ran.
+
+### What this means for 重启/异常中断
+
+| 上一轮怎么结束 | 走哪条 | 结果 |
+| --- | --- | --- |
+| 模型报可重试的错（429/超时/流断…） | 官方 `prompt({content:[]})` | 宿主自己的续跑 |
+| 重启/被叫停（`aborted/disposed`） | 同一条消息经 `followup` 补发 | 一次官方形状的 retry |
+| 官方路径临时拒绝（状态已变） | 同上，自动降级 | 一次官方形状的 retry |
+
+531 tests (1 new: the refused official retry falls back to the identical message), `verify: ok`.
 ## 0.32.5 — 2026-12-05
 
 ### Changed

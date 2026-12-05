@@ -1316,3 +1316,35 @@ test('recovery: a user stop is not continuable, even though it also aborts the t
     assert.equal(decision?.eligible, false, 'the user asked for the stop; do not undo it')
   }
 })
+
+test('recovery: an official retry the host refuses falls back to the same message', async (t) => {
+  // Even a turn the host once called a continuable failure can be refused later
+  // (input consumed, state moved on). The answer is not "give up": send the same
+  // empty retry message through the agent, which is byte-for-byte what the
+  // 「继续生成」 button sends.
+  const home = await makeTempHome(t)
+  const followups = []
+  const agent = { followup(message) { followups.push(message) } }
+  const controller = {
+    async prompt() {
+      const error = new Error('generation continuation is unavailable')
+      error.code = 'session/agent-busy'
+      error.details = { reason: 'NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT' }
+      throw error
+    },
+    async resolveAgent() {
+      return { agent }
+    },
+  }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-1', 'RATE_LIMIT')]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+  })
+  const answer = await module.methods['recovery.resumeOnce']({ sessionId: 'f-1', confirm: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.strategy, 'retry', 'the fallback reports what it actually sent')
+  assert.equal(followups.length, 1)
+  assert.deepEqual(followups[0].content, [])
+  assert.equal(followups[0].source.kind, 'retry')
+})
