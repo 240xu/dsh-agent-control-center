@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.32.5 — 2026-12-05
+
+### Changed
+
+- **A boot pass that throws now audits the error.** The 02:49 boot wrote its `recovery.scan` line and
+  then nothing: no `recovery.autoContinue`, no `lastPass`. A throw between the scan and the final
+  audit was indistinguishable from a pass that never ran. The boot invoker now records
+  `result=failed detail=error=…` before logging.
+
+### Theory, confirmed against the host source
+
+- `followup({content: [], source: {kind:'retry'}})` → `send(..., 'next-turn', true)` → `wakeDriver()`:
+  a retry message queued on a resumed, idle agent **does** open a turn (`dsh-agent-loop` `followup`).
+- The official empty continuation needs `conversationContinuation !== null`, which is only set for
+  `turn/end.reason.kind === 'error'` with a code in `CONTINUABLE_FAILURES`
+  (`dsh-api-session-controller` state machine). `aborted`/`disposed` never qualifies, so the plugin's
+  `official` strategy cannot apply to a restart — the retry message is the only path, and it is the
+  one the plugin takes when `autoContinueCopyRetry` (default on) is set.
+- The plugin's own `CONTINUABLE_FAILURES` list is identical to the host's seven codes.
+- `inbox` is a projection over `agent/inbox/spliced`; a disposed abort clears `claim.interrupted`,
+  so a restart generally leaves nothing pending — the plugin's `queued` skip only fires when the
+  host really did retain a queued message.
+
+530 tests, `verify: ok`.
 ## 0.32.4 — 2026-12-05
 
 ### Changed
