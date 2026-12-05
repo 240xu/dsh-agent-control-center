@@ -1220,32 +1220,30 @@ test('recovery: the switch round-trips between off and auto', async (t) => {
 })
 
 test('recovery: the scan budget covers the sessions that were running, not the first N listed', async (t) => {
-  // The host lists hundreds of sessions in its own order. A slice of them that
-  // ignores recency can miss the session that was mid-turn when the process
-  // died, which is the only session this feature exists for.
+  // The host header carries createdAt only, so a months-old conversation ranks
+  // last by the header alone even when it was the one running a second before the
+  // crash. The usage cursor is the plugin's own per-session "last activity".
   const home = await makeTempHome(t)
-  const interrupted = [
-    turnStart(0),
-    userMessage(1, '继续'),
-    stepStart(2),
-  ]
+  const interrupted = [turnStart(0), userMessage(1, '继续'), stepStart(2)]
   const finished = [turnStart(0), userMessage(1, '做完了'), turnEnd(2)]
-  // 40 finished sessions listed first, then the one that was interrupted.
   const sessions = []
   for (let index = 0; index < 40; index += 1) {
-    const record = sessionRecord(`s-old-${index}`)
-    record.header.createdAt = T0 - 1000 - index
-    record.header.updatedAt = T0 - 1000 - index
+    const record = sessionRecord(`s-recent-${index}`)
+    record.header.createdAt = T0 - index
     sessions.push({ record, events: finished })
   }
+  // Created long ago, but the ledger says it wrote usage just before the crash.
   const live = sessionRecord('s-interrupted')
-  live.header.createdAt = T0 - 50_000
-  live.header.updatedAt = T0 - 10
+  live.header.createdAt = T0 - 60 * 24 * 60 * 60 * 1000
   sessions.push({ record: live, events: interrupted })
 
-  const { module } = await buildModule(home, {
+  const { module, core } = await buildModule(home, {
     sessionQuery: fakeSessionQuery(sessions),
     agents: fakeAgents({}),
+  })
+  await core.storage.updateLedger((doc) => {
+    doc.cursor['s-interrupted'] = { seq: 12, updatedAt: new Date().toISOString() }
+    return doc
   })
   const result = await module.methods['recovery.scan']({})
   assert.equal(result.available, true)

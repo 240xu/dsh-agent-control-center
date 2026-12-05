@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.32.2 — 2026-12-05
+
+### Fixed
+
+- **0.32.1's recency ranking could not work: the host's session header has `createdAt` and no
+  modification time.** Ranking by the header therefore fell back to creation order, and a
+  conversation started days ago still ranked last — which is why the 23:52 restart logged
+  `candidates=2 continued=0 skipped=2` again. The scan now ranks by the plugin's own usage cursor
+  (`usage-ledger.json` → `cursor[sessionId].updatedAt`), the one cheap per-session last-activity
+  record it already keeps. On this deployment that puts the conversation that had been running
+  1 second before the crash at the top of the 30-session budget.
+
+528 tests, `verify: ok`.
+
+### Known limits
+
+- A session that never produced a model call has no usage cursor; it ranks by `createdAt` and can
+  fall outside the budget. Such a session has nothing to continue, so this is not a gap in practice.
 ## 0.32.1 — 2026-12-04
 
 ### Fixed
