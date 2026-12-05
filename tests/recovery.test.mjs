@@ -54,6 +54,15 @@ function turnEnd(seq, turn = 1, kind = 'completed', code) {
   return ev('turn/end', seq, { turn, reason: code === undefined ? { kind } : { kind, error: { code } } })
 }
 
+/**
+ * The turn end the host actually writes when the runtime is torn down mid-turn:
+ * `{kind: 'aborted', reason: {kind: 'disposed'}}`.
+ * @param {number} seq @param {number} [turn]
+ */
+function turnEndDisposed(seq, turn = 1) {
+  return ev('turn/end', seq, { turn, reason: { kind: 'aborted', reason: { kind: 'disposed' } } })
+}
+
 /** @param {number} seq @param {number} turn @param {number} step */
 function stepStart(seq, turn = 1, step = 1) {
   return ev('step/start', seq, { turn, step })
@@ -1252,4 +1261,58 @@ test('recovery: the scan budget covers the sessions that were running, not the f
     result.candidates.some((candidate) => candidate.sessionId === 's-interrupted'),
     `the recently-active session must be inside the budget: ${JSON.stringify(result.candidates.map((c) => c.sessionId))}`,
   )
+})
+
+test('recovery: a graceful restart ends the turn as aborted/disposed, which is still an interruption', async (t) => {
+  // Stopping the process with SIGTERM does not leave an unbalanced turn: the host
+  // writes `turn/end {kind:'aborted', reason:{kind:'disposed'}}`. That is the
+  // ordinary "went away mid-turn" signature, and the only one a restart produces.
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '继续'),
+    stepStart(2),
+    assistantToolCall(3, 1, 1, 'call_1', 'bash'),
+    toolCall(4, 1, 1, 'call_1', 'bash'),
+    toolResult(5, 1, 1, 'call_1'),
+    stepEnd(6),
+    turnEndDisposed(7),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-disposed'), events }]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() {}, async resolveAgent() { return { agent: fakeAgent().agent } } },
+  })
+  const scan = await module.methods['recovery.scan']({})
+  assert.equal(scan.candidateCount, 1, 'a disposed abort is a candidate')
+  const candidate = scan.candidates[0]
+  assert.equal(candidate.lastTurnEndReason, 'aborted')
+  assert.equal(candidate.lastTurnEndDetail, 'disposed')
+  // The plan is the same classifier the automatic pass uses, without writing.
+  const plan = await module.methods['recovery.resumePlan']({})
+  const row = (plan.candidates ?? []).find((entry) => entry.sessionId === 's-disposed')
+  assert.ok(row, JSON.stringify(plan.candidates?.map((entry) => entry.sessionId)))
+  assert.equal(row.kind, 'interrupted')
+  assert.equal(row.eligible, true, `must be continuable: ${row.reason}`)
+})
+
+test('recovery: a user stop is not continuable, even though it also aborts the turn', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    turnStart(0),
+    userMessage(1, '继续'),
+    stepStart(2),
+    ev('turn/end', 3, { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } }),
+  ]
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([{ record: sessionRecord('s-userstop'), events }]),
+    agents: fakeAgents({}),
+  })
+  const scan = await module.methods['recovery.scan']({})
+  const candidate = scan.candidates.find((entry) => entry.sessionId === 's-userstop')
+  if (candidate !== undefined) {
+    const pass = await module.methods['recovery.autoContinue.run']({ mode: 'notify' })
+    const decision = (pass.decisions ?? []).find((entry) => entry.sessionId === 's-userstop')
+    assert.equal(decision?.eligible, false, 'the user asked for the stop; do not undo it')
+  }
 })

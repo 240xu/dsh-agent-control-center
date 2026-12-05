@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.3 — 2026-12-05
+
+### Fixed
+
+- **A graceful restart never produced a continuable turn.** Stopping the host writes
+  `turn/end {kind:'aborted', reason:{kind:'disposed'}}` — it does not leave the turn unbalanced.
+  The analyser only recognised `kind === 'interrupted'`, so the turn read as "finished", the session
+  never became a candidate, and auto-continue logged `candidates=2 continued=0 skipped=2` on every
+  restart. `aborted` + nested `disposed` is now treated as an interruption; a user pressing stop
+  aborts with a different nested reason and is still left alone.
+- The `not-interrupted` skip now says which turn end it saw, instead of a bare "not continuable".
+
+530 tests (2 new: a disposed abort is continuable, a user stop is not), `verify: ok`.
 ## 0.32.2 — 2026-12-05
 
 ### Fixed
