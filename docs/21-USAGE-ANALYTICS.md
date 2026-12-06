@@ -22,7 +22,15 @@
 | `TokenUsage` 字段：`inputTokens`（未缓存）、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`reasoningTokens` | `@deepseek-ai/dsh-llm` |
 | 台账桶字段：上述五项 + `calls`；不存单价、不存金额 | `usage-ledger.js` `BUCKET_FIELDS` |
 | 计费输入 = 未缓存输入 + 缓存读 + 缓存写；总 tokens = 计费输入 + 输出 | `totalsOf()` |
-| 幂等：每会话 `cursor.seq` 水位，`event.seq > cursor` 才计入 | `foldSessionEvents()` |
+| 幂等：每会话 `cursor.seq` 高水位，`event.seq > cursor` 才计入 | `foldSessionEvents()` |
+| 迟到 seq：低于高水位的事件按「已计入」处理，宁可少计不重复计 | 见下方说明 |
+
+### 为什么迟到 seq 宁可少计
+
+高水位（`cursor.seq` 只增不减）是唯一能在有界存储下保证「同一日志回放两次不翻倍」的方案。
+曾尝试用「已折叠 seq 稀疏集合」支持乱序补计，但真实日志里 usage 事实之间隔着大量非 usage 事件，
+集合会持续增长并触发上限截断；截断后的条目在下次冷启动回放时被重新计入——实测 150 次调用
+重放后变成 248 次。少计一条罕见的迟到事件，远好过长期把用量放大三分之一。
 
 结论：**per-provider 和 per-model 用量都是既有事件的投影**，不需要额外埋点，
 也不需要宿主新接口。成本是唯一需要新增输入的维度（单价表）。
@@ -201,7 +209,7 @@ Copilot、Gemini Code Assist 等）；但**按模型的用量/账单报表**多�
 ## 10. 超大日志会话（0.30.1）
 
 自动回放只读不超过 `usageMaxLogBytes` 的会话日志（默认 128 MiB，可在 `cordis.yml` 配、
-也可在使用统计页的「高级设置」里按部署覆盖）。
+也可在使用统计页的「统计上限」里按部署覆盖）。
 
 - 超过上限的会话**不参与自动统计**，页面顶部会列出数量、合计大小、上限和**具体会话 id**；
 - 提高上限后，下一次回放会把它们计入（不需要重算）；

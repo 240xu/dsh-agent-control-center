@@ -58,6 +58,10 @@
     const found = Number(detection.detected ?? 0)
     const skipped = Array.isArray(detection.skipped) ? detection.skipped : []
     const notes = Array.isArray(detection.notes) ? detection.notes : []
+    // The panel prints a bounded slice of both lists; the received count is what
+    // makes a capped slice legible as a slice instead of a complete inventory.
+    const parts = [...skipped.slice(0, 12).map((entry) => `${entry.name}：${entry.reason}`), ...notes.slice(0, 4)]
+    const received = skipped.length + notes.length
     if (skipped.length === 0 && notes.length === 0) {
       return h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, props.t('usage.quotaDetectedLine', { count: String(found), skipped: '0' }))
     }
@@ -74,9 +78,12 @@
         ? h(
             'div',
             { style: { fontSize: '11px', color: TOKENS.faint, display: 'flex', flexDirection: 'column', gap: '2px', paddingLeft: '18px' } },
-            ...[...skipped.slice(0, 12).map((entry) => `${entry.name}：${entry.reason}`), ...notes.slice(0, 4)].map((part, index) =>
+            ...parts.map((part, index) =>
               h('span', { key: `detect-${index}` }, part),
             ),
+            parts.length < received
+              ? h('span', { style: { color: TOKENS.weak } }, props.t('usage.detectionShown', { shown: String(parts.length), total: String(received) }))
+              : null,
           )
         : null,
     )
@@ -430,6 +437,18 @@
       forceRef.current = true
       state.reload()
     }
+    const detectionNote = data !== null && data.detection && data.detection.enabled === true
+      ? h(DetectionNote, { detection: data.detection, t })
+      : null
+    // Sign-in is offered whenever detection names an OpenDesign endpoint, so a
+    // run where every probe failed (no credential yet) still reaches the button
+    // that would fix it, instead of only an unavailable notice.
+    const openDesignRelevant = (() => {
+      const skipped = data !== null && Array.isArray(data.detection?.skipped) ? data.detection.skipped : []
+      if (skipped.some((entry) => /OpenDesign|VELA_CONTROL_KEY/.test(String(entry.reason ?? '')))) return true
+      const providers = data !== null && Array.isArray(data.providers) ? data.providers : []
+      return providers.some((entry) => String(entry.flavor ?? '').startsWith('opendesign'))
+    })()
     return h(
       C.Card,
       {
@@ -441,7 +460,20 @@
         : state.status === 'error'
           ? h(C.ErrorBox, { error: state.error, label: t('usage.quotaFailed'), onRetry: refresh })
           : data === null || data.available !== true
-            ? h(C.Notice, { tone: 'info' }, `${t('usage.quotaUnconfigured')} — ${String(data && data.reason ? data.reason : '')}`, h('span', { style: { fontSize: '11px', color: TOKENS.faint, display: 'block', marginTop: '4px' } }, t('usage.quotaUnconfiguredHint')))
+            // Unavailable is the state the detection summary and the sign-in entry
+            // exist for: print the reason, then what was detected and why each
+            // endpoint was skipped, then the way to sign in.
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+                h(C.Notice, { tone: 'info' }, `${t('usage.quotaUnconfigured')} — ${String(data && data.reason ? data.reason : '')}`, h('span', { style: { fontSize: '11px', color: TOKENS.faint, display: 'block', marginTop: '4px' } }, t('usage.quotaUnconfiguredHint'))),
+                detectionNote,
+                // The statistics limit lives here too: the partial-usage notice
+                // points at it, and that notice can appear while quota is
+                // unavailable. Without it the advice leads nowhere.
+                h(LimitsBlock, { t }),
+                h(OpenDesignSignIn, { t, relevant: openDesignRelevant, onDone: props.onSignedIn }),
+              )
             : h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
@@ -498,18 +530,12 @@
                 )),
                 h(OpenDesignSignIn, {
                   t,
-                  relevant: (() => {
-                    const skipped = Array.isArray(data.detection?.skipped) ? data.detection.skipped : []
-                    if (skipped.some((entry) => /OpenDesign|VELA_CONTROL_KEY/.test(String(entry.reason ?? '')))) return true
-                    return data.providers.some((entry) => String(entry.flavor ?? '').startsWith('opendesign'))
-                  })(),
+                  relevant: openDesignRelevant,
                   onDone: props.onSignedIn,
                 }),
                 h(LimitsBlock, { t }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
-                data.detection && data.detection.enabled === true
-                  ? h(DetectionNote, { detection: data.detection, t })
-                  : null,
+                detectionNote,
               ),
     )
   }
@@ -1320,9 +1346,11 @@
       }
     }
 
+    const pending = overview.pending === true
+    // A day without records has no bucket sizes either: printing 0 for them made
+    // the detail line contradict the em dashes directly above it.
     const cellValue = (value) => (hasDayData && pending !== true ? num(value) : '—')
 
-    const pending = overview.pending === true
     const partial = overview.partial && typeof overview.partial === 'object' ? overview.partial : {}
     const partialVisible = partial.available === true && num(partial.skippedLarge) > 0
     // Naming the sessions is what makes the warning actionable; the server keeps
@@ -1455,10 +1483,10 @@
               'p',
               { style: { margin: 0, fontSize: '11px', lineHeight: '16px', color: TOKENS.faint } },
               t('usage.bucketLine', {
-                input: num(totals.billedInputTokens),
-                uncached: num(totals.uncachedInputTokens),
-                read: num(totals.cacheReadTokens),
-                write: num(totals.cacheWriteTokens),
+                input: cellValue(totals.billedInputTokens),
+                uncached: cellValue(totals.uncachedInputTokens),
+                read: cellValue(totals.cacheReadTokens),
+                write: cellValue(totals.cacheWriteTokens),
               }),
             ),
           ),

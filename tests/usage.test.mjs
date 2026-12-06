@@ -967,7 +967,8 @@ test('usage: the previous window drives deltas and the $/M outlier flag', async 
 })
 test('usage: folded facts carry their peak/off-peak window', async (t) => {
   const home = await makeTempHome(t)
-  const env = buildUsage({ home, config: { usagePrices: [{ provider: 'a', model: 'm', input: 1, output: 2 }], usageBuiltinPrices: false }, services: {} })
+  // 谷时折扣按价格声明，不按时间无条件打折：这里显式 opt-in，与内置 DeepSeek 价一致。
+  const env = buildUsage({ home, config: { usagePrices: [{ provider: 'a', model: 'm', input: 1, output: 2, offPeakRatio: 0.5 }], usageBuiltinPrices: false }, services: {} })
   await env.module.init()
   const today = localDayKey()
   const usage = (i, o, c) => ({ inputTokens: i, outputTokens: o, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: c })
@@ -992,6 +993,26 @@ test('usage: folded facts carry their peak/off-peak window', async (t) => {
   assert.equal(row.cost, 0.0003)
   const flat = await env.module.methods['usage.byProvider']({ days: 1 })
   assert.equal(flat.providers[0].cost, row.cost)
+})
+
+test('usage: a price without an off-peak ratio is billed flat all day', async (t) => {
+  // 谷时窗口是 DeepSeek 的计费表，不是通用夜间折扣。第三方模型在谷时段仍按原价。
+  const home = await makeTempHome(t)
+  const env = buildUsage({
+    home,
+    config: { usagePrices: [{ provider: 'third', model: 'x', input: 1, output: 2 }], usageBuiltinPrices: false },
+    services: {},
+  })
+  await env.module.init()
+  const today = localDayKey()
+  const cell = (i, o, c) => ({ inputTokens: i, outputTokens: o, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: c })
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: { third: { x: { ...cell(200, 100, 2), peak: cell(100, 50, 1), offPeak: cell(100, 50, 1) } } },
+  }))}\n`)
+  const row = (await env.module.methods['usage.byProvider']({ days: 1 })).providers.find((entry) => entry.provider === 'third')
+  // 全部按峰时价：(200@1 + 100@2)/1M = 0.0004，不打折。
+  assert.equal(row.cost, 0.0004)
+  assert.equal(row.offPeakShare, 0.5, '窗口仍然被记录，只是不计折扣')
 })
 
 test('usage: built-in DeepSeek prices price known models and name the source', async (t) => {
@@ -1219,4 +1240,71 @@ test('usage: an out-of-range limit is refused and writes nothing', async (t) => 
   }
   const limits = await env.module.methods['usage.limits.get']({})
   assert.equal(limits.source, 'default', 'a refusal writes nothing')
+})
+
+test('usage: a replay cannot regress the remembered route', async (t) => {
+  // Replay re-reads the whole log. Writing every historical route would leave an
+  // older provider/model behind, and the next turn (which carries no route event
+  // of its own) would be attributed to it.
+  const home = await makeTempHome(t)
+  const { core } = buildUsage({ home, config: { usageBuiltinPrices: false }, services: {} })
+  const ledger = core.storage
+  const doc = await ledger.readLedger()
+  const events = [
+    { type: 'request/context', seq: 1, time: 1, data: { provider: 'old', model: 'm1' } },
+    { type: 'assistant/message', seq: 2, time: 2, data: { usage: { inputTokens: 10, outputTokens: 5, calls: 1 } } },
+    { type: 'request/context', seq: 3, time: 3, data: { provider: 'new', model: 'm2' } },
+    { type: 'assistant/message', seq: 4, time: 4, data: { usage: { inputTokens: 10, outputTokens: 5, calls: 1 } } },
+  ]
+  const { foldSessionEvents } = await import('../lib/core/usage-ledger.js')
+  foldSessionEvents(doc, { sessionId: 'route-replay', events, route: null, now: new Date() })
+  assert.equal(doc.routes['route-replay'].provider, 'new')
+
+  // The replay delivers the same (older) prefix first.
+  foldSessionEvents(doc, { sessionId: 'route-replay', events: events.slice(0, 2), route: null, now: new Date() })
+  assert.equal(doc.routes['route-replay'].provider, 'new', 'an older route must not overwrite the newest one')
+})
+
+test('usage: a route remembers the seq that guards it across a round-trip', async (t) => {
+  // `routes` must survive sanitise, or a later replay would re-attribute the
+  // session to its oldest provider/model.
+  const home = await makeTempHome(t)
+  const { sanitizeLedger } = await import('../lib/core/usage-ledger.js')
+  const out = sanitizeLedger({
+    version: 1,
+    days: {},
+    cursor: { s1: { seq: 7, updatedAt: new Date().toISOString() } },
+    routes: { s1: { provider: 'p', model: 'm', seq: 9 } },
+  }, {}).doc
+  assert.equal(out.cursor.s1.seq, 7)
+  assert.equal(out.routes.s1.seq, 9, 'the route keeps the seq that guards it')
+  assert.equal(out.routes.s1.provider, 'p')
+})
+
+test('usage: a long log replays without double counting', async (t) => {
+  // Every cold start re-reads the whole Session log. 250 usage facts (the size of
+  // a real long conversation) must fold to the same totals on the second read; a
+  // bounded per-seq set would be replayed and double the count.
+  const home = await makeTempHome(t)
+  const { foldSessionEvents, emptyLedgerDoc } = await import('../lib/core/usage-ledger.js')
+  const doc = emptyLedgerDoc()
+  const t0 = Date.now()
+  const facts = Array.from({ length: 250 }, (_, i) => ({
+    type: 'assistant/message',
+    seq: 4 + i * 2,
+    time: t0 + i * 1000,
+    data: { usage: { inputTokens: 10, outputTokens: 1, calls: 1 } },
+  }))
+  const cell = () => Object.values(Object.values(Object.values(doc.days)[0])[0])[0]
+  foldSessionEvents(doc, { sessionId: 'long', events: facts, route: null, now: new Date() })
+  assert.equal(cell().calls, 250)
+  const replayed = foldSessionEvents(doc, { sessionId: 'long', events: facts, route: null, now: new Date() })
+  assert.equal(replayed.counted, 0, 'a replay folds nothing twice')
+  assert.equal(cell().calls, 250)
+
+  // The same through a save/load cycle, which is what a restart actually does.
+  const { sanitizeLedger } = await import('../lib/core/usage-ledger.js')
+  const reloaded = sanitizeLedger(doc, {}).doc
+  foldSessionEvents(reloaded, { sessionId: 'long', events: facts, route: null, now: new Date() })
+  assert.equal(Object.values(Object.values(Object.values(reloaded.days)[0])[0])[0].calls, 250)
 })

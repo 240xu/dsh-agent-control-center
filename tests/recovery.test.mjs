@@ -185,6 +185,41 @@ function fakeAgents(statusById) {
  * @param {Record<string, unknown>} services
  * @param {Record<string, unknown>} [configOverrides]
  */
+/**
+ * Build a module, run `init()` (which schedules the boot pass), and read back the
+ * resume decisions the pass recorded.
+ * @param {string} home
+ * @param {Record<string, unknown>} services
+ * @param {Record<string, unknown>} configOverrides
+ */
+async function bootModule(home, services, configOverrides = {}) {
+  const built = await buildModule(home, services, { autoContinueFirstPassDelayMs: 0, ...configOverrides })
+  await built.module.init()
+  // Wait for the boot pass to record its decisions, not for the scan: the scan
+  // exists before the pass and would end the wait too early.
+  const started = Date.now()
+  let status = null
+  while (Date.now() - started < 5_000) {
+    status = await built.module.methods['recovery.autoContinue.get']({})
+    if (status.lastPass !== null && status.lastPass !== undefined) break
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  const plan = status
+  return {
+    ...built,
+    /** The decisions the boot pass wrote, as the page reads them. */
+    async lastPass() {
+      const status = await built.module.methods['recovery.autoContinue.get']({})
+      const sessions = Object.values(status.records ?? {})
+      return {
+        decisions: sessions.map((row) => ({ sessionId: row.sessionId, code: row.status === 'continued' ? 'ready' : String(row.reason ?? '') })),
+        counts: { continued: sessions.filter((row) => row.status === 'continued').length },
+        plan,
+      }
+    },
+  }
+}
+
 async function buildModule(home, services, configOverrides = {}) {
   const ctx = fakeCtx({ services })
   const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc'), ...configOverrides }))
@@ -1347,4 +1382,109 @@ test('recovery: an official retry the host refuses falls back to the same messag
   assert.equal(followups.length, 1)
   assert.deepEqual(followups[0].content, [])
   assert.equal(followups[0].source.kind, 'retry')
+})
+
+test('recovery: my own retry advancing the Session does not block the next attempt', async (t) => {
+  // A successful append writes inbox/spliced + user/message + turn/start, so the
+  // tail seq moves. That is my own doing: the next pass must be able to retry
+  // again (subject to cooldown/attempts), not call it "progressed".
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-own')
+  // The host writes the retry into the log during `followup`, so the tail really
+  // does move inside the pass. Simulating the write afterwards would leave a
+  // stale recorded tail and the test would not exercise the real sequence.
+  const agent = {
+    followup() {
+      session.events.push(
+        ev('agent/inbox/spliced', 7, {}),
+        ev('user/message', 8, { content: [], source: { kind: 'retry' } }),
+        ev('turn/start', 9, { turn: 2 }),
+      )
+    },
+  }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const first = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(first.counts.continued, 1)
+
+  const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const codes = second.decisions.map((decision) => decision.code)
+  assert.ok(!codes.includes('progressed'), `own retry must not read as progress: ${codes.join(',')}`)
+  assert.ok(codes.includes('cooldown') || codes.includes('attempts'), `expected the budget to gate it: ${codes.join(',')}`)
+})
+
+test('recovery: a Session that really moved on is never continued again', async (t) => {
+  // Anything the user or the model appended *after* my own retry is real progress:
+  // continuing on top of it would replay work that already happened.
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-moved')
+  const fake = fakeAgent()
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent: fake.agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  await module.methods['recovery.autoContinue.run']({ confirm: true })
+  session.events.push(
+    ev('agent/inbox/spliced', 7, {}),
+    ev('user/message', 8, { content: [], source: { kind: 'retry' } }),
+    ev('turn/start', 9, { turn: 2 }),
+    // The model got work done before the next interruption.
+    ev('assistant/message', 10, { turn: 2, step: 1, content: [{ type: 'text', text: 'done half' }] }),
+    turnEnd(11, 2, 'interrupted'),
+  )
+  const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const row = second.decisions.find((decision) => decision.sessionId === 'c-moved')
+  assert.equal(row.code, 'progressed', JSON.stringify(second.decisions))
+})
+
+test('recovery: the boot pass continues a session interrupted moments ago', async (t) => {
+  // The whole point of the feature is to pick up a graceful restart. The 5-minute
+  // "too fresh" guard exists for manual refreshes, where the user may be typing;
+  // applying it to the boot tick left the feature inert after a quick restart.
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-boot')
+  // The turn end is seconds old, not weeks.
+  session.events[session.events.length - 1].time = Date.now() - 8_000
+  const agent = { followup() { session.events.push(ev('user/message', 7, { content: [], source: { kind: 'retry' } })) } }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  // The boot pass runs itself; no explicit run call. `init()` already ran with the
+  // default 8 s delay, so this case drives the same path through a fresh module
+  // whose delay is zero and reads the pass it recorded.
+  const booted = await bootModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+    config: { autoContinueFirstPassDelayMs: 0 },
+  })
+  const pass = await booted.lastPass()
+  const row = pass.decisions.find((decision) => decision.sessionId === 'c-boot')
+  assert.equal(row?.code, 'ready', JSON.stringify(pass.decisions))
+  assert.equal(pass.counts.continued, 1)
+})
+
+test('recovery: a manual pass still refuses a session interrupted moments ago', async (t) => {
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-manual')
+  session.events[session.events.length - 1].time = Date.now() - 8_000
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent: fakeAgent().agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const row = pass.decisions.find((decision) => decision.sessionId === 'c-manual')
+  assert.equal(row?.code, 'too-fresh', JSON.stringify(pass.decisions))
+  assert.equal(pass.counts.continued, 0)
 })

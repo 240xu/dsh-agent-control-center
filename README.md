@@ -90,8 +90,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.32.7.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.32.7.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.33.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.33.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -100,7 +100,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.32.7
+dsh plugin --profile web add dsh-agent-control-center@0.33.0
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -111,7 +111,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.32.7","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.33.0","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -139,7 +139,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.32.7
+# → dsh-agent-control-center@0.33.0
 ```
 
 ---
@@ -202,9 +202,8 @@ silently disabling a page.
 | --- | --- | --- |
 | `enabled` | `true` | Mount the section, its route and its client bundle |
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | Where the ledger, state, backups and templates live |
-| `usagePrices` | `[]` | Hand-written rates: `{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeakRatio?}` per 1M tokens |
+| `usagePrices` | `[]` | Hand-written rates: `{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}` per 1M tokens; `offPeak: true` opts the price into DeepSeek's off-peak window at `usageOffPeakRatio`, and a numeric `offPeakRatio` sets that price's own ratio |
 | `usagePriceTablePath` | `''` | Local LiteLLM `model_prices_and_context_window.json` |
-| `usageCatalogAliases` | `{}` | Pin a route to one catalog, e.g. `{opendesign: "opencode-go"}` |
 | `usageRetentionDays` | `180` | Ledger retention window |
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |
 | `quotaProviders` | `[]` | Explicit quota sources; empty means “no request at all” |

@@ -131,7 +131,7 @@ WorkBuddy、Cursor、Windsurf、Kiro、Warp、Amp、Factory、Augment、JetBrain
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
 | `usageMaxLogBytes` | 128 MiB | 自动回放单会话日志上限；超过的会话不参与统计并在页面列出 |
-| `state.settings.limits.maxLogBytes` | — | 页面「高级设置」里的按部署覆盖（优先于配置） |
+| `state.settings.limits.maxLogBytes` | — | 页面「统计上限」里的按部署覆盖（优先于配置） |
 
 ## 工作区打包（0.31.0）
 
