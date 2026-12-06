@@ -796,7 +796,10 @@
     const next = peak.nextChangeAt
       ? t('usage.peakNext', { time: ACC.fmt.dateTime(peak.nextChangeAt) })
       : ''
-    return `${state} · ${detail}${next.length > 0 ? ` · ${next}` : ''}`
+    // The rule exempts Chinese public holidays; when the calendar was never
+    // configured a weekday holiday is billed at peak, and the label must admit it.
+    const unconfigured = peak.holidaysConfigured === false ? t('usage.peakNoHolidays') : ''
+    return [state, detail, next, unconfigured].filter((part) => part.length > 0).join(' · ')
   }
 
   function ProviderModelBlock(props) {

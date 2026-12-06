@@ -842,3 +842,17 @@ test('cache: the factory timeout settles its promise with nothing else on the lo
   assert.equal(child.status, 0, `child exited with ${child.status}: ${child.stderr}`)
   assert.match(String(child.stdout), /settled:timeout/, 'the timeout must fire instead of the loop draining')
 })
+
+test('cache: a factory that times out cannot overwrite the value a retry stored', async (t) => {
+  // The abandoned run is still in flight when the retry succeeds. Without
+  // invalidating it at timeout, it settles last and clobbers the fresh value.
+  const cache = createCache({ factoryTimeoutMs: 20 })
+  const slow = cache.resolve('race', () => new Promise((resolve) => setTimeout(() => resolve('SLOW'), 60)))
+  await assert.rejects(slow, /超时/)
+  const retry = await cache.resolve('race', async () => 'FAST')
+  assert.equal(retry.value, 'FAST')
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  const after = await cache.resolve('race', async () => 'UNUSED')
+  assert.equal(after.value, 'FAST', 'the abandoned factory must not win the race')
+  assert.equal(after.cached, true)
+})

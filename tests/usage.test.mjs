@@ -1308,3 +1308,52 @@ test('usage: a long log replays without double counting', async (t) => {
   foldSessionEvents(reloaded, { sessionId: 'long', events: facts, route: null, now: new Date() })
   assert.equal(Object.values(Object.values(Object.values(reloaded.days)[0])[0])[0].calls, 250)
 })
+
+test('usage: one model billed in two currencies never reports a single total', async (t) => {
+  // The same model can run on two providers with different currencies. Summing
+  // their amounts would produce a number that exists in no currency.
+  const home = await makeTempHome(t)
+  const t1 = localDayKey()
+  const cell = (input, output) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
+  const env = buildUsage({
+    home,
+    config: {
+      usageBuiltinPrices: false,
+      usagePrices: [
+        { provider: 'usd', model: 'shared', currency: 'USD', input: 1, output: 1 },
+        { provider: 'eur', model: 'shared', currency: 'EUR', input: 2, output: 2 },
+      ],
+    },
+    services: {},
+  })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [t1]: { usd: { shared: cell(1_000_000, 0) }, eur: { shared: cell(1_000_000, 0) } },
+  }))}\n`)
+  const answer = await env.module.methods['usage.byModel']({ days: 1 })
+  const row = answer.models.find((entry) => entry.model === 'shared')
+  assert.equal(row.cost, null, 'no total across currencies')
+  assert.equal(row.currency, null)
+  assert.deepEqual([...row.currencies].sort(), ['EUR', 'USD'])
+})
+
+test('usage: an unconfigured holiday calendar is disclosed, not assumed', async (t) => {
+  // The published rule excludes Chinese public holidays. Without a configured
+  // calendar a weekday holiday bills at peak, and the panel has to say so rather
+  // than present the discount as fully applied.
+  const home = await makeTempHome(t)
+  const plain = buildUsage({ home, config: { usageBuiltinPrices: false }, services: {} })
+  await plain.module.init()
+  const withoutCalendar = await plain.module.methods['usage.overview']({})
+  assert.equal(withoutCalendar.peak.holidaysConfigured, false)
+
+  const home2 = await makeTempHome(t)
+  const configured = buildUsage({
+    home: home2,
+    config: { usageBuiltinPrices: false, usagePeakHolidays: ['2026-10-01'] },
+    services: {},
+  })
+  await configured.module.init()
+  const withCalendar = await configured.module.methods['usage.overview']({})
+  assert.equal(withCalendar.peak.holidaysConfigured, true)
+})

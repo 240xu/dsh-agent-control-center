@@ -1,0 +1,218 @@
+/**
+ * Client rendering tests.
+ *
+ * The client sources are plain scripts that share one closure, so they are
+ * evaluated in a VM with a minimal React shim: enough to run the real page code
+ * and read the text it would print. These assertions cover the two regressions
+ * that shipped without a test — a no-data day rendering zeros, and the detection
+ * panel disappearing exactly when it is needed.
+ *
+ * @module dsh-agent-control-center/tests/client
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
+import vm from 'node:vm'
+
+const SRC = path.resolve(import.meta.dirname, '..', 'src', 'client')
+
+/** Minimal element: the tests only read text, so props are irrelevant. */
+function element(type, props, ...children) {
+  return { type, props: props ?? {}, children: children.flat(Infinity) }
+}
+
+/** A hook shim whose state is stored per render pass. */
+function makeReact() {
+  const store = { cells: [], index: 0, effects: [], cleanups: [] }
+  return {
+    store,
+    h: element,
+    React: {
+      createElement: element,
+      Fragment: 'fragment',
+      useState: (initial) => {
+        const cell = store.index
+        store.index += 1
+        if (store.cells[cell] === undefined) store.cells[cell] = typeof initial === 'function' ? initial() : initial
+        return [store.cells[cell], (value) => { store.cells[cell] = typeof value === 'function' ? value(store.cells[cell]) : value }]
+      },
+      useRef: (initial) => {
+        const cell = store.index
+        store.index += 1
+        if (store.cells[cell] === undefined) store.cells[cell] = { current: initial }
+        return store.cells[cell]
+      },
+      useCallback: (fn) => fn,
+      useMemo: (fn) => fn(),
+      useEffect: (fn) => {
+        // Deferred so a render pass can collect them; the driver below flushes
+        // them and re-renders, which is what a real effects pass does.
+        store.effects.push(fn)
+      },
+    },
+  }
+}
+
+/** Flatten a rendered tree into its text, skipping null children. */
+/**
+ * Render a component to its final text: draw, run the effects it registered, wait
+ * for the promises they start, and draw again until nothing changes.
+ * @param {any} component
+ * @param {Record<string, unknown>} props
+ * @param {{ cells: any[], effects: Array<Function> }} store
+ * @returns {Promise<string>}
+ */
+async function renderToText(component, props, store) {
+  let text = ''
+  for (let pass = 0; pass < 20; pass += 1) {
+    store.index = 0
+    store.effects = []
+    const next = textOf(component(props))
+    if (next === text) return text
+    text = next
+    // Run the effects, then let their promises settle before drawing again.
+    for (const effect of store.effects) {
+      const cleanup = effect()
+      if (typeof cleanup === 'function') store.cleanups.push(cleanup)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  return text
+}
+
+/** Render depth guard: a component that renders itself would otherwise loop. */
+let renderDepth = 0
+
+function textOf(node) {
+  if (node === null || node === undefined || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (typeof node !== 'object') return ''
+  if (typeof node.type === 'function') {
+    if (renderDepth > 40) throw new Error('render recursion: a component rendered itself')
+    renderDepth += 1
+    try {
+      // React puts element children into `props.children`; a host component
+      // reads them from there, so the shim has to do the same.
+      const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
+      return textOf(node.type(props))
+    } finally {
+      renderDepth -= 1
+    }
+  }
+  return textOf(node.children)
+}
+
+/**
+ * Load the real client sources and expose the registered pages plus the
+ * dictionary, with an API stub that answers the given payloads.
+ * @param {Record<string, unknown>} answers - RPC name → payload (or () => payload)
+ */
+async function loadClient(answers) {
+  const react = makeReact()
+  const pages = new Map()
+  const apiCalls = []
+  const dictionaries = { zh: {}, en: {} }
+  const C = { many: 60 }
+  // One context for every fragment: the bundle is a single closure, so `const ACC`
+  // in the kernel is a lexical binding the pages must see. `runInNewContext` per
+  // file would create a separate global scope each time and lose it.
+  const context = vm.createContext({
+    C, React: react.React, h: react.h, console, AbortController, Promise, Math, Number, String, Date, JSON, Object, Array, Set, Map,
+    // A long-lived interval would keep the test process alive forever; the page
+    // only uses one to refresh a badge, which no assertion here depends on.
+    setTimeout, clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+  })
+  const runFile = async (file) => vm.runInContext(await readFile(file, 'utf8'), context, { filename: file })
+  await runFile(path.join(SRC, 'kernel.js'))
+  // Publish the lexical binding so the test can drive it.
+  vm.runInContext('globalThis.__ACC = ACC', context)
+  const ACC = context.__ACC
+  assert.ok(ACC !== undefined, 'kernel.js must create ACC')
+  const original = { addI18n: ACC.addI18n, t: ACC.t }
+  ACC.addI18n = (dictionary) => original.addI18n.call(ACC, dictionary)
+  ACC.registerPage = (page) => pages.set(page.id, page)
+
+  // The page loads through ACC.api; answer every RPC from the test's table.
+  ACC.api = async (name) => {
+    apiCalls.push(name)
+    const answer = answers[name]
+    if (answer === undefined) throw new Error(`unexpected API call: ${name}`)
+    return typeof answer === 'function' ? answer() : answer
+  }
+  const dirs = ['i18n', 'pages']
+  const files = []
+  for (const dir of dirs) {
+    for (const name of (await readdir(path.join(SRC, dir))).sort()) {
+      if (name.endsWith('.js')) files.push(path.join(SRC, dir, name))
+    }
+  }
+  for (const file of files) await runFile(file)
+  // The host supplies the translator (`ctx.locale.bind(NS)`), interpolating
+  // `{name}` placeholders. ACC.t does not interpolate, so a page given it would
+  // print raw braces and no assertion about rendered copy would mean anything.
+  const translate = (key, params) => {
+    const value = ACC.i18n.zh[key] ?? ACC.i18n.en[key] ?? String(key)
+    return String(value).replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (params !== undefined && name in params ? String(params[name]) : whole))
+  }
+  return { pages, ACC, C, react, apiCalls, answers, translate }
+}
+
+test('usage page: a day with no data shows dashes, not zeros', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  assert.ok(page !== undefined, 'the usage page must register itself')
+  // Yesterday had usage, today has none. The card still renders — with the day
+  // having no data — and its four buckets must read "—", never a measured zero.
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: false, totals: zero },
+    today: { date: '2026-12-06' },
+    availableDays: ['2026-12-05'],
+    trend: {
+      providers: [{ provider: 'deepseek', totals: { ...zero, inputTokens: 120, calls: 2 }, models: [], cost: null, currency: null }],
+      days: [],
+    },
+    quota: { available: false, reason: 'no provider configured' },
+  }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+
+  assert.match(text, /输入 —/, `an empty day must not claim four measured zeros, got: ${text.slice(0, 300)}`)
+})
+
+test('usage page: the detection panel and the limit setting survive an unavailable quota', async () => {
+  // When no provider is configured the page used to drop the detection summary,
+  // the limit setting and the sign-in entry — the three things that explain the
+  // state and offer a way out.
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: false, totals: zero },
+    today: { date: '2026-12-06' },
+    availableDays: [],
+    trend: { providers: [], days: [] },
+  }
+  // Quota is its own RPC; the summary payload does not carry it.
+  client.answers['quota.list'] = {
+    available: false,
+    reason: 'no provider configured',
+    detection: { enabled: true, detected: 0, skipped: [{ name: 'amr-api.open-design.ai', reason: '未登录 Vela' }], notes: [] },
+  }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(text, /没有配置额度提供方/, 'the reason must be printed')
+  assert.match(text, /自动发现/, 'the detection summary must stay visible')
+  assert.match(text, /统计上限/, 'the limit setting the notice points at must exist')
+})

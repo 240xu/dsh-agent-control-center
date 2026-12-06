@@ -35,6 +35,10 @@
 结论：**per-provider 和 per-model 用量都是既有事件的投影**，不需要额外埋点，
 也不需要宿主新接口。成本是唯一需要新增输入的维度（单价表）。
 
+
+宿主 `@deepseek-ai/dsh-llm`（0.2.3）只暴露**图片**请求计价（`LlmImageRequestPricing`），
+没有任何文字 token 单价字段，因此插件不把它当价源；缺价时如实显示「未定价」，不猜。
+
 ## 3. 实现
 
 ### 3.1 读侧
@@ -196,7 +200,7 @@ Copilot、Gemini Code Assist 等）；但**按模型的用量/账单报表**多�
 | 供应商标识 | 事件里的 `request/context` / `request/header` / `model/selection` 提供 provider+model | 账本**按会话记住最后一次路由**（`routes`），重启后仍能归属；fork 会话从前缀继承 |
 | 缓存命中率 | `cacheRead / (uncachedInput + cacheRead + cacheWrite)`，四桶按宿主 `TokenUsageProjection` 互斥 | 真实数据约 98.9% |
 | 峰谷 | 每条事实按**事件时间**归窗；峰时价计峰段、谷段乘 `usageOffPeakRatio` | 新写入/重算覆盖的天为 100%；早于 0.24.1 且超出回放上限的天显示 `flat`（无法精确拆分） |
-| 成本 | 价格来源优先级：配置 > 本地 LiteLLM 表 > 宿主目录 > 内置 DeepSeek 价；非 DeepSeek 不加谷时折扣 | 每行带 `costMethod`（split / partial / flat） |
+| 成本 | 价格来源优先级：配置 > 本地 LiteLLM 表 > 内置 DeepSeek 价；谷时折扣只给声明了 `offPeak` / `offPeakRatio` 的价格 | 每行带 `costMethod`（split / partial / flat） |
 | 重算 | `usage.recompute` 最多读 `usageReplaySessions` 个会话 | 覆盖不到的更早日期**保留不删**（`carriedDays`）；活动会话的尾部由实时 fold 补齐 |
 
 ### 为什么要「按会话记住路由」

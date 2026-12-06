@@ -1488,3 +1488,40 @@ test('recovery: a manual pass still refuses a session interrupted moments ago', 
   assert.equal(row?.code, 'too-fresh', JSON.stringify(pass.decisions))
   assert.equal(pass.counts.continued, 0)
 })
+
+test('recovery: queued input at refusal time is never bypassed by the fallback', async (t) => {
+  // The host reports "nothing to continue" and "input already queued" with the
+  // same reason string. Input queued between the scan and the write must stop the
+  // fallback: appending there would run an extra turn behind the queue.
+  const home = await makeTempHome(t)
+  const followups = []
+  let inbox = { 'next-turn': [], 'next-step': [] }
+  const controller = {
+    async prompt() {
+      const error = new Error('generation continuation is unavailable')
+      error.code = 'session/agent-busy'
+      error.details = { reason: 'NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT' }
+      throw error
+    },
+    async resolveAgent() { return { agent: { followup(message) { followups.push(message) } } } },
+  }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([failedTurnSession('f-queued', 'RATE_LIMIT')]),
+    agents: fakeAgents({}),
+    sessionController: controller,
+    sessionProjectionCache: { cachedSnapshot: () => ({ values: { inbox }, asOfSeq: 5 }) },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+
+  // The scan sees an empty inbox, so the candidate is eligible.
+  const plan = await module.methods['recovery.resumePlan']({})
+  const row = plan.candidates.find((entry) => entry.sessionId === 'f-queued')
+  assert.equal(row.code, 'ready', JSON.stringify(plan.candidates))
+  assert.equal(row.strategy, 'official')
+
+  // The user queues work before the write lands; the host then refuses.
+  inbox = { 'next-turn': [{ id: 'q', role: 'user', content: [], source: { kind: 'user' } }], 'next-step': [] }
+  const outcome = await module.methods['recovery.resumeOnce']({ sessionId: 'f-queued', confirm: true }).catch((error) => ({ error }))
+  assert.ok(outcome.error !== undefined, 'a queued inbox must refuse the write')
+  assert.equal(followups.length, 0, 'nothing may be appended behind the queue')
+})

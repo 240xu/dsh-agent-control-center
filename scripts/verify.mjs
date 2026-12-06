@@ -138,9 +138,52 @@ for (const [id, host, page, i18n, test] of MODULES) {
   ]
   const i18nFiles = ['src/client/i18n/common.js', ...MODULES.map(([, , , i18n]) => i18n)]
   const known = new Set()
+  // Per-locale dictionaries: a key present in only one language renders as its
+  // raw name for the other audience, which no amount of "exists somewhere"
+  // checking would catch.
+  const locales = { zh: new Map(), en: new Map() }
   for (const file of i18nFiles) {
     if (!(await exists(file))) continue
-    for (const match of (await text(file)).matchAll(/^\s*'([A-Za-z0-9_.-]+)':/gm)) known.add(match[1])
+    const source = await text(file)
+    for (const locale of ['zh', 'en']) {
+      const start = source.search(new RegExp(`^\\s*${locale}:\\s*\\{`, 'm'))
+      if (start < 0) {
+        problems.push(`${file}: locale "${locale}" block is missing`)
+        continue
+      }
+      // Walk braces from the opening `{` of this block to its match.
+      const open = source.indexOf('{', start)
+      let depth = 0
+      let end = open
+      for (let i = open; i < source.length; i += 1) {
+        if (source[i] === '{') depth += 1
+        else if (source[i] === '}') {
+          depth -= 1
+          if (depth === 0) { end = i; break }
+        }
+      }
+      const block = source.slice(open, end + 1)
+      // Values may be single- or double-quoted: an English string with an
+      // apostrophe can only be written with double quotes.
+      for (const match of block.matchAll(/'([A-Za-z0-9_.-]+)':\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/g)) {
+        locales[locale].set(match[1], match[2] ?? match[3] ?? '')
+        known.add(match[1])
+      }
+    }
+  }
+  // Parity: same keys, same placeholders, no source-language text in English.
+  for (const key of known) {
+    for (const locale of ['zh', 'en']) {
+      if (!locales[locale].has(key)) problems.push(`i18n key "${key}" is missing from the ${locale} dictionary`)
+    }
+    const zhValue = locales.zh.get(key)
+    const enValue = locales.en.get(key)
+    if (zhValue === undefined || enValue === undefined) continue
+    const placeholders = (value) => [...value.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((match) => match[1]).sort().join(',')
+    if (placeholders(zhValue) !== placeholders(enValue)) {
+      problems.push(`i18n key "${key}" uses placeholders {${placeholders(zhValue)}} in zh but {${placeholders(enValue)}} in en`)
+    }
+    if (/\p{Script=Han}/u.test(enValue)) problems.push(`i18n key "${key}" keeps Chinese text in the en dictionary`)
   }
   for (const file of sources) {
     if (!(await exists(file))) continue
