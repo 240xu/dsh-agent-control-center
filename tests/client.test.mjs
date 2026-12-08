@@ -214,5 +214,51 @@ test('usage page: the detection panel and the limit setting survive an unavailab
   const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
   assert.match(text, /没有配置额度提供方/, 'the reason must be printed')
   assert.match(text, /自动发现/, 'the detection summary must stay visible')
-  assert.match(text, /统计上限/, 'the limit setting the notice points at must exist')
+})
+
+test('usage page: the account action sits next to the plan badge, not in a second block', async () => {
+  // The signed-in state used to repeat itself: a provider row with the plan badge,
+  // then a separate account card with the same status and a sign-out button.
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = {
+    available: true,
+    detection: { enabled: false, detected: 0, skipped: [], notes: [] },
+    providers: [{
+      id: 'auto-opendesign-vela-cloud', label: 'OpenDesign', flavor: 'opendesign-vela-cloud',
+      kind: 'windows', status: 'ok', plan: 'go', windows: [], balance: null,
+    }],
+  }
+  client.answers['quota.opendesign.status'] = { signedIn: true }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(text, /OpenDesigngo/, 'the plan badge stays on the provider row')
+  assert.match(text, /go退出/, `the sign-out action belongs on that row, got: ${text.slice(0, 400)}`)
+  assert.doesNotMatch(text, /OpenDesign 账户/, 'no second account block repeating the same state')
+})
+
+test('usage page: the oversized-log notice names the setting that fixes it', async () => {
+  // The setting moved out of the quota card into the analysis section, so the
+  // notice that points at it has to name that path rather than a bare label.
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
+    partial: { available: true, skippedLarge: 2, skippedBytes: 200 * 1024 * 1024, maxBytes: 128 * 1024 * 1024, ids: ['session-a'] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(text, /数据分析/, 'the notice must name where the setting lives')
+  assert.match(text, /统计范围/, 'and the setting it names')
 })

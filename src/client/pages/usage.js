@@ -159,16 +159,13 @@
   }
 
   /**
-   * OpenDesign sign-in card: the device-authorization flow, run by this plugin
-   * instead of the OD CLI. One browser jump, then a poll; the key is stored by
-   * the host's credential service, never shown here.
-   * @param {{ t: Function, onDone: Function }} props
+   * The OpenDesign account session: sign-in state, the device-authorization
+   * ticket and the sign-out action, kept in one place so the provider row and the
+   * sign-in card cannot disagree about whether an account is connected.
+   * @param {{ t: Function, onDone?: Function }} props
    */
-  function OpenDesignSignIn(props) {
+  function useOpenDesignSession(props) {
     const t = props.t
-    // A deployment that never configured OpenDesign gets no card until the user
-    // signs in; once a key is stored the card stays so it can be signed out.
-    const relevant = props.relevant === true
     const [nonce, setNonce] = ACC.useState(0)
     const [ticket, setTicket] = ACC.useState(null)
     const [busy, setBusy] = ACC.useState(false)
@@ -246,11 +243,52 @@
         .finally(() => setBusy(false))
     }, [])
 
-    if (status.status === 'loading') return null
-    if (status.status === 'error') return null
-    const state = status.data !== null && typeof status.data === 'object' ? status.data : {}
-    const signedIn = state.signedIn === true
+    const state = status.status === 'ready' && status.data !== null && typeof status.data === 'object' ? status.data : {}
+    return {
+      status,
+      state,
+      signedIn: state.signedIn === true,
+      busy,
+      error,
+      ticket,
+      left,
+      start,
+      signOut,
+      setTicket,
+    }
+  }
+
+  /**
+   * Whether a quota row is the OpenDesign account whose sign-out action belongs
+   * in its header. Cloud rows carry `opendesign*` flavors; a bare balance row
+   * (generic wallet) does not.
+   * @param {{ flavor?: unknown }} provider
+   * @returns {boolean}
+   */
+  function openDesignProvider(provider) {
+    return String(provider?.flavor ?? '').startsWith('opendesign')
+  }
+
+  /**
+   * OpenDesign sign-in card: the device-authorization flow, run by this plugin
+   * instead of the OD CLI. One browser jump, then a poll; the key is stored by
+   * the host's credential service, never shown here.
+   * @param {{ t: Function, relevant?: boolean, session: ReturnType<typeof useOpenDesignSession> }} props
+   */
+  function OpenDesignSignIn(props) {
+    const t = props.t
+    // A deployment that never configured OpenDesign gets no card until the user
+    // signs in; once a key is stored the card stays so it can be signed out.
+    const relevant = props.relevant === true
+    const session = props.session
+    const { ticket, busy, error, left, start, setTicket } = session
+    if (session.status.status === 'loading') return null
+    if (session.status.status === 'error') return null
+    const signedIn = session.signedIn
     if (!signedIn && !relevant) return null
+    // Signed in: the provider row carries the one action, so the card would be a
+    // second copy of the same state.
+    if (signedIn) return null
 
     return h(
       'div',
@@ -264,7 +302,7 @@
         },
       },
       h('strong', { style: { fontSize: '13px', color: TOKENS.text } }, t('usage.odTitle')),
-      h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, signedIn ? t('usage.odSignedInHint') : t('usage.odSignedOutHint')),
+      h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odSignedOutHint')),
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
@@ -272,10 +310,7 @@
           ? h(
               'div',
               { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-              signedIn
-                ? h(C.Badge, { tone: 'success' }, t('usage.odSignedIn'))
-                : h(C.Btn, { tone: 'primary', disabled: busy, onClick: start }, busy ? t('usage.odStarting') : t('usage.odSignIn')),
-              signedIn ? h(C.Btn, { tone: 'ghost', disabled: busy, onClick: signOut }, t('usage.odSignOut')) : null,
+              h(C.Btn, { tone: 'primary', disabled: busy, onClick: start }, busy ? t('usage.odStarting') : t('usage.odSignIn')),
             )
           : h(
               'div',
@@ -292,6 +327,7 @@
                   },
                 }, t('usage.odReopen')),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.odCountdown', { seconds: String(Math.max(0, left)) })),
+                h(C.Btn, { tone: 'ghost', onClick: () => setTicket(null) }, t('usage.odCancel')),
               ),
               // The full URL matters when the popup was blocked, so it wraps instead of clipping.
               h(
@@ -440,6 +476,9 @@
     const detectionNote = data !== null && data.detection && data.detection.enabled === true
       ? h(DetectionNote, { detection: data.detection, t })
       : null
+    // One session for the whole card: the provider row shows the sign-out action,
+    // the sign-in card shows the flow, and both read the same status.
+    const od = useOpenDesignSession({ t, onDone: () => state.reload() })
     // Sign-in is offered whenever detection names an OpenDesign endpoint, so a
     // run where every probe failed (no credential yet) still reaches the button
     // that would fix it, instead of only an unavailable notice.
@@ -468,11 +507,7 @@
                 { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
                 h(C.Notice, { tone: 'info' }, `${t('usage.quotaUnconfigured')} — ${String(data && data.reason ? data.reason : '')}`, h('span', { style: { fontSize: '11px', color: TOKENS.faint, display: 'block', marginTop: '4px' } }, t('usage.quotaUnconfiguredHint'))),
                 detectionNote,
-                // The statistics limit lives here too: the partial-usage notice
-                // points at it, and that notice can appear while quota is
-                // unavailable. Without it the advice leads nowhere.
-                h(LimitsBlock, { t }),
-                h(OpenDesignSignIn, { t, relevant: openDesignRelevant, onDone: props.onSignedIn }),
+                h(OpenDesignSignIn, { t, relevant: openDesignRelevant, session: od }),
               )
             : h(
                 'div',
@@ -495,6 +530,11 @@
                     provider.plan ? h(C.Badge, { tone: 'neutral' }, provider.plan) : null,
                     provider.kind === 'balance' ? h(C.Badge, { tone: 'neutral' }, t('usage.quotaKindBalance')) : null,
                     provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, t(`usage.quotaStatus.${provider.status}`)),
+                    // The account action belongs next to the account it controls,
+                    // not in a second block repeating the same state.
+                    openDesignProvider(provider) && od.signedIn
+                      ? h(C.Btn, { tone: 'ghost', disabled: od.busy, onClick: od.signOut, ariaLabel: t('usage.odSignOut') }, od.busy ? t('usage.odSigningOut') : t('usage.odSignOutShort'))
+                      : null,
                   ),
                   provider.status === 'ok'
                     ? h(
@@ -528,12 +568,7 @@
                     ? h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, provider.notes.join('；'))
                     : null,
                 )),
-                h(OpenDesignSignIn, {
-                  t,
-                  relevant: openDesignRelevant,
-                  onDone: props.onSignedIn,
-                }),
-                h(LimitsBlock, { t }),
+                h(OpenDesignSignIn, { t, relevant: openDesignRelevant, session: od }),
                 h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300), count: String(data.providers.length) })),
                 detectionNote,
               ),
@@ -1513,6 +1548,7 @@
               h(ProviderModelBlock, { t }),
               h(DayTable, { day, t }),
               h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
+              h(LimitsBlock, { t }),
             ),
           }),
     ])
