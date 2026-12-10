@@ -325,3 +325,26 @@ test('usage page: a host that predates usage.records renders no broken card', as
   assert.doesNotMatch(text, /次模型调用/, 'no card when the host cannot answer')
   assert.doesNotMatch(text, /无法读取会话日志/, 'and no error box either')
 })
+
+test('usage page: the headline hit rate uses the cache-capable scope', async () => {
+  // 83.3% was the "share of all input that was cached" figure; the user's other
+  // panels said 99%, because the caching routes really do hit ~99%. The card must
+  // show the latter and say what it excluded.
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const totals = { inputTokens: 91_000_000, outputTokens: 1_000_000, cacheReadTokens: 99_000_000, cacheWriteTokens: 0, reasoningTokens: 0, calls: 10 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: {
+      date: '2026-12-06', hasData: true, totals,
+      cache: { hitRate: 0.99, billedInput: 100_000_000, cacheRead: 99_000_000, excludedRoutes: 2, excludedInput: 90_000_000 },
+    },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(text, /99\.0%/, `the headline must use the cache-capable rate, got: ${text.slice(0, 300)}`)
+  assert.match(text, /不含 2 条未上报缓存的路由/, 'and say what it left out')
+})

@@ -1426,3 +1426,34 @@ test('usage: the DeepSeek family rate applies to prefixed and suffixed spellings
   assert.equal(byProvider('other').cost, null, 'a non-DeepSeek model stays unpriced')
   assert.deepEqual(answer.unpriced.map((entry) => entry.provider), ['other'])
 })
+
+test('usage: the headline hit rate covers routes that report cache activity', async (t) => {
+  // 99% route + a relay that reports no cache fields. Dividing across both
+  // answers "what share of all input was a cache read" (83%) rather than "how
+  // well does caching work" (99%), and the two sizes of the number mislead.
+  const home = await makeTempHome(t)
+  const { cacheEfficiency } = await import('../lib/core/usage-ledger.js')
+  const rows = [
+    { totals: { uncachedInputTokens: 1_000_000, cacheReadTokens: 99_000_000, cacheWriteTokens: 0 } },
+    { totals: { uncachedInputTokens: 90_000_000, cacheReadTokens: 0, cacheWriteTokens: 0 } },
+  ]
+  const cache = cacheEfficiency(rows)
+  assert.equal(Math.round(cache.hitRate * 1000) / 10, 99, 'the caching routes keep their own rate')
+  assert.equal(cache.excludedRoutes, 1)
+  assert.equal(cache.excludedInput, 90_000_000, 'the excluded input is disclosed, not hidden')
+
+  // And the page reports it: overview carries the scope next to the totals.
+  const t1 = localDayKey()
+  const cell = (input, read) => ({ inputTokens: input, outputTokens: 10, cacheReadTokens: read, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
+  const env = buildUsage({ home, config: { usageBuiltinPrices: false }, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [t1]: {
+      deepseek: { 'deepseek-v4.1-flash': cell(1_000_000, 99_000_000) },
+      relay: { 'deepseek-v4.1-flash': cell(90_000_000, 0) },
+    },
+  }))}\n`)
+  const overview = await env.module.methods['usage.overview']({})
+  assert.equal(Math.round(overview.day.cache.hitRate * 1000) / 10, 99)
+  assert.equal(overview.day.cache.excludedRoutes, 1)
+})

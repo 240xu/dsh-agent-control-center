@@ -2,6 +2,7 @@ ACC.addI18n({
   zh: {
     'usage.limitTitle': '统计范围',
     'usage.statCacheHit': '缓存命中率',
+    'usage.cacheScope': '不含 {count} 条未上报缓存的路由（{input} 输入）',
     'usage.bucketLine': '输入 {input}：未缓存 {uncached} + 缓存读 {read} + 缓存写 {write}；reasoning 已含在输出',
     'usage.analysisTitle': '数据分析',
     'usage.recordsTitle': '用量记录',
@@ -279,6 +280,7 @@ ACC.addI18n({
   en: {
     'usage.limitTitle': 'Statistics scope',
     'usage.statCacheHit': 'Cache hit',
+    'usage.cacheScope': 'excludes {count} route(s) that report no cache ({input} input)',
     'usage.bucketLine': 'input {input}: uncached {uncached} + cache read {read} + cache write {write}; reasoning is inside output',
     'usage.analysisTitle': 'Analysis',
     'usage.recordsTitle': 'Usage records',

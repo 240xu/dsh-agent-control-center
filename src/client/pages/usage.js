@@ -627,6 +627,9 @@
             h('div', { style: { height: '100%', width: `${Math.max(0, Math.min(100, props.bar))}%`, background: TOKENS.bar } }),
           )
         : null,
+      typeof props.hint === 'string' && props.hint.length > 0
+        ? h('span', { style: { fontSize: '10px', lineHeight: '14px', color: TOKENS.faint } }, props.hint)
+        : null,
     )
   }
 
@@ -683,16 +686,44 @@
     )
   }
 
-  /** Cache reads as a share of billed input, the usual definition of "hit rate". */
-  function hitShare(totals) {
+  /**
+   * Cache reads as a share of billed input, over the routes that report cache
+   * activity. Summing a caching route (99% reads) together with a relay that
+   * reports no cache fields (0 reads) answers a different question — "what share
+   * of all input was a cache read" — and reports caching as far worse than it is.
+   * The server sends both scopes; this prefers the cache-capable one and falls
+   * back to the raw totals when the host is older than that field.
+   * @param {Record<string, any>} cache - `day.cache` from `usage.overview`
+   * @param {Record<string, any>} totals - the day's summed totals
+   */
+  function hitShare(cache, totals) {
+    if (cache !== null && cache !== undefined && typeof cache === 'object') {
+      const rate = cache.hitRate
+      return typeof rate === 'number' && Number.isFinite(rate) ? rate * 100 : null
+    }
     const billed = Number(totals?.billedInputTokens ?? 0)
     if (!(billed > 0)) return null
     return (Number(totals?.cacheReadTokens ?? 0) / billed) * 100
   }
 
+  /**
+   * One line saying what the headline hit rate covers, when it does not cover
+   * everything: a route with no cache accounting is not a route with a 0% hit
+   * rate, and the difference changes the number a lot.
+   * @param {Record<string, any> | null} cache
+   * @param {Function} t
+   * @returns {string}
+   */
+  function cacheScopeNote(cache, t) {
+    if (cache === null || cache === undefined || typeof cache !== 'object') return ''
+    const excluded = Number(cache.excludedRoutes ?? 0)
+    if (excluded <= 0) return ''
+    return t('usage.cacheScope', { count: String(excluded), input: ACC.fmt.tokens(Number(cache.excludedInput ?? 0)) })
+  }
+
   /** @returns {string} one decimal, or an em dash when there is nothing to divide */
-  function hitRate(totals) {
-    const share = hitShare(totals)
+  function hitRate(cache, totals) {
+    const share = hitShare(cache, totals)
     return share === null ? '—' : `${share.toFixed(1)}%`
   }
 
@@ -1564,8 +1595,9 @@
               // cheap, so it should not be buried in a footnote.
               h(Metric, {
                 label: t('usage.statCacheHit'),
-                value: hasDayData && pending !== true ? hitRate(totals) : '—',
-                bar: hasDayData && pending !== true ? hitShare(totals) : null,
+                value: hasDayData && pending !== true ? hitRate(day.cache, totals) : '—',
+                bar: hasDayData && pending !== true ? hitShare(day.cache, totals) : null,
+                hint: cacheScopeNote(day.cache, t),
               }),
             ),
             // The four buckets stay one muted line: they are the detail behind the
