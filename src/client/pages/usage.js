@@ -630,6 +630,54 @@
     )
   }
 
+  /**
+   * The recent-call list: one row per model call, rebuilt from session logs on
+   * demand. This is the plugin's own "usage records" view — the OpenDesign console
+   * exposes the same idea behind a web session, which the plugin deliberately
+   * does not hold.
+   * @param {{ t: Function, days: number }} props
+   */
+  function RecordsBlock(props) {
+    const t = props.t
+    const [limit, setLimit] = ACC.useState(50)
+    const state = ACC.useAsync((context) => ACC.api('usage.records', { days: props.days, limit }, context), [props.days, limit])
+    const data = state.status === 'ready' && state.data !== null && typeof state.data === 'object' ? state.data : null
+    const rows = data !== null && Array.isArray(data.records) ? data.records : []
+    const more = limit < 200 ? h(
+      C.Btn,
+      { tone: 'ghost', onClick: () => setLimit((value) => Math.min(200, value + 50)) },
+      t('usage.recordsMore'),
+    ) : null
+    return h(
+      C.Card,
+      {
+        title: t('usage.recordsTitle'),
+        subtitle: t('usage.recordsSubtitle', { count: String(limit) }),
+        actions: more,
+      },
+      data === null || data.available !== true
+        ? h(C.Notice, { tone: 'info' }, `${t('usage.recordsUnavailable')} — ${String(data?.reason ?? '')}`)
+        : rows.length === 0
+          ? h(C.Empty, { title: t('usage.recordsEmpty'), hint: t('usage.recordsEmptyHint') })
+          : h(C.Table, {
+              columns: [
+                { key: 'at', label: t('usage.recordsTime'), render: (row) => ACC.l10n.dateTime(row.at, t) },
+                { key: 'route', label: t('usage.recordsRoute'), render: (row) => `${row.provider} · ${row.model}` },
+                { key: 'input', label: t('usage.recordsInput'), align: 'right', render: (row) => ACC.fmt.tokens(row.uncachedInputTokens) },
+                { key: 'read', label: t('usage.recordsRead'), align: 'right', render: (row) => ACC.fmt.tokens(row.cacheReadTokens) },
+                { key: 'write', label: t('usage.recordsWrite'), align: 'right', render: (row) => ACC.fmt.tokens(row.cacheWriteTokens) },
+                { key: 'output', label: t('usage.recordsOutput'), align: 'right', render: (row) => ACC.fmt.tokens(row.outputTokens) },
+                { key: 'cost', label: t('usage.recordsCost'), align: 'right', render: (row) => (typeof row.cost === 'number' ? ACC.fmt.money(row.cost, row.currency) : '—') },
+              ],
+              rows,
+              rowKey: (row, index) => `${row.at}-${index}`,
+            }),
+      data !== null && data.available === true && data.truncated === true
+        ? h('span', { style: { fontSize: '11px', color: TOKENS.faint } }, t('usage.recordsTruncated', { shown: String(rows.length), total: String(data.total ?? rows.length) }))
+        : null,
+    )
+  }
+
   /** Cache reads as a share of billed input, the usual definition of "hit rate". */
   function hitShare(totals) {
     const billed = Number(totals?.billedInputTokens ?? 0)
@@ -1547,6 +1595,7 @@
               h(TrendChart, { trend: overview.trend, t, tz }),
               h(ProviderModelBlock, { t }),
               h(DayTable, { day, t }),
+              h(RecordsBlock, { t, days: TREND_DAYS }),
               h(Caliber, { data: overview, open: openCaliber, onToggle: () => setOpenCaliber((value) => !value), t, tz }),
               h(LimitsBlock, { t }),
             ),

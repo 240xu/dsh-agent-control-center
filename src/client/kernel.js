@@ -722,11 +722,19 @@ ACC.fmt = {
    * @param {string} [currency]
    * @returns {string}
    */
-  money(value, currency) {
+  /**
+   * Money with enough precision to stay readable: a per-call cost in the
+   * thousandths rounds to `$0.00` at two decimals, which looks like free.
+   * @param {unknown} value @param {unknown} [currency] @param {number} [minDigits]
+   */
+  money(value, currency, minDigits = 2) {
     const amount = Number(value)
     if (!Number.isFinite(amount)) return '—'
     const code = String(currency || 'USD').toUpperCase()
-    const text = amount.toFixed(2)
+    // Keep two decimals for ordinary amounts and show up to six when the value is
+    // small, so a fraction of a cent never renders as zero.
+    const digits = Math.abs(amount) > 0 && Math.abs(amount) < 0.01 ? 6 : Math.max(2, minDigits)
+    const text = amount.toFixed(Math.min(6, digits))
     if (code === 'USD') return `$${text}`
     if (code === 'CNY') return `\u00a5${text}`
     if (code === 'EUR') return `\u20ac${text}`

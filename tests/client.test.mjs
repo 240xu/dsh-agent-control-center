@@ -63,7 +63,13 @@ function makeReact() {
  * @param {{ cells: any[], effects: Array<Function> }} store
  * @returns {Promise<string>}
  */
-async function renderToText(component, props, store) {
+async function renderToText(component, props, store, seed = {}) {
+  // Hooks in a page are called in a fixed order, so a test can pre-seed one cell
+  // to exercise a branch that only shows after a click (a collapsed disclosure,
+  // a flipped switch) without a DOM event dispatcher.
+  for (const [index, value] of Object.entries(seed)) {
+    if (store.cells[index] === undefined) store.cells[index] = value
+  }
   let text = ''
   for (let pass = 0; pass < 20; pass += 1) {
     store.index = 0
@@ -261,4 +267,37 @@ test('usage page: the oversized-log notice names the setting that fixes it', asy
   const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
   assert.match(text, /数据分析/, 'the notice must name where the setting lives')
   assert.match(text, /统计范围/, 'and the setting it names')
+})
+
+test('usage page: the records table renders one row per call', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.records'] = {
+    available: true,
+    records: [
+      { at: '2026-12-06T10:00:00.000Z', provider: 'deepseek', model: 'm', uncachedInputTokens: 200, cacheReadTokens: 50, cacheWriteTokens: 0, outputTokens: 20, totalTokens: 270, cost: 0.0012, currency: 'USD' },
+    ],
+    total: 1,
+    truncated: false,
+    calls: 1,
+    tokens: 270,
+    cost: 0.0012,
+    currency: 'USD',
+    currencies: ['USD'],
+  }
+  // Cell 3 is `openAnalysis`: the records card lives inside the analysis
+  // disclosure, which is collapsed until the user opens it.
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 3: true })
+  assert.match(text, /用量记录/, 'the records card must appear in the analysis section')
+  assert.match(text, /deepseek · m/, 'a row names its route')
+  assert.match(text, /$0.0012|0.0012/, 'a row shows its cost')
 })

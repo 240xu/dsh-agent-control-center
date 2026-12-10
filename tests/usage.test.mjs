@@ -805,8 +805,17 @@ test('usage: a pass larger than the read budget continues in the background unti
   assert.equal(first.source.backlog, 2, 'the rest are reported as backlog')
 
   // The chained pass covers the remaining two without anyone clicking refresh.
-  await new Promise((resolve) => setTimeout(resolve, 2_500))
-  const later = await env.module.methods['usage.overview']({})
+  // Poll for the outcome instead of sleeping a fixed span: the follow-up is a
+  // background pass, and a loaded machine can take longer than any constant.
+  const deadline = Date.now() + 10_000
+  let later = null
+  while (Date.now() < deadline) {
+    later = await env.module.methods['usage.overview']({})
+    if (Array.isArray(later?.source?.backlog) ? later.source.backlog === 0 : Number(later?.source?.backlog ?? 0) === 0) break
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.ok(later !== null, 'the follow-up pass never reported')
+  assert.equal(Number(later.source.backlog ?? 0), 0, `the backlog never drained: ${JSON.stringify(later.source)}`)
   assert.deepEqual([...reads].sort(), ['a', 'b', 'c'], 'the follow-up reads the remaining logs')
   assert.equal(later.source.backlog, 0)
   assert.equal(later.source.skippedUnchanged, 2, 'the folded logs are not read again')
@@ -1356,4 +1365,37 @@ test('usage: an unconfigured holiday calendar is disclosed, not assumed', async 
   await configured.module.init()
   const withCalendar = await configured.module.methods['usage.overview']({})
   assert.equal(withCalendar.peak.holidaysConfigured, true)
+})
+
+test('usage.records: one row per model call, newest first, bounded honestly', async (t) => {
+  const home = await makeTempHome(t)
+  const events = [
+    { type: 'request/context', seq: 1, time: 1, data: { provider: 'deepseek', model: 'm' } },
+    { type: 'assistant/message', seq: 2, time: Date.now() - 60_000, data: { usage: { inputTokens: 100, outputTokens: 10, calls: 1 } } },
+    { type: 'assistant/message', seq: 3, time: Date.now() - 30_000, data: { usage: { inputTokens: 200, outputTokens: 20, cacheReadTokens: 50, calls: 1 } } },
+  ]
+  const env = buildUsage({
+    home,
+    config: { usageBuiltinPrices: false, usagePrices: [{ provider: 'deepseek', model: 'm', input: 1, output: 2 }] },
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: Date.now(), title: 'demo', events } }) },
+  })
+  await env.module.init()
+  const answer = await env.module.methods['usage.records']({ days: 1, limit: 10 })
+  assert.equal(answer.available, true)
+  assert.equal(answer.records.length, 2, 'one row per assistant/message with usage')
+  assert.equal(answer.records[0].seq === undefined, true, 'rows carry time, not seq')
+  assert.equal(answer.records[0].uncachedInputTokens, 200, 'newest first')
+  assert.equal(answer.records[0].cacheReadTokens, 50)
+  assert.equal(answer.records[1].uncachedInputTokens, 100)
+  assert.equal(answer.records[0].provider, 'deepseek')
+  assert.equal(answer.records[0].model, 'm')
+  assert.equal(answer.calls, 2)
+  assert.equal(answer.tokens, 380)
+  assert.equal(answer.currency, 'USD')
+
+  // The limit truncates the list but the total says what existed.
+  const capped = await env.module.methods['usage.records']({ days: 1, limit: 1 })
+  assert.equal(capped.records.length, 1)
+  assert.equal(capped.total, 2)
+  assert.equal(capped.truncated, true)
 })
