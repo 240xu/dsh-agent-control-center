@@ -90,8 +90,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.34.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.2.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.34.3.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.34.3.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -100,7 +100,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.2
+dsh plugin --profile web add dsh-agent-control-center@0.34.3
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -111,7 +111,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.2","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.34.3","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -139,7 +139,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.2
+# → dsh-agent-control-center@0.34.3
 ```
 
 ---
@@ -186,7 +186,7 @@ More pages: [AGENTS.md editor](docs/assets/agents.png) ·
 | Where do the numbers come from? | `session/event` while the plugin runs, plus a bounded replay of the session log at boot; nothing is estimated and no remote API is used. |
 | Why four buckets? | The host's own `TokenUsageProjection` defines uncached input, output, cache read and cache write as disjoint. Reasoning is already inside output, so it is shown but never added twice. |
 | What stops double counting? | A per-session `seq` cursor, fork-inherited prefixes skipped, and a replay that is idempotent by construction. |
-| Which prices are used? | `usagePrices` > local LiteLLM table > dated built-in DeepSeek rates, and the built-in table only for the providers in `usageBuiltinProviders`. A provider-scoped entry always beats a model-only one. |
+| Which prices are used? | `usagePrices` > local LiteLLM table > dated built-in DeepSeek family rates. The built-in table matches by model family, so `deepseek/…`, `~deepseek/…` and suffixes such as `-1017`, `-eco`, `-latest` all bill at the published rate; `usagePrices` is how a route with a different or zero price is expressed. A provider-scoped entry always beats a model-only one. |
 | Why is a huge token count so cheap? | Cache reads are billed at a fraction of the input rate. The cost card shows that share, so the number explains itself. |
 | Peak / off-peak? | DeepSeek's published UTC windows. Each fact is classified at fold time, so peak and off-peak tokens are priced separately instead of guessing per day. |
 | Unpriced rows? | Listed explicitly (“未定价模型 7”). An unpriced row is never rendered as `0`. |
@@ -204,7 +204,7 @@ silently disabling a page.
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | Where the ledger, state, backups and templates live |
 | `usagePrices` | `[]` | Hand-written rates: `{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}` per 1M tokens; `offPeak: true` opts the price into DeepSeek's off-peak window at `usageOffPeakRatio`, and a numeric `offPeakRatio` sets that price's own ratio |
 | `usagePriceTablePath` | `''` | Local LiteLLM `model_prices_and_context_window.json` |
-| `usageBuiltinProviders` | `['deepseek']` | Provider prefixes allowed to use the built-in DeepSeek table. That table is DeepSeek's own published list; a relay, free route or plan-allowance endpoint must be priced through `usagePrices` or stay unpriced |
+
 | `usageRetentionDays` | `180` | Ledger retention window |
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |
 | `quotaProviders` | `[]` | Explicit quota sources; empty means “no request at all” |

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.34.3 — 2026-10-10
+
+**按家族计价，不按路由封杀。** 0.34.2 为了不虚报免费路由的钱，把内置价表限制成"只给
+provider 名单里的路由"。这等于用路由身份去否决模型身份——`deepseek/deepseek-v4.1-flash-1017`、
+`deepseek-v4.1-flash-eco`、`~deepseek/deepseek-flash-latest` 都是同一个公开模型的拼写差异，
+却被判成未定价。
+
+现在恢复为**按模型家族计价**：
+
+| 写法 | 归一化后 | 计价 |
+| --- | --- | --- |
+| `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | 0.3 / 1.2 |
+| `deepseek/deepseek-v4.1-flash` | `deepseek-v4.1-flash` | 0.3 / 1.2 |
+| `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-1017` | 0.3 / 1.2 |
+| `deepseek-v4.1-flash-eco` | `deepseek-v4.1-flash-eco` | 0.3 / 1.2 |
+| `~deepseek/deepseek-flash-latest` | `deepseek-flash-latest` | 0.3 / 1.2 |
+| `deepseek-v4-pro` | `deepseek-v4-pro` | 1.32 / 3.96 |
+| `anthropic/claude-haiku-5.5` | `claude-haiku-5.5` | 未定价 |
+
+配置里的 `usagePrices` 永远优先：某条路由真实价格不同（或就是免费），在配置里写它的单价即可，
+不需要改代码。`usageBuiltinProviders` 这个只存活了一个版本配置项已删除。
+
+553 tests, `verify: ok`。
+
 ## 0.34.2 — 2026-12-10
 
 **左下角计费把 DeepSeek 官方价套在了免费路由上。**

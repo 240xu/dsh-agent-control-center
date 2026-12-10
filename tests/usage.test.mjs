@@ -1400,30 +1400,29 @@ test('usage.records: one row per model call, newest first, bounded honestly', as
   assert.equal(capped.truncated, true)
 })
 
-test('usage: a route outside the built-in allowlist is reported unpriced, not free', async (t) => {
-  // The reported cost must not invent a price for a relay or a free route: the
-  // built-in table is DeepSeek's own list, and `faceb/...-free` was billed $26.
+test('usage: the DeepSeek family rate applies to prefixed and suffixed spellings', async (t) => {
+  // The published rate is per model family, not per route: a relay that reports
+  // `deepseek/deepseek-v4.1-flash-1017`, an `-eco` alias and a `~deepseek/` prefix
+  // are all the same model and bill at the same rate.
   const home = await makeTempHome(t)
   const t1 = localDayKey()
   const cell = (input, output) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
-  const env = buildUsage({
-    home,
-    config: { usageBuiltinPrices: true },
-    services: {},
-  })
+  const env = buildUsage({ home, config: { usageBuiltinPrices: true }, services: {} })
   await env.module.init()
   await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
     [t1]: {
-      faceb: { 'deepseek/deepseek-v4.1-flash-1017-free': cell(80_000_000, 1_000_000) },
-      deepseek: { 'deepseek-v4.1-flash': cell(1_000_000, 100_000) },
+      faceb: { 'deepseek/deepseek-v4.1-flash-1017': cell(1_000_000, 100_000) },
+      'workbuddy-global': { 'deepseek-v4.1-flash-eco': cell(1_000_000, 100_000) },
+      local: { '~deepseek/deepseek-flash-latest': cell(1_000_000, 100_000) },
+      other: { 'anthropic/claude-haiku-5.5': cell(1_000_000, 100_000) },
     },
   }))}\n`)
   const answer = await env.module.methods['usage.byProvider']({ days: 1 })
-  const facebRow = answer.providers.find((row) => row.provider === 'faceb')
-  const deepseekRow = answer.providers.find((row) => row.provider === 'deepseek')
-  assert.equal(facebRow.cost, null, 'a free relay route has no DeepSeek price')
-  assert.deepEqual(answer.unpriced.map((entry) => entry.provider).sort(), ['faceb'])
-  // The DeepSeek-owned route is priced, so the day still has a real dollar figure.
-  assert.ok(typeof deepseekRow.cost === 'number' && deepseekRow.cost > 0)
-  assert.equal(answer.cost, deepseekRow.cost, 'the total covers the priced route only')
+  const byProvider = (name) => answer.providers.find((row) => row.provider === name)
+  // 1M input @0.3 + 0.1M output @1.2 = 0.42 for every DeepSeek spelling.
+  for (const name of ['faceb', 'workbuddy-global', 'local']) {
+    assert.equal(byProvider(name).cost, 0.42, `${name} must use the flash family rate`)
+  }
+  assert.equal(byProvider('other').cost, null, 'a non-DeepSeek model stays unpriced')
+  assert.deepEqual(answer.unpriced.map((entry) => entry.provider), ['other'])
 })

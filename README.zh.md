@@ -73,8 +73,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.2.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.3.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.34.3.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -83,7 +83,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.2
+dsh plugin --profile web add dsh-agent-control-center@0.34.3
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -93,7 +93,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.34.2
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.2","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.34.3","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -120,7 +120,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.2
+# → dsh-agent-control-center@0.34.3
 ```
 
 ---
@@ -180,7 +180,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | 账本、状态、备份、模板的位置 |
 | `usagePrices` | `[]` | 手写价格：`{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}`，单位 $/1M；`offPeak: true` 让该价格参与 DeepSeek 谷时段（比例取 `usageOffPeakRatio`），写数值则用该价自己的比例 |
 | `usagePriceTablePath` | `''` | 本地 LiteLLM `model_prices_and_context_window.json` |
-| `usageBuiltinProviders` | `['deepseek']` | 允许使用内置 DeepSeek 价表的路由前缀。该表是 DeepSeek 官方公布价；中转站、免费路由、按套餐额度计费的端点必须用 `usagePrices` 单独定价，否则显示为未定价 |
+
 | `usageMaxLogBytes` | 128 MiB | 自动回放单个会话日志的上限 |
 | `usageRetentionDays` | `180` | 账本保留天数 |
 | `usageOffPeakRatio` | `0.5` | 谷时折扣，只对声明了谷时价的价格生效 |

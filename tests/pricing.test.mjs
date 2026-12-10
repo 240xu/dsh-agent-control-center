@@ -190,16 +190,21 @@ test('prices: the breakdown separates the four disjoint buckets and the hit rate
   assert.equal(costBreakdown(totals, null), null)
 })
 
-test('prices: the built-in DeepSeek table only prices DeepSeek-owned routes', () => {
-  // Applying DeepSeek's published rates to a relay or a free route states money
-  // nobody pays: `faceb/deepseek-v4.1-flash-1017-free` was billed $26 that way.
-  assert.notEqual(builtinPriceFor('deepseek-v4.1-flash'), null, 'the table itself still matches by family')
-  // The gate lives in the usage module; this asserts the shape it depends on:
-  // an unknown provider prefix is not in the default allowlist.
-  assert.deepEqual(normalizeConfig({ storageDir: '/tmp/x' }).usageBuiltinProviders, ['deepseek'])
-  assert.deepEqual(
-    normalizeConfig({ storageDir: '/tmp/x', usageBuiltinProviders: ['deepseek', 'faceb'] }).usageBuiltinProviders,
-    ['deepseek', 'faceb'],
-    'an operator can name the routes the table really describes',
-  )
+test('prices: the built-in table matches every spelling of one model family', () => {
+  // A prefix (`deepseek/`, `~deepseek/`) and a suffix (`-1017`, `-eco`, `-latest`)
+  // are the same published model; an exact-name table would leave most real
+  // traffic unpriced.
+  for (const id of [
+    'deepseek-v4.1-flash',
+    'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4.1-flash-1017',
+    'deepseek-v4.1-flash-eco',
+    '~deepseek/deepseek-flash-latest',
+  ]) {
+    const price = builtinPriceFor(id)
+    assert.notEqual(price, null, `${id} must match the flash family`)
+    assert.equal(price.input, 0.3, `${id} must use the flash input rate`)
+  }
+  assert.equal(builtinPriceFor('deepseek-v4-pro').output, 3.96, 'the pro family keeps its own rate')
+  assert.equal(builtinPriceFor('anthropic/claude-haiku-5.5'), null, 'another vendor is never priced by this table')
 })
