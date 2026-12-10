@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.34.2 — 2026-12-10
+
+**左下角计费把 DeepSeek 官方价套在了免费路由上。**
+
+现象：今日 571.9M tokens，角落显示 $27。
+
+拆开看（内置价表：input \$0.3 / output \$1.2 / cacheRead \$0.006 每 M）：
+
+| 路由 | 调用 | 按内置价算出的钱 |
+| --- | --- | --- |
+| `faceb/deepseek/deepseek-v4.1-flash-1017` | 1326 | **\$26.16** |
+| `myopendesign/deepseek-v4.1-flash-eco` | 1283 | \$4.63 |
+| `faceb/deepseek/deepseek-v4.1-flash` | 84 | \$1.73 |
+| `workbuddy-global/deepseek-v4.1-flash` | 44 | \$0.26 |
+
+问题在于这些**没有一个是 DeepSeek 官方接口**：
+`faceb` 后面是 `http://127.0.0.1:8787`（模型名里就写着 `-free`），
+`myopendesign` 走的是 OpenDesign 的套餐额度（按额度计，不按美元），
+`workbuddy-global` 是另一个中转。按官方价给它们计价，等于报了一笔没人付的钱。
+
+修法：内置价表只用于 `usageBuiltinProviders` 里列出的路由前缀（默认 `['deepseek']`）。
+其余路由没有配置价时**如实显示未定价**，不猜。要给中转站定价就写 `usagePrices`。
+
+连带改动：角落窄栏在未定价时不再整块消失，改为显示 token 数（数量是测出来的，
+未知的只是钱）。
+
+553 tests（新增 2 条：内置价只作用于允许的路由；未定价路由进 `unpriced` 而不是被算成钱），
+`verify: ok`。
+
 ## 0.34.1 — 2026-12-10
 
 **升级瞬间的兼容问题。** 0.34.0 的新 RPC `usage.records` 要宿主重启才会注册（模块方法表在启动时装载，

@@ -1399,3 +1399,31 @@ test('usage.records: one row per model call, newest first, bounded honestly', as
   assert.equal(capped.total, 2)
   assert.equal(capped.truncated, true)
 })
+
+test('usage: a route outside the built-in allowlist is reported unpriced, not free', async (t) => {
+  // The reported cost must not invent a price for a relay or a free route: the
+  // built-in table is DeepSeek's own list, and `faceb/...-free` was billed $26.
+  const home = await makeTempHome(t)
+  const t1 = localDayKey()
+  const cell = (input, output) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 })
+  const env = buildUsage({
+    home,
+    config: { usageBuiltinPrices: true },
+    services: {},
+  })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [t1]: {
+      faceb: { 'deepseek/deepseek-v4.1-flash-1017-free': cell(80_000_000, 1_000_000) },
+      deepseek: { 'deepseek-v4.1-flash': cell(1_000_000, 100_000) },
+    },
+  }))}\n`)
+  const answer = await env.module.methods['usage.byProvider']({ days: 1 })
+  const facebRow = answer.providers.find((row) => row.provider === 'faceb')
+  const deepseekRow = answer.providers.find((row) => row.provider === 'deepseek')
+  assert.equal(facebRow.cost, null, 'a free relay route has no DeepSeek price')
+  assert.deepEqual(answer.unpriced.map((entry) => entry.provider).sort(), ['faceb'])
+  // The DeepSeek-owned route is priced, so the day still has a real dollar figure.
+  assert.ok(typeof deepseekRow.cost === 'number' && deepseekRow.cost > 0)
+  assert.equal(answer.cost, deepseekRow.cost, 'the total covers the priced route only')
+})

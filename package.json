@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-control-center",
-  "version": "0.34.1",
+  "version": "0.34.2",
   "description": "DSH Agent Control Center: AGENTS.md editing with backups, tool inventory, sessions, real token usage, agent metadata, diagnostics and templates in one settings page.",
   "license": "MIT",
   "type": "module",

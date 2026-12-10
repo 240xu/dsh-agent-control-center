@@ -929,9 +929,9 @@ function DailyUsageChip(props) {
   const amount = data.cost === null || data.cost === undefined ? null : Number(data.cost)
   const costText = amount === null ? null : ACC.fmt.money(amount, currency)
   // The rail is 56px wide: a sentence cannot fit there, so it shows the one
-  // number that matters and drops the chip entirely when there is no price.
+  // number that matters. With no price it shows the token count instead — the
+  // count is measured, the cost is the part that is unknown.
   const narrow = props.wide === false
-  if (narrow && costText === null) return null
   const peak = data.peak?.state === 'peak' ? t('usage.chipPeak') : t('usage.chipOffPeak')
   const source = data.prices?.source === 'builtin'
     ? t('usage.chipSourceBuiltin')
@@ -952,8 +952,11 @@ function DailyUsageChip(props) {
     : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source }) + (exact.length > 0 ? ` · ${exact}` : '')
   if (narrow) {
     // The rail leaves 32px of usable width; cents are dropped once the amount
-    // needs the room, and the tooltip keeps the exact figure.
-    const railText = amount !== null && Math.abs(amount) >= 100 ? ACC.fmt.money(Math.round(amount), currency) : costText
+    // needs the room, and the tooltip keeps the exact figure. Unpriced days fall
+    // back to the token count rather than hiding the chip.
+    const railText = costText === null
+      ? compactTokens
+      : amount !== null && Math.abs(amount) >= 100 ? ACC.fmt.money(Math.round(amount), currency) : costText
     return h(
       'div',
       {

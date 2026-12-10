@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
 import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
 import { costBreakdown, costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
+import { normalizeConfig } from '../lib/core/index.js'
 
 /** @param {string} iso */
 const at = (iso) => new Date(iso).getTime()
@@ -187,4 +188,18 @@ test('prices: the breakdown separates the four disjoint buckets and the hit rate
   const empty = costBreakdown(totalsOf({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }), price)
   assert.equal(empty.cacheHitRate, null)
   assert.equal(costBreakdown(totals, null), null)
+})
+
+test('prices: the built-in DeepSeek table only prices DeepSeek-owned routes', () => {
+  // Applying DeepSeek's published rates to a relay or a free route states money
+  // nobody pays: `faceb/deepseek-v4.1-flash-1017-free` was billed $26 that way.
+  assert.notEqual(builtinPriceFor('deepseek-v4.1-flash'), null, 'the table itself still matches by family')
+  // The gate lives in the usage module; this asserts the shape it depends on:
+  // an unknown provider prefix is not in the default allowlist.
+  assert.deepEqual(normalizeConfig({ storageDir: '/tmp/x' }).usageBuiltinProviders, ['deepseek'])
+  assert.deepEqual(
+    normalizeConfig({ storageDir: '/tmp/x', usageBuiltinProviders: ['deepseek', 'faceb'] }).usageBuiltinProviders,
+    ['deepseek', 'faceb'],
+    'an operator can name the routes the table really describes',
+  )
 })
