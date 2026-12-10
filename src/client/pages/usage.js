@@ -641,6 +641,11 @@
     const t = props.t
     const [limit, setLimit] = ACC.useState(50)
     const state = ACC.useAsync((context) => ACC.api('usage.records', { days: props.days, limit }, context), [props.days, limit])
+    // A host older than this page answers `unknown method`. That is not an error
+    // to show: the card simply did not exist when the host booted, and a red box
+    // explaining a missing RPC helps nobody. It appears after the host restarts.
+    const unknownMethod = state.status === 'error' && (state.error?.code === 'not_found' || /未知方法|unknown method/i.test(String(state.error?.message ?? '')))
+    if (unknownMethod) return null
     const data = state.status === 'ready' && state.data !== null && typeof state.data === 'object' ? state.data : null
     const rows = data !== null && Array.isArray(data.records) ? data.records : []
     const more = limit < 200 ? h(

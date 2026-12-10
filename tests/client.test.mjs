@@ -301,3 +301,27 @@ test('usage page: the records table renders one row per call', async () => {
   assert.match(text, /deepseek · m/, 'a row names its route')
   assert.match(text, /$0.0012|0.0012/, 'a row shows its cost')
 })
+
+test('usage page: a host that predates usage.records renders no broken card', async () => {
+  // Deploying a newer client over an older host is a normal upgrade moment: the
+  // card must not turn into a red box about a missing RPC.
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  // The host answers an unknown method with a not_found ApiError; the page must
+  // treat that as "this card does not exist yet", not as a failure.
+  client.answers['usage.records'] = () => { throw Object.assign(new Error('未知方法：usage.records'), { code: 'not_found' }) }
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 3: true })
+  // "没有用量记录" is the chart's own empty text, so the card is identified by its
+  // subtitle rather than by the word alone.
+  assert.doesNotMatch(text, /次模型调用/, 'no card when the host cannot answer')
+  assert.doesNotMatch(text, /无法读取会话日志/, 'and no error box either')
+})
