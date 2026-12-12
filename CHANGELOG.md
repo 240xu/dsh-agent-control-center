@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.34.5 — 2026-12-12
+
+**断点续跑从第二次重启起永久不生效。** 这条是真的，现场证据如下。
+
+审计里 boot 那一拍一直在跑，但结果永远是 `candidates=4 continued=0 skipped=4`：
+
+```
+recovery.boot scheduled | enabled=true mode=auto configEnabled=true
+recovery.scan ok | scanned=30 candidates=4 limit=30
+recovery.autoContinue ok | mode=auto candidates=4 continued=0 skipped=4
+```
+
+`recoveryResume.lastPass` 里四条全是同一个原因：
+
+```
+- session-302575b2 | code: progressed | kind: interrupted | 会话在上次检测后已有新进展
+- session-d592f1f3 | code: progressed | ...
+- session-7d672c1c | code: progressed | ...
+- session-c854fa76 | code: progressed | ...
+```
+
+### 根因
+
+`progressed` 的原意是「别在别人已经推进过的会话上重放」。但它对比的是**上一次记录**的
+`lastEventSeq`，而那个记录可能来自**上一次启动**。关机时宿主自己会写
+`turn/end {kind:'aborted', reason:{kind:'disposed'}}`，于是每次重启后所有会话的尾部
+必然比上次记录的大 —— 判据每次都成立，**每一条候选都被跳过**。
+
+第一次启动之所以能续跑（历史上确实成功过一次），是因为那时还没有旧记录可比。
+
+### 修法
+
+`progressed` 只对**同一次启动内**的记录生效（`record.bootId === BOOT_ID`）。
+跨启动时日志前进是关机造成的，属于预期；同一启动内别人动了才拒绝。
+`attempts` 本来就是按启动计数的，不变。
+
+### 验证
+
+- 新增两条测试：跨启动记录不算进展（旧代码下这条必红，已做反向对照）；
+  同一启动内别人推进仍然拒绝。
+- 557 tests, `verify: ok`。
+
+### 待处理的现场
+
+宿主已升级到 **0.2.3-alpha.4**（之前是 alpha.3）。以本机 `0.2.2-rc.5` 与
+`0.2.3-alpha.4` 两棵树的实测为准，兼容层里 `TESTED` 的版本标注需要跟着更新（下一版处理）。
+
 ## 0.34.4 — 2026-10-10
 
 **缓存命中率 83.3% 是把两种路由混在一起算了。**

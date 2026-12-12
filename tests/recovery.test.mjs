@@ -1525,3 +1525,64 @@ test('recovery: queued input at refusal time is never bypassed by the fallback',
   assert.ok(outcome.error !== undefined, 'a queued inbox must refuse the write')
   assert.equal(followups.length, 0, 'nothing may be appended behind the queue')
 })
+
+test('recovery: a record from a previous boot never counts as progress', async (t) => {
+  // This is the "restart, then nothing continues" bug: the shutdown appends
+  // `turn/end`, so on the next boot every Session's seq is larger than the
+  // recorded one. Treating that as progress skipped every candidate on every
+  // boot after the first.
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-reboot')
+  const agent = { followup() { session.events.push(ev('user/message', 7, { content: [], source: { kind: 'retry' } })) } }
+  const { module, core } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  // A record from an earlier boot, with a tail that has since moved on.
+  await core.storage.updateState((state) => ({
+    ...state,
+    recoveryResume: {
+      version: 1,
+      bootId: 'previous-boot',
+      lastPassAt: '2026-12-01T00:00:00.000Z',
+      lastPass: null,
+      sessions: {
+        'c-reboot': {
+          // The previous boot ended at seq 5; the shutdown appended turn/end, so
+          // the Session now reports 6. That difference is expected across boots.
+          sessionId: 'c-reboot', turn: 1, lastEventSeq: 5, ownSeq: 7,
+          strategy: 'retry', requestId: 'earlier', status: 'continued', attempts: 1,
+          bootId: 'previous-boot', lastAttemptAt: '2026-12-01T00:00:00.000Z',
+          nextEligibleAt: '2026-12-01T00:02:00.000Z', reason: null,
+        },
+      },
+    },
+  }))
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const row = pass.decisions.find((decision) => decision.sessionId === 'c-reboot')
+  assert.equal(row?.code, 'ready', `a previous boot's record must not block: ${JSON.stringify(pass.decisions)}`)
+  assert.equal(pass.counts.continued, 1)
+})
+
+test('recovery: a move inside the same boot is still refused', async (t) => {
+  // The other half of the rule: if someone moved the Session after our attempt
+  // in *this* boot, continuing on top of that would replay finished work.
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-moved')
+  const agent = { followup() { session.events.push(ev('user/message', 7, { content: [], source: { kind: 'retry' } })) } }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({}),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const first = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  assert.equal(first.counts.continued, 1)
+  // Someone else appends after our retry, in the same boot.
+  session.events.push(ev('assistant/message', 10, { turn: 2, step: 1, content: [{ type: 'text', text: 'went on' }] }))
+  const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const row = second.decisions.find((decision) => decision.sessionId === 'c-moved')
+  assert.equal(row?.code, 'progressed', JSON.stringify(second.decisions))
+})
