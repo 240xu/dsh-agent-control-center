@@ -69,7 +69,7 @@
 会把本包逐个装进 `/opt/dsh-*` 下每个已安装宿主，用宿主自己的配对令牌完成鉴权，
 记录判定与五个核心读取。
 
-最近一次实测（`0.34.7`）：
+最近一次实测（`0.34.8`）：
 
 | 宿主 | 判定 | 读取 |
 | --- | --- | --- |
@@ -96,8 +96,8 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.7.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.7.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.8.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.34.8.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -106,7 +106,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.7
+dsh plugin --profile web add dsh-agent-control-center@0.34.8
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -116,7 +116,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.34.7
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.7","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.34.8","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -143,7 +143,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.7
+# → dsh-agent-control-center@0.34.8
 ```
 
 ---

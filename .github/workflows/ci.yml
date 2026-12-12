@@ -32,3 +32,43 @@ jobs:
           node --check /tmp/pkg/package/index.js
           node --check /tmp/pkg/package/client.js
           node -e "const p=require('/tmp/pkg/package/package.json'); if(!p.dsh?.bundle?.patch) process.exit(1); console.log('packed', p.name, p.version)"
+
+  # Measured compatibility: install the DSH versions this package claims to
+  # support, boot each one, and ask the plugin what it answers. `TESTED` is a
+  # claim until this job runs — that is exactly how 0.2.3-alpha.4 and
+  # 0.3.0-alpha.1 went unmeasured while users ran them.
+  compat:
+    runs-on: ubuntu-latest
+    needs: gates
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-alpha.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # `dsh plugin add` installs the package through pnpm, and the runner has no
+      # pnpm of its own.
+      - name: Install pnpm
+        run: npm install -g pnpm@11.28.5
+      - name: Install DSH ${{ matrix.dsh }}
+        run: |
+          dir="$RUNNER_TEMP/hosts/${{ matrix.dsh }}"
+          mkdir -p "$dir"
+          cd "$dir"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
+      - name: Measure the plugin against this host
+        run: |
+          node scripts/compat-matrix.mjs \
+            --hosts "$RUNNER_TEMP/hosts/${{ matrix.dsh }}" \
+            --json "$RUNNER_TEMP/compat-${{ matrix.dsh }}.json"
+      - name: Keep the measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-${{ matrix.dsh }}
+          path: ${{ runner.temp }}/compat-${{ matrix.dsh }}.json
+          if-no-files-found: ignore

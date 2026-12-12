@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.34.8 — 2026-12-12
+
+**兼容矩阵进了 CI。**
+
+以前 `compat:matrix` 只能在这台机器跑（`/opt/dsh-*` 下才有宿主）。现在 GitHub Actions
+里有一个 `compat` job，现场装 3 个 DSH 版本、各起一个真实宿主、跑同一套测量：
+
+```yaml
+compat:
+  needs: gates
+  strategy:
+    matrix:
+      dsh: ['0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-alpha.1']
+```
+
+每个版本一个并行 job：`npm install @deepseek-ai/dsh@<ver>` → `compat:matrix --hosts` →
+把测量结果作为 artifact 上传（即使失败也留）。
+
+配套两处改动：
+
+- **默认只认 `full`**：脚本以前把 `degraded` 也算通过，那样「实测」就没有意义了。
+  现在只要不是 full 就返回非零；探索性跑（比如测一个超出声明窗口的版本）加
+  `--allow-degraded`。
+- `--hosts` 现在既能吃 `/opt/dsh-*`，也能吃任意目录（CI 用的是 `$RUNNER_TEMP/hosts/<ver>`），
+  已用符号链接布局实测通过（`0.2.2-rc.5  full  5/5`）。
+
+一个本机发现：经本机代理 `npm install @deepseek-ai/dsh` 会跑到 15 分钟以上被超时杀掉，
+所以这条链路没法在本机复现——CI 上是不走代理的直连，属于真机验证范围。
+
+558 tests, `verify: ok`。
+
 ## 0.34.7 — 2026-12-12
 
 **兼容性从「声明」变成「实测」。**

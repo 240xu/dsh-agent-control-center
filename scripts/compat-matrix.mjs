@@ -12,7 +12,7 @@
  * reads.
  *
  * Usage:
- *   node scripts/compat-matrix.mjs [--tarball <path>] [--hosts <dir,...>] [--json <path>]
+ *   node scripts/compat-matrix.mjs [--tarball <path>] [--hosts <dir,...>] [--json <path>] [--allow-degraded]
  *
  * With no `--hosts`, it scans `/opt/dsh-*` for directories that contain
  * `node_modules/@deepseek-ai/dsh/package.json`. Exits non-zero when any host
@@ -37,14 +37,18 @@ function log(message) {
   process.stdout.write(`${message}\n`)
 }
 
-/** @returns {{ tarball?: string, hosts?: string, json?: string }} */
+/**
+ * `--key value` pairs, plus bare `--flag` switches.
+ * @returns {{ tarball?: string, hosts?: string, json?: string, 'allow-degraded'?: boolean }}
+ */
 function parseArgs(argv) {
-  /** @type {{ tarball?: string, hosts?: string, json?: string }} */
+  /** @type {Record<string, any>} */
   const out = {}
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (!arg.startsWith('--')) continue
     const key = arg.slice(2)
+    if (key === 'allow-degraded') { out[key] = true; continue }
     const value = argv[index + 1]
     if (value === undefined || value.startsWith('--')) throw new Error(`missing value for ${arg}`)
     out[key] = value
@@ -268,14 +272,23 @@ function report(results) {
   }
 }
 
-/** @returns {boolean} whether every row answered everything */
-function healthy(results) {
-  return results.every((row) =>
-    row.note === null &&
-    Object.values(row.probes).every((answer) => answer.ok === true) &&
-    row.verdict?.level !== 'unavailable' &&
-    row.verdict?.level !== 'blocked',
-  )
+/**
+ * Whether every row answered everything it should.
+ *
+ * By default only `full` passes: the point of measuring is to keep the declared
+ * window honest, so a host in the range that reports `degraded` is a version to
+ * add to `TESTED` (after this run proves it) or to fix. `--allow-degraded` exists
+ * for an exploratory run against a host outside the declared window.
+ * @param {any[]} results @param {boolean} allowDegraded
+ * @returns {boolean}
+ */
+function healthy(results, allowDegraded) {
+  return results.every((row) => {
+    if (row.note !== null) return false
+    if (!Object.values(row.probes).every((answer) => answer.ok === true)) return false
+    const level = row.verdict?.level
+    return allowDegraded ? level !== 'unavailable' && level !== 'blocked' : level === 'full'
+  })
 }
 
 async function main() {
@@ -310,7 +323,7 @@ async function main() {
       })), null, 2)}\n`)
       log(`json:    ${args.json}`)
     }
-    process.exitCode = healthy(results) ? 0 : 1
+    process.exitCode = healthy(results, args['allow-degraded'] === true) ? 0 : 1
   } finally {
     await rm(work, { recursive: true, force: true })
     if (packed) await rm(tarball, { force: true })
