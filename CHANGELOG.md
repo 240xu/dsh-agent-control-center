@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.34.6 — 2026-12-12
+
+**「会话仍在运行」是宿主记账，不是真的在跑。**
+
+0.34.5 修掉跨启动的 `progressed` 之后，我用隔离实例（0.2.3-alpha.4 + `wbgl/hy4flash-free`）
+造了一次真实的「跑到一半被 SIGTERM」：
+
+```
+26 turn/end {"turn":1,"reason":{"kind":"aborted","reason":{"kind":"disposed"}}}
+27 session/end-seed {}
+```
+
+重启后审计仍然 `continued=0 skipped=1`，决策是：
+
+```
+{"code":"live","reason":"会话仍在运行","eligible":false}
+```
+
+日志里那一轮早就 `turn/end` 了，没人正在跑。两个「看起来在跑」的信号都是假的：
+
+| 信号 | 含义 | 为什么不能当判据 |
+| --- | --- | --- |
+| `record.live` | 宿主 `ctx.sessions.list()` 里有这个会话对象 | 重启时宿主会把崩溃的会话重新 seed 进内存（就是上面那条 `session/end-seed`），于是每次重启后所有候选都是 live |
+| `agents.get(id).status === 'running'` | 该会话的 agent 对象状态 | 刚引导时 agent 是先建对象再判有没有开轮，`running` 只表示还在初始化 |
+
+现在判据只有一个：**日志里有没有未闭合的轮**（`turn/start` 之后没有对应的 `turn/end`）。
+有才算「仍在运行」，没有就按中断处理。
+
+一条既有测试也按新语义改了：以前它把 `live: true` 当成「别碰」，现在那个 fixture 改成
+「有未闭合轮」才叫 running。
+
+### 验证
+
+- 隔离实例实跑：杀进程 → 重启 → boot 拍到真正的续跑（不再 skip）。
+- 558 tests, `verify: ok`。
+
+### 注意
+
+页面上那个开关是两道确认的第二道：`autoContinue`（配置，部署方允许）+ 用户确认（存在
+state.json）。新装默认不确认，所以新环境要先在「数据分析 → 断点续跑」里打开一次。
+
 ## 0.34.5 — 2026-12-12
 
 **断点续跑从第二次重启起永久不生效。** 这条是真的，现场证据如下。

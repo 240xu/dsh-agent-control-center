@@ -877,6 +877,14 @@ function interruptedSession(id, extra = {}) {
   }
 }
 
+/** A Session whose turn is still open: `turn/start` with no `turn/end`. */
+function runningSession(id) {
+  return {
+    record: { header: header(id), live: true, persisted: true },
+    events: [userMessage(1, 'do the thing'), turnStart(2, 1), stepStart(3, 1, 1)],
+  }
+}
+
 /** A turn that failed with a continuable provider error. */
 function failedTurnSession(id, code = 'RATE_LIMIT') {
   return {
@@ -1140,10 +1148,12 @@ test('recovery: subagent, live and too-fresh sessions are excluded before any st
   const { module } = await buildModule(home, {
     sessionQuery: fakeSessionQuery([
       interruptedSession('child', { header: { parentSession: 'p' } }),
-      interruptedSession('live', { live: true }),
+      // Live means "the host has this Session in memory" — which is exactly the
+      // state after a restart re-seeds it. Only an open turn means busy.
+      runningSession('live'),
       fresh,
     ]),
-    agents: fakeAgents({}),
+    agents: fakeAgents({ live: 'running' }),
     sessionController: {
       async prompt() { return { accepted: true } },
       async resolveAgent() { return { agent: fake.agent } },
@@ -1154,7 +1164,10 @@ test('recovery: subagent, live and too-fresh sessions are excluded before any st
   assert.equal(fake.messages.length, 0)
   const codes = Object.fromEntries(pass.decisions.map((decision) => [decision.sessionId, decision.code]))
   assert.equal(codes.child, 'subagent')
-  assert.equal(codes.live, 'live')
+  // A session with an open turn is reported as running work, not as a candidate.
+  assert.equal(codes.live, undefined, `an open turn must not be a candidate: ${JSON.stringify(pass.decisions)}`)
+  const scan = await module.methods['recovery.scan']({})
+  assert.equal(scan.active.find((row) => row.sessionId === 'live')?.turn, 1)
   assert.equal(codes.fresh, 'too-fresh')
 })
 
@@ -1585,4 +1598,23 @@ test('recovery: a move inside the same boot is still refused', async (t) => {
   const second = await module.methods['recovery.autoContinue.run']({ confirm: true })
   const row = second.decisions.find((decision) => decision.sessionId === 'c-moved')
   assert.equal(row?.code, 'progressed', JSON.stringify(second.decisions))
+})
+
+test('recovery: a host that reports the agent as running while no turn is open still resumes', async (t) => {
+  // Observed live on 0.2.3-alpha.4: after a restart the agent object exists with
+  // status `running` before the host knows whether a turn is open, so the pass
+  // skipped a session whose log already said `turn/end {aborted, disposed}`.
+  const home = await makeTempHome(t)
+  const session = interruptedSession('c-booting')
+  const agent = { followup() { session.events.push(ev('user/message', 7, { content: [], source: { kind: 'retry' } })) } }
+  const { module } = await buildModule(home, {
+    sessionQuery: fakeSessionQuery([session]),
+    agents: fakeAgents({ 'c-booting': 'running' }),
+    sessionController: { async prompt() { return { accepted: true } }, async resolveAgent() { return { agent } } },
+  })
+  await module.methods['recovery.autoContinue.set']({ enabled: true, mode: 'auto' })
+  const pass = await module.methods['recovery.autoContinue.run']({ confirm: true })
+  const row = pass.decisions.find((decision) => decision.sessionId === 'c-booting')
+  assert.equal(row?.code, 'ready', `a closed turn must win over a booting agent: ${JSON.stringify(pass.decisions)}`)
+  assert.equal(pass.counts.continued, 1)
 })
