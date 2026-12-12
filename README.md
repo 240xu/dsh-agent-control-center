@@ -78,6 +78,30 @@ that link to their pages.*
 - Plugin health: inventory, settings namespaces with redacted secrets, `settings.section`
   id conflicts, and a live compatibility verdict.
 
+### Which DSH versions it runs on
+
+The plugin declares `>=0.2.1-rc.1 <0.3.0` and reports a verdict at runtime: `full`,
+`degraded` (readable reason), or `unavailable` (read-only fallback). The verdict is a
+claim until something exercises it, so `npm run compat:matrix` boots this package
+against every installed host under `/opt/dsh-*`, authenticates with each host's own
+pairing token, and records the verdict plus five core reads.
+
+Last measured (`0.34.7`):
+
+| Host | Verdict | Reads |
+| --- | --- | --- |
+| `0.2.2-rc.5` (npm `latest`) | full | 5/5 |
+| `0.2.3-alpha.4` | full | 5/5 |
+| `0.3.0-alpha.1` | full | 5/5 |
+
+Run it before a release; a host that answers less than full is either made compatible or
+moved out of the declared window. It exits non-zero, so it also works as a gate:
+
+```bash
+node scripts/compat-matrix.mjs --json /tmp/compat.json
+```
+
+
 ---
 
 ## Install
@@ -90,8 +114,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.34.6.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.6.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.34.7.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.34.7.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -100,7 +124,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.6
+dsh plugin --profile web add dsh-agent-control-center@0.34.7
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -111,7 +135,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.6","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.34.7","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -139,7 +163,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.6
+# → dsh-agent-control-center@0.34.7
 ```
 
 ---

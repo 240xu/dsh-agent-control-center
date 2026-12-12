@@ -442,8 +442,11 @@ test('compat: an untested but declared-range version is degraded, not read-only'
   }
   assert.equal(reasonCodes(evaluate({ version: '0.2.0', capabilities: capabilitySnapshot() })).includes('version-below-declared'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.2', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
-  // Above the measured ceiling but still inside the declared range.
-  assert.equal(reasonCodes(evaluate({ version: '0.2.9', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
+  // Above the measured ceiling but still inside the declared range. The ceiling
+  // moves as hosts get measured (`TESTED`), so this names the next alpha rather
+  // than a fixed 0.2.x that may fall below it later.
+  assert.equal(reasonCodes(evaluate({ version: '0.3.0-alpha.2', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
+  assert.equal(reasonCodes(evaluate({ version: '0.2.9', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.1', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.3', capabilities: capabilitySnapshot() })).includes('version-untested'), false)
   assert.equal(evaluate({ version: '0.2.3-alpha.3', capabilities: capabilitySnapshot() }).tested, true)

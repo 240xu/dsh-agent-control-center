@@ -631,10 +631,16 @@ test('sessions.list: a plain listing never waits on title reads, and the backgro
   const query = fakeSessionQuery({ records, titles })
   // A real fold reads stored logs; the delay keeps the background pass from
   // finishing before the response is assembled, which is what a real corpus does.
+  // `foldFinishedAt` records whether the pass ran to completion before the
+  // listing returned — evidence of ordering, which a wall-clock budget cannot
+  // give on a loaded machine.
+  let foldFinishedAt = 0
   const readTitleSnapshots = query.readTitleSnapshots
   query.readTitleSnapshots = async (ids) => {
-    await delay(20)
-    return readTitleSnapshots(ids)
+    await delay(200)
+    const titles = await readTitleSnapshots(ids)
+    foldFinishedAt = Date.now()
+    return titles
   }
   const core = buildCore({
     home,
@@ -644,7 +650,10 @@ test('sessions.list: a plain listing never waits on title reads, and the backgro
 
   const started = Date.now()
   const first = await module.methods['sessions.list']({ limit: 50 })
-  assert.ok(Date.now() - started < 100, 'the listing must not wait for the title fold')
+  // The fold takes 200 ms; a listing that waited for it would have finished the
+  // pass first. The budget below only guards against a catastrophic block.
+  assert.equal(foldFinishedAt, 0, 'the listing returned before the title fold finished')
+  assert.ok(Date.now() - started < 1500, 'the listing must not wait for the title fold')
   // Every title exists only in its log, so a plain listing reports them unknown
   // and keeps null, never an empty string or a zero timestamp.
   assert.equal(first.search.titleIndex.covered, 0)

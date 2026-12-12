@@ -62,6 +62,29 @@
   会话日志导出用宿主自带的 `/export`；这一页补的是它不做的部分——工作区文件。
 - 插件健康：清单、设置命名空间（密钥已脱敏）、`settings.section` id 冲突、活的兼容判定。
 
+### 跑在哪些 DSH 版本上
+
+插件声明 `>=0.2.1-rc.1 <0.3.0`，运行时给出判定：`full`、`degraded`（带可读原因）、
+`unavailable`（只读降级）。判定只是声明，除非真的跑过——所以 `npm run compat:matrix`
+会把本包逐个装进 `/opt/dsh-*` 下每个已安装宿主，用宿主自己的配对令牌完成鉴权，
+记录判定与五个核心读取。
+
+最近一次实测（`0.34.7`）：
+
+| 宿主 | 判定 | 读取 |
+| --- | --- | --- |
+| `0.2.2-rc.5`（npm `latest`） | full | 5/5 |
+| `0.2.3-alpha.4` | full | 5/5 |
+| `0.3.0-alpha.1` | full | 5/5 |
+
+发版前跑一次；答不出 full 的宿主，要么修到兼容，要么移出声明窗口。脚本失败时返回非零，
+可直接当门禁：
+
+```bash
+node scripts/compat-matrix.mjs --json /tmp/compat.json
+```
+
+
 ---
 
 ## 安装
@@ -73,8 +96,8 @@
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.6.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.6.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.7.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.34.7.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -83,7 +106,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.6
+dsh plugin --profile web add dsh-agent-control-center@0.34.7
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -93,7 +116,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.34.6
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.6","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.34.7","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -120,7 +143,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.6
+# → dsh-agent-control-center@0.34.7
 ```
 
 ---

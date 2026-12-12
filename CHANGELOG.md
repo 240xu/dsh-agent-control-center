@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.34.7 — 2026-12-12
+
+**兼容性从「声明」变成「实测」。**
+
+### `scripts/compat-matrix.mjs`
+
+对 `/opt/dsh-*` 下每个已安装宿主做一次真实测量：新建隔离 profile → 装本包 →
+起真实 web 宿主 → 用宿主自己的配对令牌换 `dsh-auth` cookie → 调插件 API，
+记录判定与五个核心读取（`health.compat`、`tools.list`、`sessions.list`、
+`usage.overview`、`recovery.resumePlan`）。任一宿主答不出返回非零，可直接当门禁。
+
+```bash
+npm run compat:matrix -- --json /tmp/compat.json
+```
+
+### 本机实测（0.34.7 发布时）
+
+| 宿主 | 判定 | 读取 |
+| --- | --- | --- |
+| `0.2.2-rc.5`（npm `latest`） | full | 5/5 |
+| `0.2.3-alpha.4` | full | 5/5 |
+| `0.3.0-alpha.1` | full | 5/5 |
+
+`TESTED` 相应扩到这四个版本（`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.2.3-alpha.4`、
+`0.3.0-alpha.1`），实测上限升到 `0.3.0-alpha.1`——在这之前，实际在跑的 alpha.4 与
+0.3.0-alpha.1 都被报成 `degraded`（`version-above-tested`），明明能用却报警。
+
+### 顺手修掉的一个抖动测试
+
+`sessions.list: a plain listing never waits on title reads` 用墙钟 `<100ms` 做证据，
+满载时必然假阳性（本次全套跑就红过一次）。改成**顺序证据**：给标题折叠 200ms 延迟，
+断言「折叠完成时间戳仍为 0」= 响应先于后台任务返回。反向对照（把后台折叠改成 await）
+会让这条测试变红，已确认。
+
+### 现状
+
+558 tests, `verify: ok`；三个宿主 5/5。
+
 ## 0.34.6 — 2026-12-12
 
 **「会话仍在运行」是宿主记账，不是真的在跑。**
