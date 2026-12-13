@@ -81,7 +81,7 @@ the short version:
   user can read and modify the plugin's storage directory, the DSH profile and
   the instruction files directly. The plugin's guards protect against accidental
   overwrite and cross-site browser requests, not against a hostile local user.
-- **Read-only means read-only.** The recovery page, diagnostics probes and exports
+- **Read-only means read-only.** The diagnostics probes, tool and session views and exports
   do not perform repairs, session deletion or automatic resume, by design.
 - **Status detection is single-process.** "Not live" means "not in this host
   process's memory"; it is not a guarantee about other processes.

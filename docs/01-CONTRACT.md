@@ -17,7 +17,7 @@ dsh-agent-control-center/
 ├── client.js               # Client 半区【构建产物，勿手改】由 scripts/build-client.mjs 生成
 ├── lib/
 │   ├── core/               # 基础设施（原子写/存储/信封/围栏/能力表/路径围栏/diff/日期…）
-│   └── modules/            # 每个模块一个文件（a-agents … i-recovery）
+│   └── modules/            # 每个模块一个文件（a-agents … n-remote）
 ├── src/client/             # Client 源码（拼接式，无打包器）
 │   ├── kernel.js           # 内核：注册表 / i18n / fetch / css / 共享组件
 │   ├── app.js              # 页面外壳：二级导航 + 内容区
@@ -120,7 +120,7 @@ ctx.inject(['connection', 'webServer'], (routeCtx) => {
 
 ### 2.3 方法命名
 
-`<module>.<action>`，module ∈ `agents|tools|sessions|usage|meta|diagnostics|templates|overview|recovery`。
+`<module>.<action>`，module ∈ `agents|tools|sessions|usage|meta|diagnostics|templates|overview|instruction|workspace|health|quota|remote`。
 示例：`agents.list`、`agents.read`、`agents.save`、`sessions.list`、`usage.overview`、`diagnostics.run`。
 方法名全局唯一，注册表重复注册 → 激活时 fail loud（`throw`），但被 `try/catch` 收敛为模块 BLOCKED。
 
@@ -325,7 +325,6 @@ ACC.i18n.add({ zh: { 'agents.title': 'AGENTS.md', ... }, en: { ... } })
 | F 诊断 | `lib/modules/f-diagnostics.js` | `pages/diagnostics.js` | `i18n/diagnostics.js` | `tests/diagnostics.test.mjs` |
 | G 模板 | `lib/modules/g-templates.js`, `templates/*.json` | `pages/templates.js` | `i18n/templates.js` | `tests/templates.test.mjs` |
 | H 总览 | `lib/modules/h-overview.js` | `pages/overview.js` | `i18n/overview.js` | `tests/overview.test.mjs` |
-| I 恢复 | `lib/modules/i-recovery.js` | `pages/recovery.js` | `i18n/recovery.js` | `tests/recovery.test.mjs` |
 | 内核 | `index.js`, `lib/core/*`(除上面两个) | `kernel.js`, `app.js`, `pages/shell.js` | `i18n/common.js` | `tests/core.test.mjs`, `tests/http.test.mjs` |
 
 **共享文件只由内核 owner（Lead）修改**：`index.js`、`lib/core/*`、`package.json`、`cordis.patch.yml`、`scripts/*`、`src/client/kernel.js`、`src/client/app.js`、`tests/core.test.mjs`。模块 agent 只能写自己那几列；如需改共享文件，先向 Lead 提需求。

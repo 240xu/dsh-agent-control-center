@@ -32,7 +32,6 @@
 | `diagnostics` (F) | `diagnostics.summary` `diagnostics.run` `diagnostics.fix` `diagnostics.export` `diagnostics.prompt` | 22 探针诊断 + 一键生成可复制的 AI 追问提示词（按本次结果动态组装、脱敏、8 KB 上限） |
 | `templates` (G) | `templates.summary` `templates.list` `templates.get` `templates.preview` `templates.render` `templates.apply` `templates.create` `templates.update` `templates.delete` `templates.export` `templates.import` | 模板 CRUD + 应用 |
 | `overview` (H) | `overview.summary` `overview.summary.short` | 聚合首页 |
-| `recovery` (I) | `recovery.summary` `recovery.scan` `recovery.audit` `recovery.resumePlan` `recovery.resumeOnce` `recovery.autoContinue.get` `recovery.autoContinue.set` `recovery.autoContinue.run` `recovery.writes` | 页面只有**一个开关**（关 / 重启后自动续跑）+ 上次运行计数；扫描、续跑计划、审计与写入核账仍以方法形式保留，由启动时的自动续跑与测试使用 |
 | `instruction` (J) | `instruction.summary` `instruction.chain` `instruction.session` `instruction.preview` `instruction.compare` `instruction.trend` | 指令预览 + 字节趋势 |
 | `export` (K) | `export.summary` `export.session` `export.sessions` `export.diagnostics` | 会话导出 |
 | `health` (L) | `health.summary` `health.plugins` `health.settings` `health.sections` `health.drift` `health.compat` `health.origins` | 插件/设置体检 + 访问白名单诊断 |

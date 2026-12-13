@@ -17,7 +17,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.34.8'
+export const VERSION = '0.35.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -41,7 +41,6 @@ const HOST_WRITE_METHODS = Object.freeze([
   'meta.importApply',
   'diagnostics.fix',
   'remote.apply',
-  'recovery.resumeOnce',
 ])
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []
@@ -60,7 +59,6 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'diagnostics', load: () => import('./lib/modules/f-diagnostics.js') },
   { id: 'templates', load: () => import('./lib/modules/g-templates.js') },
   { id: 'overview', load: () => import('./lib/modules/h-overview.js') },
-  { id: 'recovery', load: () => import('./lib/modules/i-recovery.js') },
   { id: 'instruction', load: () => import('./lib/modules/j-instruction.js') },
   { id: 'workspace', load: () => import('./lib/modules/k-workspace.js') },
   { id: 'health', load: () => import('./lib/modules/l-health.js') },

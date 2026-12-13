@@ -69,7 +69,7 @@
 会把本包逐个装进 `/opt/dsh-*` 下每个已安装宿主，用宿主自己的配对令牌完成鉴权，
 记录判定与五个核心读取。
 
-最近一次实测（`0.34.8`）：
+最近一次实测（`0.35.0`）：
 
 | 宿主 | 判定 | 读取 |
 | --- | --- | --- |
@@ -96,8 +96,8 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.34.8.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.8.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.35.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.35.0.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -106,7 +106,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.8
+dsh plugin --profile web add dsh-agent-control-center@0.35.0
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -116,7 +116,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.34.8
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.8","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.35.0","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -143,7 +143,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.8
+# → dsh-agent-control-center@0.35.0
 ```
 
 ---
@@ -166,9 +166,9 @@ dsh plugin --profile web why dsh-agent-control-center
 |---|---|
 | ![使用统计](docs/assets/usage.png) | ![成本构成](docs/assets/usage-cost.png) |
 | **使用统计**——按本地日、供应商、模型统计真实 token；四个桶互斥，缓存命中不会按未命中价重复计费。 | **成本**——同一个总数按桶拆开，附缓存命中率、每模型 `$/M`、环比与异常标记。 |
-| ![订阅额度](docs/assets/usage-quota.png) | ![中断续跑](docs/assets/recovery.png) |
-| **订阅额度**——各家窗口与重置倒计时；OpenDesign 直接读控制面，登录入口就在这一块。 | **中断续跑**——整个功能就是一个开关加一行上次运行计数。 |
-| ![诊断](docs/assets/diagnostics.png) | ![AI 追问](docs/assets/diagnostics-prompt.png) |
+| ![订阅额度](docs/assets/usage-quota.png) | ![诊断](docs/assets/diagnostics.png) |
+| **订阅额度**——各家窗口与重置倒计时；OpenDesign 直接读控制面，登录入口就在这一块。 | **诊断**——22 项检查含证据、影响与处置，可导出、可安全修复。 |
+| ![AI 追问](docs/assets/diagnostics-prompt.png) | ![插件健康](docs/assets/health.png) |
 | **诊断**——22 项探针，证据 / 影响 / 建议，可导出，可安全修复。 | **AI 追问**——按现场组装：只写失败分组、密钥脱敏，复制即用。 |
 
 更多页面：[AGENTS.md 编辑器](docs/assets/agents.png) ·
@@ -210,7 +210,6 @@ dsh plugin --profile web why dsh-agent-control-center
 | `quotaProviders` | `[]` | 显式额度来源；为空即「不发任何请求」 |
 | `quotaAutoDetect` | `true` | 自动采纳这个 profile 真正在用的供应商 |
 | `STATE settings.endpoints` | `{}` | 使用统计页里改的端口（`opendesignPortal`） |
-| `autoContinueMode` | `'off'` | 续跑开关的基础状态 |
 
 完整清单与语义：[docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md)。
 
@@ -250,7 +249,6 @@ dsh plugin --profile web why dsh-agent-control-center
 | 功能与 API 地图 | [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md) |
 | 用量分析：四桶、价格、峰谷、审计 | [docs/21-USAGE-ANALYTICS.md](docs/21-USAGE-ANALYTICS.md) |
 | 每个功能用了哪个宿主服务（以及哪些是刻意自建） | [docs/22-NATIVE-API.md](docs/22-NATIVE-API.md) |
-| 中断回合与自动续跑 | [docs/20-AUTO-CONTINUE.md](docs/20-AUTO-CONTINUE.md) |
 
 需要 DSH `>=0.2.1-rc.1 <0.3.0`；开发与验证基于 **DSH 0.2.3-alpha.3**。
 [CHANGELOG.md](CHANGELOG.md) · MIT。

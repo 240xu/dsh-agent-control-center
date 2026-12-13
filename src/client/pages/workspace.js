@@ -11,7 +11,7 @@
   const TOKENS = {
     text: 'var(--dsw-alias-label-primary, #0f1115)',
     weak: 'var(--dsw-alias-label-secondary, #61666b)',
-    faint: 'var(--dsw-alias-label-tertiary, #81858c)',
+    faint: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))',
   }
 
   /** @param {string} value @returns {string} */
@@ -19,7 +19,20 @@
     return ACC.fmt.bytes(typeof value === 'number' ? value : 0)
   }
 
-  /** @param {{ t: Function }} props */
+  /**
+ * Turn an `available: false` payload into the Error shape `C.ErrorBox` renders,
+ * so a refused read carries the host's reason and hint instead of a blank card.
+ * @param {Function} t @param {any} payload
+ * @returns {Error}
+ */
+function infoFailure(t, payload) {
+  const error = new Error(String(payload?.reason ?? t('workspace.unavailable')))
+  error.code = 'WORKSPACE_UNAVAILABLE'
+  if (typeof payload?.hint === 'string' && payload.hint.length > 0) error.hint = payload.hint
+  return error
+}
+
+/** @param {{ t: Function }} props */
   function WorkspacePage(props) {
     const t = props.t
     const [root, setRoot] = useState('')
@@ -83,15 +96,31 @@
     const running = job !== null && (job.state === 'scanning' || job.state === 'running')
     const ready = job !== null && job.state === 'ready'
 
+    // The form depends on `workspace.pack.info`; rendering it before the answer
+    // arrives showed an empty root list, which reads as "there are no workspaces".
+    if (info.status === 'loading' && info.data === undefined) {
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } }, h(C.Loading, { label: t('common.loading') }))
+    }
+    // A failed read is an error, not an empty result: separate the two so the
+    // page never claims "no roots" when it actually could not look.
+    const infoFailed = info.status === 'error' || (info.data !== null && info.data !== undefined && info.data.available === false)
+
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      infoFailed
+        ? h(C.ErrorBox, {
+            error: info.error ?? infoFailure(t, info.data),
+            label: t('workspace.pickTitle'),
+            onRetry: info.reload,
+          })
+        : null,
       h(
         C.Card,
         { title: t('workspace.pickTitle'), subtitle: t('workspace.pickSubtitle') },
         h(
           'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+          { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
           h(
             'div',
             { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
@@ -101,7 +130,7 @@
                   'select',
                   {
                     id: 'acc-ws-root',
-                    className: 'acc-input',
+                    className: 'acc-select',
                     value: root,
                     onChange: (event) => setRoot(event.target.value),
                     style: { flex: '1 1 260px', minWidth: 0 },

@@ -29,16 +29,15 @@
 | 已知问题（需本项目改进） | 事件订阅实时折叠，重启后无法补齐历史；金额为估算；依赖第三方父级分组 |
 | 本项目采用 | **仅采用其数据契约与交互规格**（PROMPT-FINAL §3.2 F-B1…F-B7）；台账格式独立实现，且**禁止**读写其存储目录（§5.1 v2） |
 
-## 3. OpenCode / Restart & Resume（模块 I 依据）
+## 3. OpenCode / Restart & Resume（已退休）
+
+模块 I 已随「自动续跑」一起移除（续跑由宿主 `dsh-session-auto-resume` 负责），本节参考不再与任何在手代码相关，保留仅为历史溯源。
 
 | 项 | 值 |
-|---|---|
-| OpenCode | 开源编码 Agent，官网 https://opencode.ai ，仓库 https://github.com/anomalyco/opencode ，许可 MIT |
-| OpenCode 2（V2） | 官方代际；npm `@opencode/cli`（V1 为 `opencode-ai`） |
-| V2 迁移说明 | https://opencode.ai/docs/migrate-v1/ （证明「V2」是官方代际，非臆造） |
-| CLI 文档 | https://opencode.ai/docs/cli/commands/ |
+| --- | --- |
+| OpenCode | 开源编码 Agent，仓库 https://github.com/anomalyco/opencode ，许可 MIT |
 | Restart & Resume 源码 | https://github.com/anomalyco/opencode/blob/dev/packages/core/src/session/execution/restart.ts |
-| 本项目采用 | **不安装、不运行、不修改该参考对象**（规格 §I.1 纪律）。模块 I 只实现 DSH 侧的「中断检测 + 呈现 + 用户确认后继续」；自动续跑默认 OFF 且不在本期交付范围 |
+| 状态 | 从未安装、运行或修改；模块 I 删除后该参考不再使用 |
 
 ## 4. 宿主
 

@@ -86,7 +86,7 @@ claim until something exercises it, so `npm run compat:matrix` boots this packag
 against every installed host under `/opt/dsh-*`, authenticates with each host's own
 pairing token, and records the verdict plus five core reads.
 
-Last measured (`0.34.8`):
+Last measured (`0.35.0`):
 
 | Host | Verdict | Reads |
 | --- | --- | --- |
@@ -114,8 +114,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.34.8.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.34.8.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.35.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.35.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -124,7 +124,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.34.8
+dsh plugin --profile web add dsh-agent-control-center@0.35.0
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -135,7 +135,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.34.8","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.35.0","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -163,7 +163,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.34.8
+# → dsh-agent-control-center@0.35.0
 ```
 
 ---
@@ -189,10 +189,10 @@ dsh plugin --profile web why dsh-agent-control-center
 |---|---|
 | ![Usage](docs/assets/usage.png) | ![Cost breakdown](docs/assets/usage-cost.png) |
 | **Usage** — real token accounting by local day, provider and model; the four buckets stay disjoint, so a cache hit is never billed at the miss rate. | **Cost** — the same total broken down by bucket with the cache-hit rate, per-model `$/M`, deltas and the outlier flag. |
-| ![Quota](docs/assets/usage-quota.png) | ![Recovery](docs/assets/recovery.png) |
-| **Subscriptions** — each provider's windows with reset countdowns; OpenDesign reads the control plane directly, and its sign-in lives right here. | **Recovery** — the whole feature is one switch and one line of last-pass counts. |
-| ![Diagnostics](docs/assets/diagnostics.png) | ![AI prompt](docs/assets/diagnostics-prompt.png) |
-| **Diagnostics** — 22 probes with evidence, impact and action, plus export and safe repairs. | **AI prompt** — assembled from this run: only failing groups, honest defaults, secrets redacted, ready to paste. |
+| ![Quota](docs/assets/usage-quota.png) | ![Diagnostics](docs/assets/diagnostics.png) |
+| **Subscriptions** — each provider's windows with reset countdowns; OpenDesign reads the control plane directly, and its sign-in lives right here. | **Diagnostics** — 22 probes with evidence, impact and action, plus export and safe repairs. |
+| ![AI prompt](docs/assets/diagnostics-prompt.png) | ![Health](docs/assets/health.png) |
+| **AI prompt** — assembled from this run: only failing groups, honest defaults, secrets redacted, ready to paste. | **Workspace package** — scan, see what goes in, build one ZIP in process. |
 
 More pages: [AGENTS.md editor](docs/assets/agents.png) ·
 [instruction preview](docs/assets/instruction.png) · [templates](docs/assets/templates.png) ·
@@ -234,7 +234,6 @@ silently disabling a page.
 | `quotaProviders` | `[]` | Explicit quota sources; empty means “no request at all” |
 | `quotaAutoDetect` | `true` | Adopt providers this profile actually routes |
 | `STATE settings.endpoints` | `{}` | Port overrides edited in the Usage page (`opendesignPortal`) |
-| `autoContinueMode` | `'off'` | Base state of the recovery switch |
 
 Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).
 

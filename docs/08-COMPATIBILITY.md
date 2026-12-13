@@ -70,7 +70,7 @@
 | `0.2.0` | INFERRED（无实测） | `degraded` | false | `version-below-declared` + `version-untested`；只在宿主版本豁免时可出现 |
 | `0.2.1-rc.1` ~ `0.2.1-rc.x` | 声明下限，**未实测** | `degraded` | false | `version-untested`；能力矩阵推定与 0.2.2 同构（INFERRED） |
 | `0.2.2-rc.5` | **VERIFIED**（`/opt/dsh-0222`） | `full`（21/21 能力齐全时） | false | v0.1.0–v0.4.0 的验收基线 |
-| `0.2.3-alpha.3` | **VERIFIED**（`/opt/dsh-0233`，v0.4.1） | `full`（21/21 能力齐全，12 模块 11 FULL + recovery PARTIAL） | false | 见 §7 的 API 漂移表 |
+| `0.2.3-alpha.3` | **VERIFIED**（`/opt/dsh-0233`，v0.4.1） | `full`（21/21 能力齐全，全部模块 FULL） | false | 见 §7 的 API 漂移表 |
 | `0.2.2`（正式）/`0.2.3-alpha.1` | 未实测，在声明范围内 | `degraded` | false | `version-above-tested`：可能含新 API，写入仍允许 |
 | `0.3.0+` | **UNKNOWN** | `degraded` | **true** | `version-above-declared`：跨代，默认只读 |
 
@@ -140,7 +140,6 @@
 | `diagnostics` | `fs`、`settings` | — | 0.2.0 | 自证模块：任何缺失只减少检查项，永不 blocked |
 | `templates` | `fs` | `sandboxPolicy` | 0.2.0 | 缺 `fs` 不能读写模板文件；缺 `sandboxPolicy` 只能预览 |
 | `overview` | — | — | 0.2.0 | 纯聚合，依赖各模块状态 |
-| `recovery` | `sessionQuery`*、`sessionPersistence` | — | 0.2.0 | 缺 `sessionPersistence` 只扫描本次运行 |
 
 21 个能力名（`CAPABILITY_NAMES`，与 `caps.js` 的 `REQUIRED` 一致）：`fs`、`sessionQuery`、`sessionPersistence`、`sessionProjections`、`workspaceRegistry`、`workspaceController`、`workspaceFiles`、`tools`、`settings`、`credentials`、`configEditor`、`agentPresets`、`agents`、`tokenMeter`、`workingDirectory`、`pluginManager`、`storage`、`webServer`、`connection`、`commands`、`systemPrompt`。
 `caps.js` 的 `present` 判定是“至少命中一个方法”，因此**方法级退化**（例如 `traceSession` 被删）不会改变 `present`，只会出现在 `detail` 文本和运行期 `{unavailable:true}` 返回里；兼容层刻意不再复制方法表，避免第二份真相。

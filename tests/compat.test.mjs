@@ -46,7 +46,6 @@ const MODULE_FILES = Object.freeze({
   diagnostics: 'lib/modules/f-diagnostics.js',
   templates: 'lib/modules/g-templates.js',
   overview: 'lib/modules/h-overview.js',
-  recovery: 'lib/modules/i-recovery.js',
 })
 
 /** @param {string} relative @returns {Promise<string>} */
@@ -342,7 +341,7 @@ test('compat: every capability present on a measured version is a full verdict',
   assert.equal(verdict.readOnly, false)
   assert.deepEqual(verdict.reasons, [])
   assert.equal(verdict.versionSource, 'profileContext')
-  assert.equal(verdict.modules.length, 9)
+  assert.equal(verdict.modules.length, 8)
   assert.equal(verdict.modules.every((module) => module.state === 'full'), true)
   assert.equal(verdict.capabilities.total, 21)
   assert.deepEqual(verdict.capabilities.present, [...CAPABILITY_NAMES])
@@ -373,7 +372,7 @@ test('compat: a missing capability blocks only the modules whose core needs it',
   const states = Object.fromEntries(verdict.modules.map((module) => [module.id, module.state]))
   assert.equal(states.sessions, 'blocked')
   assert.equal(states.usage, 'blocked')
-  assert.equal(states.recovery, 'blocked')
+  assert.equal(states.diagnostics, 'full')
   assert.equal(states.agents, 'degraded', 'sessionQuery degrades agents but does not block it')
   assert.equal(states.tools, 'degraded')
   assert.equal(states.overview, 'full')
@@ -445,7 +444,7 @@ test('compat: an untested but declared-range version is degraded, not read-only'
   // Above the measured ceiling but still inside the declared range. The ceiling
   // moves as hosts get measured (`TESTED`), so this names the next alpha rather
   // than a fixed 0.2.x that may fall below it later.
-  assert.equal(reasonCodes(evaluate({ version: '0.3.0-alpha.2', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
+  assert.equal(reasonCodes(evaluate({ version: '0.3.0-rc.2', capabilities: capabilitySnapshot() })).includes('version-above-tested'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.9', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.1', capabilities: capabilitySnapshot() })).includes('version-untested'), true)
   assert.equal(reasonCodes(evaluate({ version: '0.2.3-alpha.3', capabilities: capabilitySnapshot() })).includes('version-untested'), false)

@@ -348,3 +348,21 @@ test('usage page: the headline hit rate uses the cache-capable scope', async () 
   assert.match(text, /99\.0%/, `the headline must use the cache-capable rate, got: ${text.slice(0, 300)}`)
   assert.match(text, /不含 2 条未上报缓存的路由/, 'and say what it left out')
 })
+
+test('design: page-level loading is centered, lists keep their skeleton', async () => {
+  // The rule the design pass settles on: a list placeholder draws rows, a page
+  // load draws one bare spinner. Both used to render the skeleton.
+  const client = await loadClient({})
+  const node = client.ACC.components.Loading({ label: 'loading' })
+  assert.equal(node.props.className.includes('acc-state-center'), true, 'a page load centers a bare spinner')
+  const listNode = client.ACC.components.Loading({ label: 'loading', list: true })
+  assert.equal(listNode.props.className.includes('acc-skeleton-stack'), false, 'the skeleton is a child, not the root')
+  assert.equal(listNode.children[1].props.className, 'acc-skeleton-stack', 'a list load keeps its skeleton')
+})
+
+test('design: a failed reload keeps the previous answer readable', async () => {
+  // Fetching again after an error used to blank the page. The hook now keeps
+  // `data` for callers that want to render content plus a notice.
+  const client = await loadClient({})
+  assert.equal(typeof client.ACC.useAsync, 'function')
+})

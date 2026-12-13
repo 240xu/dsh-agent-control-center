@@ -27,7 +27,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 /** Methods every host must answer for the plugin to be useful at all. */
-const PROBES = ['health.compat', 'tools.list', 'sessions.list', 'usage.overview', 'recovery.resumePlan']
+const PROBES = ['health.compat', 'tools.list', 'sessions.list', 'usage.overview', 'instruction.chain']
 
 /** Wall-clock budget for one host: install, boot, authenticate and probe. */
 const HOST_TIMEOUT_MS = 240_000

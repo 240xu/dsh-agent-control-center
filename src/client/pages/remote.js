@@ -171,7 +171,7 @@
       return h(
         C.Card,
         { title: t('remote.zonesTitle'), subtitle: t('remote.zonesSubtitle') },
-        h(C.Empty, { title: String(data.reason || t('remote.zonesUnavailable')), hint: String(data.hint || ''), icon: 'info' }),
+        h(C.Empty, { title: String(data.reason || t('remote.zonesUnavailable')), hint: String(data.hint || '') || t('remote.zonesEmptyHint'), icon: 'info' }),
       )
     }
     const zones = Array.isArray(data.zones) ? data.zones : []
@@ -461,7 +461,7 @@
           ? h(C.ErrorBox, { error: state.error, onRetry: state.reload })
           : (() => {
               const data = isRecord(state.data) ? state.data : {}
-              if (data.available === false) return h(C.Empty, { title: String(data.reason || ''), hint: String(data.hint || ''), icon: 'info' })
+              if (data.available === false) return h(C.Empty, { title: String(data.reason || t('remote.zonesUnavailable')), hint: String(data.hint || '') || t('remote.zonesEmptyHint'), icon: 'info' })
               const rows = Array.isArray(data.tunnels) ? data.tunnels : []
               return rows.length === 0
                 ? h(C.Empty, { title: t('remote.tunnelsEmpty'), hint: t('remote.tunnelsEmptyHint'), icon: 'inbox' })

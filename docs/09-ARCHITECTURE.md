@@ -63,7 +63,6 @@ DSH Web GUI (browser)
 | F 诊断 | `lib/modules/f-diagnostics.js` | `diagnostics` | 70 | — | `diagnostics.*` |
 | G 模板 | `lib/modules/g-templates.js` | `templates` | 80 | — | `templates.*` |
 | H 总览 | `lib/modules/h-overview.js` | `overview` | 10 | — | `overview.*` |
-| I 恢复检测 | `lib/modules/i-recovery.js` | `recovery` | 90 | `sessionQuery` | `recovery.*` |
 
 > 客户端页面顺序按**页面注册的 order** 排序（kernel 的 `ACC.pagesSorted()`：`order` 升序，同 order 按 id），
 > 与 Host 模块 order 相互独立：实际导航为 Overview → AGENTS.md → Tools → Sessions → Usage → Agent info →

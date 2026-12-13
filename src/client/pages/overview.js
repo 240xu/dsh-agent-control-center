@@ -12,8 +12,8 @@
  * never claims height/overflow. */
 (function overviewPage() {
   /** Root rhythm: vertical only (the host owns padding and scrolling). */
-  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '16px', padding: '8px 0' }
-  const STAT_HINT_STYLE = { color: 'var(--dsw-alias-label-tertiary)', font: '12px/16px var(--dsw-font-family, sans-serif)' }
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+  const STAT_HINT_STYLE = { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary))', font: '12px/16px var(--dsw-font-family, sans-serif)' }
   const CLAMP_STYLE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }
 
   /**
@@ -289,7 +289,7 @@
                     { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.detail || '') },
                     t('overview.methodsValue', { count: row.methodCount }),
                   ),
-                  row.detail ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, #81858c)' } }, ACC.l10n.host(`overview.moduleDetail.${row.id}`, row.detail)) : null,
+                  row.detail ? h('span', { style: { fontSize: '11px', color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, ACC.l10n.host(`overview.moduleDetail.${row.id}`, row.detail)) : null,
                   row.detail ? ACC.l10n.raw(t('overview.rawHostText'), row.detail) : null,
                 ),
             },

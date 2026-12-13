@@ -22,7 +22,7 @@
     section: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0', fontSize: 13, lineHeight: '22px', color: 'var(--dsw-alias-label-primary, #0f1115)' },
     row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
     muted: { color: 'var(--dsw-alias-label-secondary, #61666b)', fontSize: 12 },
-    faint: { color: 'var(--dsw-alias-label-tertiary, #81858c)', fontSize: 11 },
+    faint: { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))', fontSize: 11 },
     mono: { fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)', fontSize: 11, wordBreak: 'break-all' },
     column: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
     badges: { display: 'flex', flexWrap: 'wrap', gap: 4 },
@@ -359,7 +359,7 @@
               background: 'transparent',
               color: 'inherit',
               font: 'inherit',
-              fontWeight: 600,
+              fontWeight: 500,
               textAlign: 'left',
               cursor: 'pointer',
             },
@@ -492,7 +492,7 @@
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-        h('div', { style: { fontWeight: 600, fontSize: 12 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null),
+        h('div', { style: { fontWeight: 500, fontSize: 12 } }, title, typeof block.total === 'number' ? h('span', { style: style.faint }, ` · ${block.total}`) : null),
         body,
       )
     }
@@ -564,7 +564,7 @@
               : t('sessions.eventScan', { scanned: scan.scanned, total: scan.eventCount }),
           )
         : h(C.Notice, { tone: 'warn' }, `${t('common.unavailable')}: ${String(scan.reason || '')}`),
-      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
+      lineage.available === true ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('div', { style: { fontWeight: 500, fontSize: 12 } }, t('sessions.lineageTitle')), lineageBody) : unavailableNotice(lineage, t('sessions.lineageTitle')),
       references.available === true ? null : unavailableNotice(references, t('sessions.referencesTitle')),
     )
 
@@ -576,7 +576,7 @@
         ? h(
             'div',
             { style: style.column },
-            h('div', { style: { fontWeight: 600, fontSize: 12 } }, t('sessions.statsTitle'), h('span', { style: style.faint }, ` · ${t('sessions.statsCardsHint')}`)),
+            h('div', { style: { fontWeight: 500, fontSize: 12 } }, t('sessions.statsTitle'), h('span', { style: style.faint }, ` · ${t('sessions.statsCardsHint')}`)),
             h('div', { className: 'acc-grid-2' }, statCards),
           )
         : unavailableNotice(stats, t('sessions.statsTitle')),
@@ -964,7 +964,7 @@
         }),
       ),
       feed.status === 'loading'
-        ? h(C.Loading, { label: t('sessions.loading') })
+        ? h(C.Loading, { label: t('sessions.loading'), list: true })
         : feed.status === 'error'
           ? h(C.ErrorBox, { error: feed.error, onRetry: feed.reload, label: t('sessions.loadFailed') })
           : items.length === 0

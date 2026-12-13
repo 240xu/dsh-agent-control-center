@@ -16,14 +16,14 @@
  * rhythm only and never claims height/overflow. */
 (function instructionPage() {
   /** Root rhythm: vertical only (the host owns padding and scrolling). */
-  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '16px', padding: '8px 0' }
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '10px', minWidth: 0 }
   const BUDGET_STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }
   const BUDGET_ROW_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }
   const FACT_STYLE = { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }
-  const FACT_LABEL_STYLE = { color: 'var(--dsw-alias-label-tertiary, #81858c)', font: '11px/16px var(--dsw-font-family, sans-serif)' }
-  const FACT_VALUE_STYLE = { font: '600 18px/24px var(--dsw-font-family, sans-serif)', fontVariantNumeric: 'tabular-nums' }
-  const MUTED_STYLE = { color: 'var(--dsw-alias-label-tertiary, #81858c)', font: '12px/18px var(--dsw-font-family, sans-serif)' }
+  const FACT_LABEL_STYLE = { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))', font: '11px/16px var(--dsw-font-family, sans-serif)' }
+  const FACT_VALUE_STYLE = { font: '500 13px/20px var(--dsw-font-family, sans-serif)', fontVariantNumeric: 'tabular-nums' }
+  const MUTED_STYLE = { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))', font: '12px/18px var(--dsw-font-family, sans-serif)' }
   const BREAK_STYLE = { minWidth: 0, wordBreak: 'break-word' }
   const LIST_STYLE = { margin: 0, paddingInlineStart: '18px', color: 'var(--dsw-alias-label-secondary, #61666b)' }
 

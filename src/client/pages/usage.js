@@ -20,7 +20,7 @@
   const TOKENS = {
     text: 'var(--dsw-alias-label-primary, #0f1115)',
     weak: 'var(--dsw-alias-label-secondary, #61666b)',
-    faint: 'var(--dsw-alias-label-tertiary, #81858c)',
+    faint: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))',
     border: 'var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
     hover: 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))',
     card: 'var(--dsw-alias-settings-card-fill, #fff)',
@@ -319,7 +319,7 @@
               h(
                 'div',
                 { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-                h('strong', { className: 'acc-mono', style: { fontSize: '14px', letterSpacing: '.08em' } }, ticket.userCode),
+                h('strong', { className: 'acc-mono', style: { fontSize: 13, letterSpacing: '.08em' } }, ticket.userCode),
                 h(C.Btn, {
                   tone: 'ghost',
                   onClick: () => {
@@ -495,7 +495,7 @@
         subtitle: t('usage.quotaSubtitle'),
         actions: h(C.Btn, { onClick: refresh, disabled: state.refreshing === true, ariaLabel: t('usage.quotaRefresh') }, t('usage.quotaRefresh')),
       },
-      state.status === 'loading' ? h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, t('usage.quotaLoading'))
+      state.status === 'loading' ? h(C.Loading, { label: t('usage.quotaLoading') })
         : state.status === 'error'
           ? h(C.ErrorBox, { error: state.error, label: t('usage.quotaFailed'), onRetry: refresh })
           : data === null || data.available !== true
@@ -548,7 +548,7 @@
                                 'div',
                                 { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } },
                                 h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, String(provider.balance.label || t('usage.quotaBalance'))),
-                                h('strong', { style: { fontSize: '15px', color: TOKENS.text } }, amountText(provider.balance, t)),
+                                h('strong', { style: { fontSize: 13, color: TOKENS.text } }, amountText(provider.balance, t)),
                               ),
                               // A grant balance lapses at the period end; without the
                               // date the number looks like money the user paid.
@@ -617,7 +617,7 @@
       h('span', { className: 'acc-stat-label' }, props.label),
       h(
         'span',
-        { className: 'acc-stat-value', style: props.hero === true ? { fontSize: '26px', lineHeight: '34px' } : undefined },
+        { className: 'acc-stat-value', style: props.hero === true ? { fontSize: 20, lineHeight: '28px' } : undefined },
         props.value,
       ),
       typeof props.bar === 'number'
@@ -628,7 +628,7 @@
           )
         : null,
       typeof props.hint === 'string' && props.hint.length > 0
-        ? h('span', { style: { fontSize: '10px', lineHeight: '14px', color: TOKENS.faint } }, props.hint)
+        ? h('span', { style: { fontSize: 11, lineHeight: '16px', color: TOKENS.faint } }, props.hint)
         : null,
     )
   }
@@ -820,7 +820,7 @@
           h('span', { style: { color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, percent(row.share)),
         ),
       ),
-      h('div', { className: 'acc-muted', style: { fontSize: '11px', paddingLeft: '140px', color: TOKENS.faint } }, modelText),
+      h('div', { className: 'acc-muted', style: { fontSize: 11, color: TOKENS.faint } }, modelText),
     )
   }
 

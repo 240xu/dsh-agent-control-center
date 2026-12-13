@@ -26,7 +26,7 @@
 | Agent 信息 | Agent/预设/模型是什么 | 半成品：与工具/总览信息重叠，核心动作（导入）本身 BLOCKED |
 | 诊断 | 哪里坏了、怎么修 | 够用：22 项分组/筛选/导出/安全修复；但检查多为"服务在不在"级别，深度浅 |
 | 模板 | 快速套一份规则 | 够用：渲染/变量/行级 diff，走 AGENTS 保存管线 |
-| 恢复检测 | 崩溃后哪些会话断了 | 半成品：名字承诺 Resume 却只检测；扫描 13 s（旧）/ >50 s（当前，含并行负载，待复测） |
+| 自动续跑 | 崩溃后哪些会话断了 | **已移除**：DSH 0.3.0 起由宿主 `dsh-session-auto-resume` 负责，本插件不再重复实现 |
 
 **够用就停**：AGENTS.md 写盘链路、会话归档边界（只认 `workspaceRegistry.archivedSessionIds`，`dsh-workspace/src/index.ts:360`）、用量口径、三态与破坏性确认 —— 四块都已通过真实数据验收，不再投入。
 
@@ -40,7 +40,7 @@
 
 ### 2.1 现状问题（4 条）
 
-1. **无分组，顺序是历史产物**：`overview 10 / agents 20 / tools 20 / sessions 30 / usage 50 / meta 60 / diagnostics 70 / templates 80 / recovery 90`（`src/client/pages/*.js` 的 `registerPage({ order })`）。`agents` 与 `tools` **order 都是 20**，当前靠注册顺序稳定，属隐性排序依赖。
+1. **无分组，顺序是历史产物**：`overview 10 / agents 20 / tools 20 / sessions 30 / usage 50 / meta 60 / diagnostics 70 / templates 80`（`src/client/pages/*.js` 的 `registerPage({ order })`）。`agents` 与 `tools` **order 都是 20**，当前靠注册顺序稳定，属隐性排序依赖。
 2. **1440 视口的真实形态是两行横向 tab**（截图 `after-01-overview-light-1440.png`）；左侧 176px 竖栏只在更宽的容器下生效。9 项两行已接近横向容量上限，**再加页面必然换行到三行**。
 3. **分类交错**：编辑型（AGENTS.md / 模板）、洞察型（会话 / 用量 / 工具 / Agent 信息 / 总览）、维护型（诊断 / 恢复）混排，用户扫视要靠记忆。
 4. **命名与能力不符**：`Restart & Resume`（页面明确不 resume）、`Agent 信息`（实际是元信息 + 导入）、`Agent 控制台`（一级入口名与内部页名重复）。
@@ -51,8 +51,8 @@
 |---|---|---|
 | —（置顶） | 总览 | 保持第一个；状态摘要从导航迁到这里 |
 | **编辑** | AGENTS.md、模板 | AGENTS.md 增加「实际提示」tab（v0.3） |
-| **洞察** | 会话、用量、运行时 | 「运行时」= 工具 + Agent 信息合并（v0.4）；恢复检测并入会话页 tab（v0.4 评估） |
-| **维护** | 诊断 | 诊断内增加「设置与插件体检」「最近改动」两个 tab（v0.4）；恢复检测若不并入会话页则留在本组 |
+| **洞察** | 会话、用量、运行时 | 「运行时」= 工具 + Agent 信息合并（v0.4）；续跑已交还宿主，不再列入 |
+| **维护** | 诊断 | 诊断内增加「设置与插件体检」「最近改动」两个 tab（v0.4） |
 
 迁移分两刀，避免一次性大改：
 - **第一刀（v0.3，S）**：数量仍是 9，只做 **分组标题/分隔 + 改名 + order 修正**。改名：`Restart & Resume → 中断检测`、`Agent 信息 → 运行时信息`（合并前的过渡名）。
@@ -63,7 +63,7 @@
 | 合并 | 判断 | 理由 / 代价 |
 |---|---|---|
 | **工具 + Agent 信息 → 运行时** | **赞成（v0.4）** | 两者回答同一个问题："当前 Agent 用什么预设/模型、它能看到和调用哪些工具"。证据：Tools 页已有 `Current Agent` 与按 Agent 的可见性表（`/tmp/ux/PAGES.md` §3.3），Agent 信息页已有预设组成与模型；拆开导致同一个 session id 出现在两页。代价：合并页要 sub-tab 懒加载，否则首屏更慢（Tools 已有 30 s TTL read-through cache，`lib/core/cache.js`，**缓存后首屏耗时未复测**） |
-| 恢复检测 → 会话 tab | 赞成但缓（v0.4 评估） | 语义上"中断的会话"属于会话列表；但扫描 13–50 s，放在会话页会让最常用页面变慢。先改名 + 把扫描改成显式"扫描"动作，再决定是否合并 |
+| ~~恢复检测 → 会话 tab~~ | 取消 | 该功能已移除（宿主 `dsh-session-auto-resume` 接管）；宿主自身的会话条目已标示中断状态 |
 | 模板 → AGENTS.md | 反对 | 模板是"套用内容"，AGENTS.md 是"编辑内容"，动作不同；模板 apply 已走 AGENTS 保存管线，应用后跳转即可 |
 | 用量 → 总览 | 反对 | 总览只放"今日关键数字 + 跳转"，明细不搬 |
 | 诊断 → 总览 | 反对 | 诊断是维护动作，不是每日必看；但诊断**摘要**可以进总览"需要关注"条 |
@@ -262,7 +262,7 @@ Agent 行为不符合预期时，用户只能改 AGENTS.md 试，却不知道：
 1. 工具 + Agent 信息 → **运行时**，三个 sub-tab：`Agent / 预设`、`工具`、`组合`（预设组成文档 + 可见工具）。
 2. 工具 tab 复用现有 B 模块；Agent 数据复用 E 模块能力（`agents.list()`、`agentPresets`）。
 3. 增加"按 Agent 视角"：每个活跃 Agent 一行 → 状态（`running/idle/not-live`，`dsh-agent/src/index.ts:580`）、当前模型（`agent.model.current()`，`dsh-agent/src/model-selection.ts:98`）、预设（`agentPresets.presetForSession(session)`，`dsh-agent-preset-registry/src/index.ts:89`）、可见工具数。
-4. 恢复检测并入会话页作为「中断」tab（可选，取决于 v0.4 评审）；保留旧入口直到验收。
+4. ~~恢复检测并入会话页~~（功能已移除，宿主接管）。
 
 **复用宿主能力**
 - `agents.get/list`（`dsh-agent/src/index.ts:580/588`）、`Agent.model.current()`、`agentPresets.presetForSession/readDocument/compositionInventory`（`:89` / `:234` / `:403`）、`ctx.tools`
@@ -372,7 +372,7 @@ Agent 行为不符合预期时，用户只能改 AGENTS.md 试，却不知道：
 | 想要 | 结论与证据 |
 |---|---|
 | **删除会话** | 宿主无公开删除 API。`SessionPersistence` 抽象方法只有 `create/open/flush/stat/list`（`dsh-session-persistence/src/index.ts:159-210`）；`dsh-session/src/index.ts:1347` 的 `store.delete` 是**内存 live session 记账**，不是删除日志。→ 归档是唯一受支持动作（现状已正确）。 |
-| **自动续跑 / 自动修复** | `agents.resume(ownerCtx, options)` 存在（`dsh-agent/src/index.ts:205`），但会取得会话写占用、追加合成修复事件并启动 Agent（`lib/modules/i-recovery.js` 注释亦有记录），不是只读操作；且需用户显式授权。→ 政策禁止，维持"只检测"。 |
+| **自动续跑 / 自动修复** | 宿主 `dsh-session-auto-resume` 自 0.3.0 起承担续跑（`agents.resume` 仍会取写占用并追加合成事件）。→ 本插件不实现，避免两边同时写同一会话。 |
 | **同一会话换预设/模型"重跑"做对比** | 无 dry-run / 模拟 API；`agentPresets.select` 会写入会话（`dsh-agent-preset-registry/src/index.ts:364`）。→ 只能做"已记录事实的对比"（v0.5-1）。 |
 | **真实费用 / 余额 / 币种** | 宿主 LLM 层无价目表与币种，只有图片 token 的启发式定价（`dsh-llm/src/types.ts:199-226`）；`tokenMeter` 只输出 token。→ 继续不显示金额（README 已声明）。 |
 | **全文搜索** | 本部署把 session-query backend 配成 `openAt: never`（`dsh-base/cordis.patch.yml:149-161`；`dsh-web-app/cordis.patch.yml:22-30`），`searchSessions/searchEvents` 抛 `SESSION_QUERY_SEARCH_DISABLED`。→ 降级标题/ID 子串（现状已正确，UI 已标注）。 |
@@ -401,7 +401,7 @@ Agent 行为不符合预期时，用户只能改 AGENTS.md 试，却不知道：
 2. **指令预览的"实时组装"要不要做？**
    推荐：**先做"日志精确版 + 分节版"，实时组装延后验证**。历史会话无法 assemble（没有 Agent 实例作 scope）；把 `scope: agent` 传给第三方插件属于宿主内部约定（`dsh-agent/src/dispatch.ts:174-175` 只能证明宿主自己这么调），需实测稳定性后再承诺。
 3. **Tools + Agent info 合并是否在 v0.4 执行？**
-   推荐：**执行，但保留 Tools 作为默认 tab 名**，并保留一个版本的旧入口。理由：同一 session 的信息被拆两页已被证据支持（`Current Agent` 裸 id），合并后"运行时"才成立；风险主要是导航肌肉记忆。同批还有"恢复检测是否并入会话页"：推荐**先改名 + 补进度/取消**，合并与否放到 v0.4 评审后定。
+   推荐：**执行，但保留 Tools 作为默认 tab 名**，并保留一个版本的旧入口。理由：同一 session 的信息被拆两页已被证据支持（`Current Agent` 裸 id），合并后"运行时"才成立；风险主要是导航肌肉记忆。同批原计划的"恢复检测并入会话页"已取消——该功能整体移除，宿主负责续跑。
 4. **"设置与插件体检"是否允许任何写操作（一键修复）？**
    推荐：**不允许**。只读报告 + 可复制命令/配置片段；修复交由宿主 Settings 页或 CLI。若未来要做，必须单独授权 + 备份 + 审计（本插件已有备份基建）。
 5. **多语言是否纳入 v0.5？**

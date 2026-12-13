@@ -25,7 +25,6 @@ import createMeta from '../lib/modules/e-meta.js'
 import createDiagnostics from '../lib/modules/f-diagnostics.js'
 import createTemplates from '../lib/modules/g-templates.js'
 import createOverview from '../lib/modules/h-overview.js'
-import createRecovery from '../lib/modules/i-recovery.js'
 import createInstruction from '../lib/modules/j-instruction.js'
 import createWorkspace from '../lib/modules/k-workspace.js'
 import createHealth from '../lib/modules/l-health.js'
@@ -43,7 +42,6 @@ const MODULES = [
   ['meta', createMeta, '../lib/modules/e-meta.js'],
   ['diagnostics', createDiagnostics, '../lib/modules/f-diagnostics.js'],
   ['templates', createTemplates, '../lib/modules/g-templates.js'],
-  ['recovery', createRecovery, '../lib/modules/i-recovery.js'],
   ['instruction', createInstruction, '../lib/modules/j-instruction.js'],
   ['workspace', createWorkspace, '../lib/modules/k-workspace.js'],
   ['health', createHealth, '../lib/modules/l-health.js'],
@@ -52,10 +50,10 @@ const MODULES = [
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'recovery', 'instruction', 'workspace', 'health', 'quota', 'remote']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'recovery']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -67,7 +65,6 @@ const EMPTY_STATES = {
   meta: 'BLOCKED',
   diagnostics: 'FULL',
   templates: 'FULL',
-  recovery: 'BLOCKED',
   instruction: 'BLOCKED',
   workspace: 'BLOCKED',
   health: 'FULL',
@@ -84,7 +81,6 @@ const FULL_STATES = {
   meta: 'FULL',
   diagnostics: 'FULL',
   templates: 'FULL',
-  recovery: 'PARTIAL',
   instruction: 'FULL',
   workspace: 'FULL',
   health: 'FULL',
@@ -254,7 +250,6 @@ test('probe: a degraded detail names the missing capability', async (t) => {
     ['sessions', createSessions, /sessionQuery\.listSessions/],
     ['usage', createUsage, /sessionQuery/],
     ['meta', createMeta, /agents.*agentPresets/],
-    ['recovery', createRecovery, /sessionQuery/],
   ]
   for (const [id, factory, pattern] of cases) {
     const { probe } = await probeWith(factory, { home, services: {} })
@@ -301,7 +296,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 85, 90],
+    [10, 20, 20, 20, 30, 40, 50, 50, 55, 70, 75, 80, 85],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -337,7 +332,6 @@ test('registry: the real manifest loads every module with ordered, namespaced me
     'diagnostics.run',
     'templates.list',
     'overview.summary',
-    'recovery.scan',
   ]) {
     assert.ok(all.includes(required), `missing required method ${required}`)
   }
@@ -395,7 +389,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 7, partial: 1, total: 14 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 13 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -614,7 +608,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 7, partial: 1, total: 14 })
+  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 13 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)

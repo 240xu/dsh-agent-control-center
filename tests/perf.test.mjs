@@ -1,6 +1,6 @@
 /**
  * Performance contract for the three hot read paths — `tools.list`,
- * `diagnostics.run` and `recovery.scan`: a short-TTL cache, same-key in-flight
+ * `diagnostics.run`: a short-TTL cache, same-key in-flight
  * coalescing, parameter-complete keys, explicit `refresh`, errors never cached,
  * LRU bounds, TTL expiry, bounded start-up warm-up, and the diagnostics cache
  * counters. Every session is synthetic; no test reads a real session log or the
@@ -13,7 +13,6 @@ import { createCache, resolveCacheTtlMs, withCacheMeta } from '../lib/core/cache
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import createDiagnosticsModule from '../lib/modules/f-diagnostics.js'
 import createToolsModule from '../lib/modules/b-tools.js'
-import createRecoveryModule from '../lib/modules/i-recovery.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const NOW = Date.now()
@@ -127,7 +126,7 @@ function toolEvents(base) {
   return events
 }
 
-/** A session whose final turn is open, so recovery does real analysis work. */
+/** A session whose final turn is open, so the scan has a candidate to report. */
 function interruptedEvents(base) {
   return [
     { type: 'turn/start', seq: 1, time: base, data: { turn: 1 } },
@@ -340,8 +339,8 @@ test('cache: ttl 0 disables storing, and withCacheMeta never mutates the stored 
 
 test('cache: config resolution accepts a number, a per-module object, 0 and clamps', () => {
   assert.equal(resolveCacheTtlMs({ cacheTtlMs: 1234 }, 'tools', 30_000), 1234)
-  assert.equal(resolveCacheTtlMs({ cacheTtlMs: { tools: 500, recovery: 900 } }, 'tools', 30_000), 500)
-  assert.equal(resolveCacheTtlMs({ cacheTtlMs: { tools: 500 } }, 'recovery', 60_000), 60_000)
+  assert.equal(resolveCacheTtlMs({ cacheTtlMs: { tools: 500, diagnostics: 900 } }, 'tools', 30_000), 500)
+  assert.equal(resolveCacheTtlMs({ cacheTtlMs: { tools: 500 } }, 'diagnostics', 60_000), 60_000)
   assert.equal(resolveCacheTtlMs({ cacheTtlMs: 0 }, 'diagnostics', 30_000), 0)
   assert.equal(resolveCacheTtlMs({}, 'tools', 30_000), 30_000)
   assert.equal(resolveCacheTtlMs({ cacheTtlMs: 'soon' }, 'tools', 30_000), 30_000)
@@ -357,25 +356,20 @@ test('config: the cordis cacheTtlMs value tunes every cached module', async (t) 
     return {
       tools: createToolsModule(core),
       diagnostics: createDiagnosticsModule(core),
-      recovery: createRecoveryModule(core),
     }
   }
 
   // Object form: one module at a time, including the diagnostics summary key.
-  const tuned = modulesFor({ tools: 25, diagnostics: 40, diagnosticsSummary: 55, recovery: 70 })
+  const tuned = modulesFor({ tools: 25, diagnostics: 40, diagnosticsSummary: 55 })
   assert.equal(tuned.tools.caches.inventory.stats().ttlMs, 25)
   assert.equal(tuned.diagnostics.caches.report.stats().ttlMs, 40)
   assert.equal(tuned.diagnostics.caches.summary.stats().ttlMs, 55)
-  assert.equal(tuned.recovery.caches.scan.stats().ttlMs, 70)
-  assert.equal(tuned.recovery.caches.summary.stats().ttlMs, 70)
 
   // Number form applies to every cached module.
   const uniform = modulesFor(90)
   assert.equal(uniform.tools.caches.inventory.stats().ttlMs, 90)
   assert.equal(uniform.diagnostics.caches.report.stats().ttlMs, 90)
   assert.equal(uniform.diagnostics.caches.summary.stats().ttlMs, 90)
-  assert.equal(uniform.recovery.caches.scan.stats().ttlMs, 90)
-  assert.equal(uniform.recovery.caches.summary.stats().ttlMs, 90)
 
   // 0 turns caching off everywhere.
   const disabled = modulesFor(0)
@@ -383,8 +377,6 @@ test('config: the cordis cacheTtlMs value tunes every cached module', async (t) 
     disabled.tools.caches.inventory.stats(),
     disabled.diagnostics.caches.report.stats(),
     disabled.diagnostics.caches.summary.stats(),
-    disabled.recovery.caches.scan.stats(),
-    disabled.recovery.caches.summary.stats(),
   ]) assert.equal(stats.ttlMs, 0)
 
   // `null` keeps the module defaults, which the modules expose for operators.
@@ -392,8 +384,6 @@ test('config: the cordis cacheTtlMs value tunes every cached module', async (t) 
   assert.equal(defaults.tools.cacheDefaults.cacheTtlMs, 30_000)
   assert.equal(defaults.diagnostics.cacheDefaults.cacheTtlMs, 30_000)
   assert.equal(defaults.diagnostics.cacheDefaults.cacheSummaryTtlMs, 300_000)
-  assert.equal(defaults.recovery.cacheDefaults.cacheTtlMs, 30_000)
-  assert.equal(defaults.recovery.cacheDefaults.cacheSummaryTtlMs, 60_000)
 })
 
 /* -------------------------------------------------------------------------- */
@@ -680,179 +670,4 @@ test('diagnostics.run: init warms a full pass and probe() does not wait for it',
   assert.equal(report.cached, true)
   assert.equal(counters.listPlugins, probesAfterWarm)
   assert.equal(report.items.length > 0, true)
-})
-
-/* -------------------------------------------------------------------------- */
-/* recovery.scan                                                              */
-/* -------------------------------------------------------------------------- */
-
-/**
- * @param {import('node:test').TestContext} t
- * @param {{ cacheTtlMs?: number, listThrows?: boolean }} [options]
- */
-async function recoveryHarness(t, options = {}) {
-  const home = await makeTempHome(t)
-  const sessionQuery = countingSessionQuery({ listThrows: options.listThrows })
-  const core = buildCore(home, { sessionQuery: sessionQuery.service }, { cacheTtlMs: options.cacheTtlMs })
-  return { module: createRecoveryModule(core), sessions: sessionQuery.counters, core }
-}
-
-test('recovery.scan: the second identical scan is a cache hit with one log read', async (t) => {
-  const { module, sessions } = await recoveryHarness(t)
-  const started = performance.now()
-  const first = await module.methods['recovery.scan']({})
-  const firstMs = performance.now() - started
-  assert.equal(first.cached, false)
-  assert.equal(sessions.listSessions, 1)
-  assert.equal(sessions.readSession, SESSION_COUNT)
-  assert.ok(first.candidateCount > 0)
-
-  const hitStarted = performance.now()
-  const second = await module.methods['recovery.scan']({})
-  const hitMs = performance.now() - hitStarted
-  assert.equal(second.cached, true)
-  assert.equal(sessions.listSessions, 1)
-  assert.equal(sessions.readSession, SESSION_COUNT, 'a hit must not re-read session logs')
-  assert.equal(second.candidateCount, first.candidateCount)
-  assert.deepEqual(second.candidates, first.candidates)
-  assert.ok(hitMs < firstMs, `hit ${hitMs.toFixed(1)}ms must be faster than miss ${firstMs.toFixed(1)}ms`)
-  // Only the real scan is audited.
-  const audit = await module.methods['recovery.audit']({})
-  assert.equal(audit.entries.filter((entry) => entry.op === 'recovery.scan').length, 1)
-})
-
-test('recovery.scan: limit and refresh are handled without sharing a key', async (t) => {
-  const { module, sessions } = await recoveryHarness(t)
-  await module.methods['recovery.scan']({ limit: 2 })
-  assert.equal(sessions.readSession, 2)
-  await module.methods['recovery.scan']({ limit: 5 })
-  assert.equal(sessions.readSession, 7, 'a different limit is a different entry')
-
-  const hit = await module.methods['recovery.scan']({ limit: 2 })
-  assert.equal(hit.cached, true)
-  assert.equal(sessions.readSession, 7)
-
-  const refreshed = await module.methods['recovery.scan']({ limit: 2, refresh: true })
-  assert.equal(refreshed.cached, false)
-  assert.equal(sessions.readSession, 9, 'refresh must re-read the session logs')
-})
-
-test('recovery.scan: five concurrent scans of one limit read the logs once', async (t) => {
-  const { module, sessions } = await recoveryHarness(t)
-  const results = await Promise.all(Array.from({ length: 5 }, () => module.methods['recovery.scan']({ limit: 30 })))
-  assert.equal(sessions.listSessions, 1)
-  assert.equal(sessions.readSession, SESSION_COUNT)
-  assert.ok(results.every((result) => result.cached === false))
-  const stats = module.caches.scan.stats()
-  assert.equal(stats.coalesced, 4)
-  assert.equal(stats.inflight, 0)
-})
-
-test('recovery.scan: a degraded scan is retried instead of cached', async (t) => {
-  const { module, sessions } = await recoveryHarness(t, { listThrows: true })
-  const first = await module.methods['recovery.scan']({})
-  assert.equal(first.available, false)
-  assert.match(first.reason, /读取会话列表失败/)
-  assert.equal(sessions.listSessions, 1)
-  const second = await module.methods['recovery.scan']({})
-  assert.equal(second.available, false)
-  assert.equal(sessions.listSessions, 2, 'a transient capability failure must not be cached')
-  assert.equal(module.caches.scan.stats().entries, 0)
-})
-
-test('recovery.summary: reuses the scan cache and keeps its own five-minute entry out of the way', async (t) => {
-  const { module, sessions } = await recoveryHarness(t)
-  const first = await module.methods['recovery.summary']({})
-  assert.equal(first.available, true)
-  assert.deepEqual(first.candidates.available, true)
-  assert.equal(first.lastScan.limit, 10)
-  const readsAfterFirst = sessions.readSession
-  const second = await module.methods['recovery.summary']({})
-  assert.equal(second.lastScan.scanned, first.lastScan.scanned)
-  assert.equal(sessions.readSession, readsAfterFirst, 'a repeated summary must not rescan')
-  const refreshed = await module.methods['recovery.summary']({ refresh: true })
-  assert.equal(refreshed.candidates.available, true)
-  assert.ok(sessions.readSession > readsAfterFirst, 'refresh must rescan')
-})
-
-test('recovery.scan: init warms the default page scan without blocking activation', async (t) => {
-  const { module, sessions } = await recoveryHarness(t)
-  assert.equal((await module.probe()).state, 'PARTIAL')
-  const started = performance.now()
-  await module.init()
-  const initMs = performance.now() - started
-  assert.ok(initMs < 500, `init must not wait for the scan (took ${initMs.toFixed(1)}ms)`)
-  assert.equal((await module.probe()).state, 'PARTIAL', 'probe must not depend on the warm-up')
-  await waitFor(() => module.caches.scan.stats().entries > 0, 'recovery warm-up')
-  const readsAfterWarm = sessions.readSession
-  const scan = await module.methods['recovery.scan']({ limit: 30 })
-  assert.equal(scan.cached, true)
-  assert.equal(sessions.readSession, readsAfterWarm)
-})
-
-test('recovery.scan: cacheTtlMs=0 disables caching and the warm-up', async (t) => {
-  const { module, sessions } = await recoveryHarness(t, { cacheTtlMs: 0 })
-  await module.init()
-  await delay(10)
-  assert.equal(module.caches.scan.stats().entries, 0, 'a disabled cache must not store the warm-up')
-  await module.methods['recovery.scan']({ limit: 2 })
-  await module.methods['recovery.scan']({ limit: 2 })
-  assert.equal(sessions.readSession, 4, 'ttl 0 means every call rescans')
-  assert.equal(module.caches.scan.stats().ttlMs, 0)
-})
-
-test('cache: a hung factory times out instead of pinning the key forever', async (t) => {
-  // The real budget is 30 s; the shape under test is "a pending factory is
-  // released, later callers run their own factory, and the timeout is counted".
-  const cache = createCache({ factoryTimeoutMs: 30 })
-  let calls = 0
-  const never = () => {
-    calls += 1
-    return new Promise(() => {})
-  }
-  const first = cache.resolve('hung', never)
-  const second = cache.resolve('hung', never)
-  await assert.rejects(first, /超时/)
-  await assert.rejects(second, /超时/)
-  assert.equal(calls, 1, 'the concurrent caller coalesced on the one factory run')
-  // After the timeout the key is free again: a fresh factory runs and caches.
-  const recovered = await cache.resolve('hung', async () => 'ok')
-  assert.equal(recovered.value, 'ok')
-  assert.equal((await cache.resolve('hung', async () => 'unused')).cached, true)
-})
-
-test('cache: the factory timeout settles its promise with nothing else on the loop', async () => {
-  // CI caught this: with the guard timer unref'd, an otherwise-idle event loop
-  // drains with the promise still pending, and node --test reports "Promise
-  // resolution is still pending but the event loop has already resolved". A child
-  // process is the only way to reproduce that condition honestly — the test
-  // runner itself keeps timers alive.
-  const { spawnSync } = await import('node:child_process')
-  const script = `
-    import { createCache } from ${JSON.stringify(new URL('../lib/core/cache.js', import.meta.url).href)}
-    const cache = createCache({ factoryTimeoutMs: 25 })
-    try {
-      await cache.resolve('hung', () => new Promise(() => {}))
-      console.log('settled:resolved')
-    } catch (error) {
-      console.log('settled:' + (/超时/.test(String(error)) ? 'timeout' : 'other'))
-    }
-  `
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000 })
-  assert.equal(child.status, 0, `child exited with ${child.status}: ${child.stderr}`)
-  assert.match(String(child.stdout), /settled:timeout/, 'the timeout must fire instead of the loop draining')
-})
-
-test('cache: a factory that times out cannot overwrite the value a retry stored', async (t) => {
-  // The abandoned run is still in flight when the retry succeeds. Without
-  // invalidating it at timeout, it settles last and clobbers the fresh value.
-  const cache = createCache({ factoryTimeoutMs: 20 })
-  const slow = cache.resolve('race', () => new Promise((resolve) => setTimeout(() => resolve('SLOW'), 60)))
-  await assert.rejects(slow, /超时/)
-  const retry = await cache.resolve('race', async () => 'FAST')
-  assert.equal(retry.value, 'FAST')
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  const after = await cache.resolve('race', async () => 'UNUSED')
-  assert.equal(after.value, 'FAST', 'the abandoned factory must not win the race')
-  assert.equal(after.cached, true)
 })

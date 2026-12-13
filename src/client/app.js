@@ -65,6 +65,8 @@ body, .acc-root {
   color: var(--acc-fg);
   font: var(--dsw-font-xs-13, 13px/20px var(--acc-font));
   font-variant-numeric: tabular-nums;
+  /* Emphasis stays at the 500 ceiling: a bare <strong> would render at 700 and
+     outrank every deliberate title in the page. */
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -77,6 +79,7 @@ body, .acc-root {
    * navigation still resolves against the settings column. */
   overflow-x: clip;
 }
+.acc-root strong, .acc-root b { font-weight: 500; }
 /* The host does not set a global border-box, and portaled dialog content is
  * outside .acc-root — match every element that carries one of our classes. */
 .acc-root *, [class^="acc-"], [class*=" acc-"] { box-sizing: border-box; }
@@ -94,10 +97,10 @@ body, .acc-root {
 .acc-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
 .acc-header-text { min-width: 0; flex: 1 1 260px; }
 /* Plugin identity as a breadcrumb eyebrow; the page name owns the H2. */
-.acc-eyebrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; color: var(--acc-fg-faint); font: 600 11px/16px var(--acc-font); letter-spacing: .04em; }
+.acc-eyebrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; color: var(--acc-fg-faint); font: 500 11px/16px var(--acc-font); letter-spacing: .04em; }
 .acc-eyebrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-eyebrow .acc-version { height: 16px; padding: 0 5px; font-size: 10px; }
-.acc-title { margin: 0; color: var(--acc-fg); font: 600 20px/28px var(--acc-font); letter-spacing: -.01em; }
+.acc-title { margin: 0; color: var(--acc-fg); font: 500 20px/28px var(--acc-font); letter-spacing: -.01em; }
 .acc-subtitle { margin: 4px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 60ch; }
 .acc-header-meta { display: flex; align-items: center; gap: 8px; flex: none; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-version { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid var(--acc-card-stroke); border-radius: 999px; background: var(--acc-card); color: var(--acc-fg-faint); font: 500 11px/1 var(--acc-font); letter-spacing: .02em; }
@@ -127,7 +130,7 @@ body, .acc-root {
 .acc-nav-group {
   padding: 8px 8px 2px;
   color: var(--acc-fg-faint);
-  font: 600 11px/16px var(--acc-font);
+  font: 500 11px/16px var(--acc-font);
   letter-spacing: .08em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -154,7 +157,7 @@ body, .acc-root {
 }
 .acc-nav-item:hover { background: var(--acc-hover); color: var(--acc-fg); }
 .acc-nav-item:active { background: var(--acc-active); }
-.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent-text); font-weight: 600; }
+.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent-text); font-weight: 500; }
 .acc-root[data-acc-layout="wide"] .acc-nav-item.is-active::before { content: ''; position: absolute; inset-block: 7px; inset-inline-start: 0; width: 2px; border-radius: 2px; background: var(--acc-accent); }
 .acc-nav-icon { flex: none; color: var(--acc-fg-faint); transition: color var(--acc-fast) var(--acc-ease); }
 .acc-nav-item:hover .acc-nav-icon { color: var(--acc-fg-weak); }
@@ -171,7 +174,7 @@ body, .acc-root {
   height: 16px;
   padding: 0 5px;
   gap: 0;
-  font: 600 10px/16px var(--acc-font);
+  font: 500 10px/16px var(--acc-font);
   letter-spacing: .02em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -190,7 +193,7 @@ body, .acc-root {
   background: var(--acc-card);
 }
 .acc-nav-horizontal .acc-nav-item { width: auto; min-height: 28px; padding: 3px 9px; font: 500 12px/18px var(--acc-font); }
-.acc-nav-horizontal .acc-nav-item.is-active { font-weight: 600; }
+.acc-nav-horizontal .acc-nav-item.is-active { font-weight: 500; }
 .acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
 .acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
 .acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 2px; max-width: 72px; }
@@ -221,7 +224,7 @@ body, .acc-root {
   cursor: pointer;
 }
 .acc-nav-tab:hover { background: var(--acc-hover); color: var(--acc-fg); }
-.acc-nav-tab.is-active { background: var(--acc-card); color: var(--acc-fg); font-weight: 600; box-shadow: 0 0 0 .5px var(--acc-card-stroke); }
+.acc-nav-tab.is-active { background: var(--acc-card); color: var(--acc-fg); font-weight: 500; box-shadow: 0 0 0 .5px var(--acc-card-stroke); }
 /* A hairline marks the group boundary in the wrapped bar; the rail uses its
  * label and the narrow select its optgroup, so this appears mid-only. */
 .acc-nav-sep {
@@ -247,7 +250,7 @@ body, .acc-root {
 .acc-card { display: flex; flex-direction: column; min-width: 0; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
 .acc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
 .acc-card-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 280px; min-width: 0; }
-.acc-card-title { margin: 0; color: var(--acc-fg); font: 600 14px/22px var(--acc-font); letter-spacing: -.005em; }
+.acc-card-title { margin: 0; color: var(--acc-fg); font: 500 14px/22px var(--acc-font); letter-spacing: -.005em; }
 .acc-card-subtitle { margin: 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; margin-inline-start: auto; }
 .acc-card-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
@@ -334,7 +337,7 @@ body, .acc-root {
   text-align: center;
 }
 .acc-state-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: 2px; border-radius: 50%; background: var(--acc-hover); color: var(--acc-fg-faint); }
-.acc-state-title { color: var(--acc-fg); font: 600 14px/22px var(--acc-font); }
+.acc-state-title { color: var(--acc-fg); font: 500 14px/22px var(--acc-font); }
 .acc-state-hint, .acc-state-message { max-width: 56ch; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-state-message { word-break: break-word; }
 .acc-state-code { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid color-mix(in srgb, var(--acc-danger) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--acc-danger) 8%, transparent); color: var(--acc-danger-text); font-family: var(--acc-mono); font-size: 11px; letter-spacing: .02em; }
@@ -360,6 +363,19 @@ body, .acc-root {
   background: transparent;
   text-align: left;
 }
+
+/* page-level loading: a bare, centered spinner — no frame, no skeletop padding */
+.acc-state-center {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 0;
+  text-align: center;
+  color: var(--acc-fg-weak);
+  font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font));
+}
+.acc-state-center .acc-loading-label { min-width: 0; }
 .acc-loading-head { display: flex; align-items: center; gap: 8px; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-loading-label { min-width: 0; }
 .acc-skeleton-stack { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
@@ -404,7 +420,7 @@ body, .acc-root {
 .acc-table-wrap:focus-within { border-color: var(--acc-border-strong); }
 .acc-table { width: 100%; border-collapse: separate; border-spacing: 0; font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-table th, .acc-table td { padding: 8px 10px; border-bottom: .5px solid var(--acc-border); text-align: left; vertical-align: top; }
-.acc-table th { position: sticky; top: 0; z-index: 2; background: var(--acc-card); box-shadow: inset 0 -1px 0 var(--acc-card-stroke); color: var(--acc-fg-weak); font: 600 12px/18px var(--acc-font); white-space: nowrap; }
+.acc-table th { position: sticky; top: 0; z-index: 2; background: var(--acc-card); box-shadow: inset 0 -1px 0 var(--acc-card-stroke); color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); white-space: nowrap; }
 .acc-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--acc-hover) 50%, transparent); }
 .acc-table tbody tr:hover { background: var(--acc-hover); }
 .acc-table tbody tr:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: -2px; }
@@ -450,7 +466,7 @@ body, .acc-root {
 .acc-stat:hover { border-color: color-mix(in srgb, var(--acc-accent) 42%, transparent); background: color-mix(in srgb, var(--acc-accent) 4%, transparent); }
 .acc-stat:active { background: var(--acc-hover); }
 .acc-stat-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); letter-spacing: .01em; }
-.acc-stat-value { color: var(--acc-fg); font: 600 20px/28px var(--acc-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.acc-stat-value { color: var(--acc-fg); font: 500 20px/28px var(--acc-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .acc-stat-reason { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--acc-danger-text); font: 11px/16px var(--acc-font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .acc-stat-unavailable .acc-stat-value { color: var(--acc-fg-faint); font-size: 14px; font-weight: 500; line-height: 22px; }
 
@@ -521,7 +537,7 @@ body, .acc-root {
 /* ---- grids & utilities -------------------------------------------------- */
 .acc-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; min-width: 0; }
 .acc-grid-fit { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; min-width: 0; }
-.acc-section-title { margin: 0; color: var(--acc-fg-faint); font: 600 11px/16px var(--acc-font); letter-spacing: .06em; text-transform: uppercase; }
+.acc-section-title { margin: 0; color: var(--acc-fg-faint); font: 500 11px/16px var(--acc-font); letter-spacing: .06em; text-transform: uppercase; }
 .acc-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .acc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .acc-muted { color: var(--acc-fg-weak); }
@@ -533,7 +549,7 @@ body, .acc-root {
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
 .acc-modal { display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: hidden; border: .5px solid var(--acc-card-stroke); border-radius: var(--dsw-radius-lg, 16px); background: var(--acc-card); color: var(--acc-fg); box-shadow: var(--acc-elev); animation: acc-rise-in .16s var(--acc-ease); }
 .acc-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
-.acc-modal-title { margin: 0; font: 600 15px/22px var(--acc-font); }
+.acc-modal-title { margin: 0; font: 500 15px/22px var(--acc-font); }
 .acc-modal-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; }
 .acc-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: .5px solid var(--acc-card-stroke); }
 @keyframes acc-fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -574,7 +590,6 @@ const ACC_PAGE_ICONS = {
   usage: 'usage',
   diagnostics: 'diagnostics',
   templates: 'templates',
-  recovery: 'recovery',
   remote: 'remote',
   workspace: 'package',
 }
@@ -589,7 +604,6 @@ const ACC_PAGE_DESCRIPTIONS = {
   usage: 'nav.desc.usage',
   diagnostics: 'nav.desc.diagnostics',
   templates: 'nav.desc.templates',
-  recovery: 'nav.desc.recovery',
 }
 
 /** Module state → shared i18n key for the visible navigation pill. */
@@ -981,7 +995,7 @@ function DailyUsageChip(props) {
     h('span', { style: { flex: 'none', whiteSpace: 'nowrap' } }, t('usage.chipTokens', { tokens: compactTokens })),
     h(
       'strong',
-      { style: { flex: 'none', fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
+      { style: { flex: 'none', fontWeight: 500, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
       costText === null ? t('usage.chipUnpricedShort') : costText,
     ),
   )

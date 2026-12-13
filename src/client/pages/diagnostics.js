@@ -49,7 +49,7 @@
     const label = state === 'done' ? props.t('diagnostics.copied') : state === 'failed' ? props.t('diagnostics.copyFailed') : props.label || props.t('diagnostics.copy')
     return h(
       C.Btn,
-      { tone: 'ghost', onClick: copy, title: props.title || label, ariaLabel: props.ariaLabel, style: { padding: '0 6px' } },
+      { tone: 'ghost', onClick: copy, title: props.title || label, ariaLabel: props.ariaLabel },
       label,
     )
   }
@@ -190,7 +190,7 @@
                 whiteSpace: 'nowrap',
               },
             },
-            chip.key.length > 0 ? h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #81858c)' } }, `${chip.key}=`) : null,
+            chip.key.length > 0 ? h('span', { style: { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, `${chip.key}=`) : null,
             h('span', null, chip.value),
           ),
         ),

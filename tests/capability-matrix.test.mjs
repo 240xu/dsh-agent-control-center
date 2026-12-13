@@ -21,7 +21,6 @@ import createMeta from '../lib/modules/e-meta.js'
 import createDiagnostics from '../lib/modules/f-diagnostics.js'
 import createTemplates from '../lib/modules/g-templates.js'
 import createOverview from '../lib/modules/h-overview.js'
-import createRecovery from '../lib/modules/i-recovery.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 const MODULES = [
@@ -33,7 +32,6 @@ const MODULES = [
   ['diagnostics', createDiagnostics, '../lib/modules/f-diagnostics.js'],
   ['templates', createTemplates, '../lib/modules/g-templates.js'],
   ['overview', createOverview, '../lib/modules/h-overview.js'],
-  ['recovery', createRecovery, '../lib/modules/i-recovery.js'],
 ]
 
 const EMPTY_STATES = {
@@ -45,10 +43,9 @@ const EMPTY_STATES = {
   meta: 'BLOCKED',
   diagnostics: 'FULL',
   templates: 'FULL',
-  recovery: 'BLOCKED',
 }
 
-const FULL_STATES = { ...EMPTY_STATES, agents: 'FULL', tools: 'FULL', sessions: 'FULL', usage: 'FULL', meta: 'FULL', recovery: 'PARTIAL' }
+const FULL_STATES = { ...EMPTY_STATES, agents: 'FULL', tools: 'FULL', sessions: 'FULL', usage: 'FULL', meta: 'FULL', }
 
 /** Host fs provider shape the modules actually consume. */
 function fsService() {
@@ -294,35 +291,6 @@ test('matrix/independent: diagnostics, templates and overview stay FULL with no 
   assert.ok(summary.builtin >= 1)
   assert.equal(summary.problem, null)
 })
-
-test('matrix/recovery: needs an event body reader and is always PARTIAL when readable', async (t) => {
-  const home = await makeTempHome(t)
-  assertProbe(await probeOf(createRecovery, { home, services: {} }), 'BLOCKED', /sessionQuery/, 'no services')
-  assertProbe(
-    await probeOf(createRecovery, { home, services: { sessionQuery: { listSessions: async () => [] } } }),
-    'BLOCKED',
-    /readSession \/ inspectSession/,
-    'listSessions only',
-  )
-  // inspectSession is an accepted fallback for the body read.
-  assertProbe(
-    await probeOf(createRecovery, {
-      home,
-      services: { sessionQuery: { listSessions: async () => [], inspectSession: async () => ({}) } },
-    }),
-    'PARTIAL',
-    /降级读取/,
-    'inspectSession fallback',
-  )
-  // With a body reader the scan is clean; the module stays PARTIAL because either
-  // the continuation API is absent or its switch ships off, and the probe says which.
-  const full = await probeOf(createRecovery, { home, services: { sessionQuery: sessionQuery() } })
-  assertProbe(full, 'PARTIAL', /续跑接口|自动续跑/, 'readSession present')
-})
-
-// ---------------------------------------------------------------------------
-// Capability table caching rules
-// ---------------------------------------------------------------------------
 
 test('caps: negative answers are never cached, positive answers are', async (t) => {
   const home = await makeTempHome(t)

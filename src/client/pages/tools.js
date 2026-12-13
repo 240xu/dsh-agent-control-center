@@ -518,7 +518,7 @@
       return () => document.removeEventListener('keydown', onKey)
     }, [])
 
-    if (list.status === 'loading') return h(C.Loading, { label: t('common.loading') })
+    if (list.status === 'loading') return h(C.Loading, { label: t('common.loading'), list: true })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('tools.loadFailed') })
     const data = historyLoad.status === 'ready' ? historyLoad.data : list.data
     // A history failure keeps the registry view usable and says why.
@@ -648,7 +648,7 @@
         ),
         h(InfoPanel, { t, items: [t('tools.statusLegend'), t('tools.probeNotice'), t('tools.hostNotesFold')] }),
         historyPending
-          ? h(C.Notice, { tone: 'info' }, t('tools.historyLoading'))
+          ? h(C.Loading, { label: t('tools.historyLoading'), list: true })
           : history.available === false
           ? h(
               'div',
@@ -744,11 +744,11 @@
             C.Card,
             { title: `${t('tools.detailTitle')} · ${selected}`, actions: h(C.Btn, { tone: 'ghost', onClick: () => setSelected(''), title: t('tools.closeDetailHint') }, t('tools.closeDetail')) },
             detail.status === 'loading'
-              ? h(C.Loading, { label: t('common.loading') })
+              ? h(C.Loading, { label: t('common.loading'), list: true })
               : detail.status === 'error'
                 ? h(C.ErrorBox, { error: detail.error, onRetry: detail.reload, label: t('tools.detailFailed') })
                 : detail.data === null
-                  ? h(C.Empty, { title: t('tools.detailEmpty') })
+                  ? h(C.Empty, { title: t('tools.detailEmpty'), hint: t('tools.detailEmptyHint') })
                   : h(DetailBody, { detail: detail.data, t, onClose: () => setSelected('') }),
           ),
     )

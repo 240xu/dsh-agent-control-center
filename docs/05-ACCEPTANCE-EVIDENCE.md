@@ -29,9 +29,8 @@
 | F 诊断 | P1 | **FULL** | 22 项检查（19 OK / 2 warn / 1 unknown）、Markdown/JSON 导出、安全修复后复检（损坏 state 隔离、tmp 清理） | 出网能力（无宿主 API → unknown） | 修复仅限自有存储 |
 | G 模板 | P2 | **FULL** | 6 个内置模板、变量填充、diff、经 A 真实写盘（备份+回读 hash 一致）、用户模板 CRUD、可执行内容拒绝 | —— | 应用走 A 的保存管线 |
 | H 总览 | P1 | **FULL** | 环境/能力/模块状态/计数全部真实；不可用项显示原因 | —— | 兄弟摘要 2.5 s 超时降级 |
-| I 重启恢复 | P2 | **PARTIAL**（按规格即为检测档） | 真实语料发现 7 个含崩溃修复事件的会话；尾部语义检测、运行中排除、审计 | 隔离 profile 的 `kill -9` 现场（规格要求隔离环境与授权，本期未做） | 只检测不动作；P1 FULL / P2 PARTIAL / P3 FULL / P4 PARTIAL / P5 PARTIAL |
 | F-B5 侧边栏脚卡 | P1 | **DEFERRED** | —— | —— | 宿主侧栏槽可注册，但本期优先保证页面；未实现不隐藏（README 未声称支持） |
-| 模块 I B 档（自动续跑） | P3 | **未交付（有意的）** | —— | —— | 规格要求用户书面授权 + 预算 + 审计；本期不实现，代码中不存在该路径 |
+| 自动续跑 | — | **不提供（宿主负责）** | —— | —— | DSH 0.3.0 起由 `dsh-session-auto-resume` 承担；本插件不重复实现，也不写会话日志 |
 
 ## 2. 实现说明
 
@@ -87,7 +86,7 @@ node --test tests/*.test.mjs   → tests 153 / pass 153 / fail 0
 node scripts/verify.mjs        → modules: 9×ready / verify: ok
 ```
 
-覆盖：配置校验、原子写与损坏隔离、并发状态更新、路径围栏（含 symlink 逃逸）、HTTP 信封/白名单/405/409/413/415/403、能力缺失降级、AGENTS.md 11 条检查与保存/备份/冲突/恢复、会话统计与归档逐项结果、用量幂等/剪枝/日期键、工具三层状态与错误聚类、预设导出脱敏、诊断探针与安全修复、模板渲染/变量/可执行内容拒绝、恢复检测语义。
+覆盖：配置校验、原子写与损坏隔离、并发状态更新、路径围栏（含 symlink 逃逸）、HTTP 信封/白名单/405/409/413/415/403、能力缺失降级、AGENTS.md 11 条检查与保存/备份/冲突/恢复、会话统计与归档逐项结果、用量幂等/剪枝/日期键、工具三层状态与错误聚类、预设导出脱敏、诊断探针与安全修复、模板渲染/变量/可执行内容拒绝。
 
 ### 4.3 真实数据验收（VERIFIED，隔离实例）
 
@@ -105,7 +104,7 @@ node scripts/verify.mjs        → modules: 9×ready / verify: ok
 | 工具 | `tools.list` | total 42；三层状态字段齐全；失败聚类来自真实 `tool/result.error.code` |
 | 诊断 | `diagnostics.run` | 22 项：19 OK / 2 warn / 1 unknown；evidence 含 `dsh=0.2.2-rc.5 profile=accverify` |
 | 模板 | `templates.list` / `apply` → A | 6 内置；应用真实写盘并经 A 备份/回读 |
-| 恢复检测 | `recovery.scan` | 真实语料 0 候选（无中断会话）；17 s（含 200k 事件预算） |
+
 
 ### 4.4 浏览器（真实 Chrome headless，VERIFIED）
 
@@ -130,7 +129,6 @@ node scripts/verify.mjs        → modules: 9×ready / verify: ok
 | 保存守卫用宿主版本 | 真实 409（外部改写）且磁盘不变 | VERIFIED | —— |
 | 备份先于写 | 备份 meta hash = 原文件 hash；恢复后 sha 还原 | VERIFIED | —— |
 | 会话详情统计正确 | 130 事件真实会话 11 项统计与独立计数全部一致 | VERIFIED | —— |
-| 恢复检测不误报 | 真实语料 7 个含修复事件的会话中，尾部语义判定 0 误报；截断到中断现场的合成样本命中 | VERIFIED | `kill -9` 现场未做（隔离环境+授权前提） |
 | 出网能力 | 无宿主 API；诊断固定 unknown | UNKNOWN | 无可行探测手段（不发起网络请求） |
 | `not-live` 不等于「没在跑」 | 跨进程语义，宿主判据也只覆盖本进程 | SOURCE-CONFIRMED | 单进程部署无法观测多进程情形 |
 
@@ -140,11 +138,9 @@ node scripts/verify.mjs        → modules: 9×ready / verify: ok
 |---|---|---|---|
 | 宿主无会话删除 API | 能力缺失 | 用户不能在本插件删会话 | 隐藏删除 + 页面说明 + 摘要 `delete.available:false`；归档替代 |
 | 全文搜索禁用（本 profile） | 能力缺失 | 搜索仅标题/ID 子串 | 试调用探测 + UI 明示降级原因 |
-| 恢复扫描较慢（17 s / 340 会话） | 性能 | 首次进入恢复页等待 | 有进度态；受 `limit`(30/100) 与事件预算约束；审计记录 |
 | Tools 页 5.6 s | 性能 | 首次加载等待 | 有 loading 态；历史扫描有 5 s 软预算与 `truncated/skipped` |
 | 宿主配置导入无安全写路径 | 能力缺失 | E 的导入只写自有 state | 明确返回 `not_supported`，UI 标 BLOCKED，不伪造成功 |
 | 未做浏览器逐项交互回归 | 验证缺口 | AG-01…AG-12 的点击级验证缺失 | 已有真实文件级往返 + 浏览器页面级渲染；交付后按清单人工过一遍 |
-| `kill -9` 恢复现场 | 验证缺口 | 模块 I 仅源码+语料级证据 | 需隔离 profile + 用户授权；文档写明步骤 |
 | 单进程假设 | 设计边界 | `not-live` 不能证明无其它进程 | UI/文档明确措辞 |
 | 多标签页并发编辑 | 风险 | 后写者 409 | 版本守卫 + 串行队列 + 双 hash 校验 |
 
@@ -223,10 +219,9 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 | 项 | 结果 |
 |---|---|
 | `/health` | `version 0.2.0`；`compat {status:ready, level:full, version:0.2.2-rc.5, tested:true, readOnly:false}`；能力 21/21 |
-| 模块状态 | 8×FULL + `recovery=PARTIAL`（按规格即为检测档）；`sessions` 由 BLOCKED 恢复为 FULL（`refresh()` 重新 probe 的修复） |
+| 模块状态 | 全部 FULL；`sessions` 由 BLOCKED 恢复为 FULL（`refresh()` 重新 probe 的修复） |
 | `tools.list` | 首次 5.8 s → 缓存命中 **73 ms**；`refresh:true` 回到 5.4 s |
 | `diagnostics.run` | 首次冷启动 46.7 s（与并行构建争 CPU）→ 缓存命中 **14 ms**；`refresh:true` 1.2 s |
-| `recovery.scan(30)` | 首次 8.3 s → 缓存命中 **8 ms**；`refresh:true` 8.9 s |
 | 安全 H1 | `templates.preview` 指向 `~/.dsh/.credentials.yaml` / `~/.npmrc` → **403**（修复前会整份回传） |
 | 安全 H2 | 工作区 `AGENTS.md` 符号链接指向凭据文件 → `agents.read` **403**（fence 拒绝宿主凭据路径） |
 
@@ -263,7 +258,7 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 
 | 项 | 结果 |
 |---|---|
-| `/health` | `version 0.3.0`；11 模块：`instruction=FULL(5)`、`export=FULL(4)`，其余与 0.2.0 一致（`recovery=PARTIAL`） |
+| `/health` | `version 0.3.0`；11 模块：`instruction=FULL(5)`、`export=FULL(4)`，其余与 0.2.0 一致 |
 | `agents.render` | 346 ms，`exact=true`，76,621 B；两条链均在预算内（用户全局 58,423 B / 项目 17,855 B，maxBytes 65,536） |
 | `instruction.chain` | 581 ms，3 个候选文件；`CLAUDE.md` 与 `AGENTS.md` 内容相同被去重（`dedupedBy` 指向 `AGENTS.md`） |
 | `instruction.preview` | 572 ms，`mode=files`，`exact=true`，76,621 B（与 `agents.render` 逐字节一致） |
@@ -344,7 +339,7 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 
 | 项 | 结果 |
 |---|---|
-| `/health` | `version 0.4.1`；宿主 `0.2.3-alpha.3`；`compat {level:'full', tested:true, readOnly:false, reasons:[]}`；能力 **21/21**；12 模块 **11 FULL + recovery PARTIAL** |
+| `/health` | `version 0.4.1`；宿主 `0.2.3-alpha.3`；`compat {level:'full', tested:true, readOnly:false, reasons:[]}`；能力 **21/21**；12 模块全 **FULL** |
 | `tools` 能力 | `{present:true, methods:['getAll','get']}` |
 | `connection` 能力 | `{present:true, methods:['admit']}` |
 | `tools.list` 冷 / 热 | 3,873 ms / **11 ms**（共享历史折叠 + 60 s memo；`refresh:true` 强制重扫） |

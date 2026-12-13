@@ -112,7 +112,7 @@
       return () => clearTimeout(timer)
     }, [state])
     const label = state === 'done' ? props.t('meta.copied') : state === 'failed' ? props.t('meta.copyFailed') : props.label || props.t('meta.copy')
-    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, ariaLabel: props.ariaLabel || label, style: { padding: '0 6px' } }, label)
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, ariaLabel: props.ariaLabel || label }, label)
   }
 
   /** Collapsible block with a real button header. */
@@ -255,7 +255,7 @@
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('meta.loadFailed') })
     const data = state.data
     if (data.available === false) {
-      return h(C.Empty, { title: t('meta.agentsUnavailable'), hint: String(data.reason || ''), action: h(C.Btn, { onClick: state.reload }, t('common.retry')) })
+      return h(C.Empty, { title: t('meta.agentsUnavailable'), hint: String(data.reason || '') || t('meta.unavailableHint'), action: h(C.Btn, { onClick: state.reload }, t('common.retry')) })
     }
     const agents = data.agents && data.agents.available === true ? data.agents.items : []
     const md = data.agentsMd || {}

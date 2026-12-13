@@ -55,7 +55,7 @@ DSH_PROFILE=accdev dsh --profile accdev --port 38080 --no-open
 |---|---|
 | `index.js` | Host entry: config, module manifest, HTTP route mounting |
 | `lib/core/` | Config, HTTP envelope/fence, registry, storage, atomic writes, path fence, capability table, diff, markdown checks, usage ledger |
-| `lib/modules/a…i` | One file per feature module (`a-agents` … `i-recovery`) |
+| `lib/modules/a…n` | One file per feature module (`a-agents` … `n-remote`) |
 | `src/client/` | Client sources: `kernel.js`, `app.js`, `pages/*.js`, `i18n/*.js` (plain scripts, no bundler) |
 | `scripts/` | `build-client.mjs`, `verify.mjs`, `release.mjs` |
 | `tests/` | `node --test` suites and shared helpers |
@@ -106,7 +106,7 @@ chore: release helper and CI gate
 ```
 
 - Imperative subject, ≤72 characters, scope in parentheses where useful
-  (`agents`, `sessions`, `usage`, `meta`, `diagnostics`, `templates`, `recovery`,
+  (`agents`, `sessions`, `usage`, `meta`, `diagnostics`, `templates`, `instruction`,
   `core`, `ui`, `readme`, `ci`).
 - One logical change per commit. Regenerate `client.js` in the same commit as the
   client sources it came from.

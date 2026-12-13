@@ -146,7 +146,7 @@ ACC.l10n = (function createL10n() {
     return h(
       'details',
       { style: { marginTop: '2px' } },
-      h('summary', { style: { cursor: 'pointer', fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, #81858c)' } }, label),
+      h('summary', { style: { cursor: 'pointer', fontSize: '11px', color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, label),
       h(
         'pre',
         {
@@ -177,7 +177,7 @@ ACC.l10n = (function createL10n() {
   const V = {
     label: 'var(--dsw-alias-label-primary, #0f1115)',
     secondary: 'var(--dsw-alias-label-secondary, #61666b)',
-    tertiary: 'var(--dsw-alias-label-tertiary, #81858c)',
+    tertiary: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))',
     cardFill: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #fff))',
     cardStroke: 'var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(0, 0, 0, .16)))',
     border: 'var(--dsw-alias-border-l2, rgba(0, 0, 0, .12))',
@@ -201,7 +201,6 @@ ACC.l10n = (function createL10n() {
     textarea: {
       width: '100%',
       minHeight: 300,
-      padding: 10,
       boxSizing: 'border-box',
       borderRadius: V.radiusSm,
       border: `1px solid ${V.border}`,
@@ -410,7 +409,7 @@ ACC.l10n = (function createL10n() {
         ? h(
             C.Notice,
             { tone: 'danger' },
-            h('div', { style: { fontWeight: 600 } }, props.t('agents.conflictTitle')),
+            h('div', { style: { fontWeight: 500 } }, props.t('agents.conflictTitle')),
             h('div', null, props.t('agents.conflictHint')),
             props.conflict.detail
               ? h('div', { style: S.monoText }, ACC.l10n.host('agents.conflictDetailGeneric', props.conflict.detail) || props.t('agents.conflictDetailGeneric'))
@@ -440,7 +439,8 @@ ACC.l10n = (function createL10n() {
         wrap: 'off',
         'aria-label': props.t('agents.editor'),
         'aria-describedby': 'acc-agents-tab-hint',
-        style: S.textarea,
+        className: 'acc-textarea',
+        style: { minHeight: 300 },
       }),
       h('div', { id: 'acc-agents-tab-hint', style: S.monoText }, props.t('agents.tabHint')),
     )
@@ -516,11 +516,11 @@ ACC.l10n = (function createL10n() {
                           onClick: () => props.onGoto(issue.line),
                           title: props.t('agents.gotoLine', { line: issue.line }),
                           'aria-label': props.t('agents.gotoLine', { line: issue.line }),
-                          style: { padding: '0 6px', fontFamily: V.mono, fontSize: 11 },
+                          style: { fontFamily: V.mono, fontSize: 11 },
                         }, `↦ ${props.t('agents.line')} ${issue.line}${issue.lineEnd && issue.lineEnd !== issue.line ? `–${issue.lineEnd}` : ''}`),
                         h('span', { className: 'acc-mono', style: { fontSize: 11, ...S.clamp, maxWidth: '110px' }, title: String(issue.rule || issue.type || '') }, String(issue.rule || issue.type || '')),
                         h('span', { className: 'acc-grow' }),
-                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), style: { padding: '0 6px' }, ariaLabel: `${issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')} — ${props.t(`diagnostics.check.${issue.rule}`)}` }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
+                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), ariaLabel: `${issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')} — ${props.t(`diagnostics.check.${issue.rule}`)}` }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
                       ),
                       h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, reasonText),
                       h(
@@ -568,8 +568,8 @@ ACC.l10n = (function createL10n() {
               h(
                 'div',
                 { className: 'acc-row', style: { gap: 4, justifyContent: 'flex-end' } },
-                h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row), style: { padding: '0 6px' } }, props.t('agents.backupDiff')),
-                h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row), style: { padding: '0 6px' } }, props.t('agents.restore')),
+                h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row) }, props.t('agents.backupDiff')),
+                h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row) }, props.t('agents.restore')),
               ),
           },
         ],

@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.35.0 — 2026-12-13
+
+**删掉断点续跑，顺手把 12 个页面按设计规范过了一遍。**
+
+### 1. 断点续跑：交给宿主
+
+DSH 0.3.0 起，宿主自带 `@deepseek-ai/dsh-session-auto-resume`，而且这个包**已经在你的
+profile 里启用**（`policy=resume`，崩溃循环时 `ask`，`settleMs` 60s）。它用宿主的
+Turn 投影判断哪一轮被打断，比本插件逐日志扫描更准，还带崩溃循环保护。
+
+两边同时写同一批会话有冲突风险（实测同一个 `session-85ea629f`，我们的插件注入过 retry，
+宿主也在自己的表里记着它）。所以本插件**整体移除**了这部分：
+
+- 删除 `lib/modules/i-recovery.js`（2101 行）、`src/client/pages/recovery.js`、
+  `src/client/i18n/recovery.js`、`tests/recovery.test.mjs`（1620 行 / 65 条测试）
+- 删除 `autoContinue*` 全部配置项、`recovery` 页与导航文案、缓存 TTL 键、能力矩阵条目
+- 文档同步：删除 `docs/20-AUTO-CONTINUE.md` 与截图，改 README / CONTRACT / ARCHITECTURE /
+  FEATURE-MAP / COMPATIBILITY / ROADMAP / GUIDE / ACCEPTANCE / CONTRIBUTING / SECURITY
+
+页面从 13 个变 12 个，模块从 14 个变 13 个。
+
+### 2. 设计规范：共享层先修（一改影响全站）
+
+按 `dsh-client-ui-ux` 逐页审计 12 个页面后动手：
+
+| 判据 | 现状 | 改法 |
+| --- | --- | --- |
+| 字重 ≤ 500 | `app.js` 14 处 600 + 页面 5 处 600 + 24 处裸 `<strong>`（浏览器默认 700） | CSS 全部降到 500；`.acc-root strong, b` 归一到 500 |
+| 加载态 | 所有页面级加载都画「左对齐 spinner + 3 条骨架」 | 拆成两类：页面级 = 居中裸 spinner（`.acc-state-center`），列表 = 保留骨架（`list: true`） |
+| 失败保留内容 | `useAsync` 在 loading/error 时丢弃 `data`，10 个页面刷新失败即整页红框 | hook 保留上一份数据；调用方自己决定叠 Notice |
+| 文字不用 dimmed | 30 处正文用原始 `label-tertiary` | 统一换 `var(--acc-fg-faint, …)`（插件早先为文字定义的可读色） |
+| 字号来自既有刻度 | usage 一页 7 种字号（含全站唯一的 26px、误用的 15px/14px/10px） | 收到 11/12/13；标题仍走 `.acc-stat-value` 的 20 |
+| 平行页间距一致 | instruction / overview 根 gap 16，其余 10 页 12 | 全部 12 |
+
+### 3. 逐页修的具体问题
+
+- **workspace**：加载中直接渲染表单（读不到 roots 时看似「没有工作区」）；现在有居中
+  spinner，并且把 `available:false` 渲染成错误框（带宿主 reason/hint），不再把「读失败」
+  说成「没有根目录」；`select` 改用共享 `.acc-select`
+- **tools**：详情空态补一句方向；历史加载从纯文字 Notice 改成骨架
+- **meta / remote**：宿主没给 reason 时退化为「只有标题」，补 fallback 文案
+- **usage**：额度加载从 12px 文字换成 spinner；去掉固定 `paddingLeft: 140px`
+- **agents**：编辑框改用共享 `.acc-textarea`（只保留 minHeight），按钮去掉 `0 6px` 覆盖
+- **diagnostics / meta / templates**：按钮 `0 6px` 覆盖一并删除
+
+### 4. 新增门禁：设计规则可执行
+
+`scripts/verify.mjs` 加 `checkDesignRules()`，扫描 `app.js` 与 12 个页面：
+
+- 字重 > 500 → 报错
+- 正文用 `var(--dsw-alias-label-tertiary…)` 且没有 `--acc-fg-faint` 兜底 → 报错
+- `PAGE_STYLE` gap ≠ 12 → 报错
+- `fontSize` 不在 10/11/12/13/14/15/18/20 刻度 → 报错
+
+做过反向对照：故意写回 `fontWeight: 600`，门禁立即报
+`ERROR src/client/pages/tools.js: font-weight 600 exceeds the 500 ceiling`。
+
+### 5. 兼容矩阵
+
+本机重测（`0.2.2-rc.5` 已不在 `/opt`，改为测现有两棵）：
+
+| 宿主 | 判定 | 读取 |
+| --- | --- | --- |
+| `0.3.0-alpha.1` | full | 5/5 |
+| `0.3.0-rc.1`（当前线上） | full | 5/5 |
+
+`0.3.0-rc.1` 已加入 `TESTED`（此前它被判 `degraded: version-above-tested`，属于漏测）；
+CI 的 matrix 同步改为 `0.2.2-rc.5 / 0.3.0-alpha.1 / 0.3.0-rc.1`。
+
+495 tests, `verify: ok`。
+
 ## 0.34.8 — 2026-12-12
 
 **兼容矩阵进了 CI。**

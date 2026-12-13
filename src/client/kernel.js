@@ -178,7 +178,11 @@ ACC.useAsync = function useAsync(loader, deps) {
   useEffect(() => {
     const controller = new AbortController()
     let alive = true
-    setState({ status: 'loading' })
+    // A reload keeps the previous answer on screen: blanking a populated page
+    // to show "loading" loses the data the reader was using, and a failed
+    // refresh then replaced everything with an error block. Callers decide what
+    // to show for `loading` / `error` and can still read `data`.
+    setState((previous) => (previous.data === undefined ? { status: 'loading' } : { status: 'loading', data: previous.data }))
     Promise.resolve()
       .then(() => loaderRef.current({ signal: controller.signal }))
       .then(
@@ -188,7 +192,7 @@ ACC.useAsync = function useAsync(loader, deps) {
         (error) => {
           if (!alive) return
           if (error && error.name === 'AbortError') return
-          setState({ status: 'error', error })
+          setState((previous) => ({ status: 'error', error, ...(previous.data === undefined ? {} : { data: previous.data }) }))
         },
       )
     return () => {
@@ -243,10 +247,6 @@ const ACC_ICONS = {
   templates: [
     ['rect', { x: 5.3, y: 5.3, width: 8, height: 8, rx: 1.5 }],
     ['path', { d: 'M3.4 10.6V4.15A1.35 1.35 0 0 1 4.75 2.8h6.2' }],
-  ],
-  recovery: [
-    ['path', { d: 'M13.3 8a5.3 5.3 0 1 1-1.55-3.75' }],
-    ['path', { d: 'M13.35 2.85v3.95h-3.95' }],
   ],
   // Remote access: a tunnel mouth opening onto a link.
   remote: [
@@ -428,8 +428,21 @@ C.Empty = function Empty(props) {
   )
 }
 
-/** @param {{ label?: unknown }} props */
+/**
+ * Loading state. A page-level load centers a bare spinner; a list keeps its
+ * skeleton, because there the placeholder rows are what is actually being drawn.
+ * @param {{ label?: unknown, list?: boolean }} props
+ */
 C.Loading = function Loading(props) {
+  const label = h('span', { className: 'acc-loading-label' }, props.label || ACC.t('common.loading'))
+  if (props.list !== true) {
+    return h(
+      'div',
+      { className: 'acc-state acc-state-loading acc-state-center', role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
+      h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }),
+      label,
+    )
+  }
   return h(
     'div',
     { className: 'acc-state acc-state-loading', role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
@@ -437,7 +450,7 @@ C.Loading = function Loading(props) {
       'div',
       { className: 'acc-loading-head' },
       h('span', { className: 'acc-spinner', 'aria-hidden': 'true' }),
-      h('span', { className: 'acc-loading-label' }, props.label || ACC.t('common.loading')),
+      label,
     ),
     h(
       'div',

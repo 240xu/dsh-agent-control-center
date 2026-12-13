@@ -112,7 +112,6 @@ const MODULES = [
   ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
   ['templates', 'lib/modules/g-templates.js', 'src/client/pages/templates.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
   ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
-  ['recovery', 'lib/modules/i-recovery.js', 'src/client/pages/recovery.js', 'src/client/i18n/recovery.js', 'tests/recovery.test.mjs'],
   ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/instruction.js', 'src/client/i18n/instruction.js', 'tests/instruction.test.mjs'],
   ['workspace', 'lib/modules/k-workspace.js', 'src/client/pages/workspace.js', 'src/client/i18n/workspace.js', 'tests/workspace.test.mjs'],
   ['health', 'lib/modules/l-health.js', 'src/client/pages/health.js', 'src/client/i18n/health.js', 'tests/health-check.test.mjs'],
@@ -231,6 +230,8 @@ if (await exists('package.json')) {
 await checkPageComponents()
 process.stdout.write(`modules: ${present.map((entry) => `${entry.id}:${entry.done ? 'ready' : 'incomplete'}`).join(' ')}\n`)
 for (const note of notes) process.stdout.write(`note: ${note}\n`)
+await checkDesignRules()
+
 if (problems.length > 0) {
   for (const problem of problems) process.stderr.write(`ERROR ${problem}\n`)
   process.exit(1)
@@ -241,6 +242,54 @@ if (problems.length > 0) {
  * resolves to nothing at runtime and renders a blank page instead of failing a
  * gate. This caught `h(Disclosure, …)` after its local helper was removed.
  */
+
+/**
+ * Design rules this plugin holds itself to, checked mechanically because a
+ * review cannot see them and a screenshot cannot prove them:
+ *   - font weight never exceeds 500   (emphasis is size/ink, not weight)
+ *   - no dimmed tertiary colour on text  (it fails one of the two themes)
+ *   - page roots share one gap          (parallel pages agree on rhythm)
+ *   - font sizes come from the existing scale  (11/12/13, plus 14/15/18/20 roles)
+ * Every rule names the shared value it should use, so the error tells you what
+ * to write instead.
+ */
+async function checkDesignRules() {
+  const dir = path.join(ROOT, 'src', 'client', 'pages')
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.js'))
+  const ALLOWED_SIZES = new Set([10, 11, 12, 13, 14, 15, 18, 20])
+  const sources = [await readFile(path.join(ROOT, 'src', 'client', 'app.js'), 'utf8')]
+  for (const name of files) sources.push(await readFile(path.join(dir, name), 'utf8'))
+  for (const [text, label] of sources.map((text, index) => [text, index === 0 ? 'src/client/app.js' : `src/client/pages/${files[index - 1]}`])) {
+    for (const match of text.matchAll(/font-?weight:\s*['"]?(\d{3})/gi)) {
+      if (Number(match[1]) > 500) problems.push(`${label}: font-weight ${match[1]} exceeds the 500 ceiling`)
+    }
+    for (const match of text.matchAll(/font:\s*['"]?(\d{3})\s/g)) {
+      if (Number(match[1]) > 500) problems.push(`${label}: font shorthand weight ${match[1]} exceeds the 500 ceiling`)
+    }
+    const lines = text.split('\n')
+    lines.forEach((line, index) => {
+      // A dimmed token is fine as a border/background; on text it is not.
+      if (!/label-tertiary/.test(line)) return
+      if (!/color:\s*['"]?var\(--dsw-alias-label-tertiary/.test(line)) return
+      if (/--acc-fg-faint,/.test(line)) return
+      problems.push(`${label}:${index + 1}: text uses the dimmed tertiary colour; use var(--acc-fg-faint, …)`)
+    })
+    for (const match of text.matchAll(/fontSize:\s*['"]?(\d+)/g)) {
+      if (!ALLOWED_SIZES.has(Number(match[1])) && label !== 'src/client/app.js') {
+        problems.push(`${label}: font size ${match[1]} is outside the page scale (10/11/12/13 + title roles)`)
+      }
+    }
+  }
+  // Parallel pages agree on the top-level rhythm; a single page drifting is the
+  // usual symptom of a copied block that lost its context.
+  for (const name of files) {
+    const text = await readFile(path.join(dir, name), 'utf8')
+    for (const match of text.matchAll(/const PAGE_STYLE = \{ display: 'flex', flexDirection: 'column', gap: '?(\d+)/g)) {
+      if (Number(match[1]) !== 12) problems.push(`src/client/pages/${name}: PAGE_STYLE gap ${match[1]} differs from the shared 12`)
+    }
+  }
+}
+
 async function checkPageComponents() {
   const dir = path.join(ROOT, 'src', 'client', 'pages')
   const files = (await readdir(dir)).filter((name) => name.endsWith('.js'))

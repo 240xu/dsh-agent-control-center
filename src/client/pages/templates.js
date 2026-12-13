@@ -81,7 +81,7 @@
       return () => clearTimeout(timer)
     }, [state])
     const label = state === 'done' ? props.t('templates.copied') : state === 'failed' ? props.t('templates.copyFailed') : props.label || props.t('templates.copy')
-    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label, style: { padding: '0 6px' } }, label)
+    return h(C.Btn, { tone: 'ghost', onClick: copy, title: label }, label)
   }
 
   /** @param {{ category: string, t: Function }} props */
@@ -276,7 +276,7 @@
       }
     }, [id, pathValue, vars, preview, props.onChanged])
 
-    if (detail.status === 'loading') return h(C.Loading, { label: t('common.loading') })
+    if (detail.status === 'loading') return h(C.Loading, { label: t('common.loading'), list: true })
     if (detail.status === 'error') return h(C.ErrorBox, { error: detail.error, onRetry: detail.reload, label: t('templates.failed') })
 
     const missing = rendered && Array.isArray(rendered.missing) ? rendered.missing : (data && data.preview && Array.isArray(data.preview.missing) ? data.preview.missing : [])
@@ -513,7 +513,7 @@
       return () => document.removeEventListener('keydown', handler)
     }, [selectedId, modal])
 
-    if (list.status === 'loading' && list.data === undefined) return h(C.Loading, { label: t('common.loading') })
+    if (list.status === 'loading' && list.data === undefined) return h(C.Loading, { label: t('common.loading'), list: true })
     if (list.status === 'error') return h(C.ErrorBox, { error: list.error, onRetry: list.reload, label: t('templates.failed') })
 
     const data = list.data || { items: [], total: 0, categories: [] }
