@@ -60,12 +60,16 @@
     const hint = source !== null && typeof source === 'object' ? String(source.hint || '') : ''
     const value = countText(source, props.t)
     const openLabel = props.pageTitle ? props.t('overview.openPage', { page: props.pageTitle }) : undefined
+    // A count whose surface lives in another plugin (会话管理) has no console
+    // page here; rendering it as a button would promise a navigation that
+    // silently does nothing.
+    const element = props.onOpen === undefined ? 'div' : 'button'
+    const interactive = props.onOpen === undefined ? {} : { type: 'button', onClick: props.onOpen }
     return h(
-      'button',
+      element,
       {
-        type: 'button',
+        ...interactive,
         className: `acc-card acc-stat${available ? '' : ' acc-stat-unavailable'}`,
-        onClick: props.onOpen,
         title: available ? openLabel : `${reason}${hint ? ` · ${hint}` : ''}`,
         'aria-label': `${props.label}: ${value}${available ? '' : ` (${props.t('common.unavailable')}: ${reason})`}${openLabel ? ` - ${openLabel}` : ''}`,
       },
@@ -131,7 +135,8 @@
           'div',
           { key: 'usage', className: 'acc-row' },
           h(C.Badge, { tone: 'warn' }, t('overview.attentionUsageOff')),
-          h(C.Btn, { tone: 'ghost', onClick: () => navigate('usage') }, t('overview.viewUsage')),
+          // 使用统计的门在「设置 → 使用统计」，控制台里不再有它的页面。
+          h('span', { className: 'acc-muted' }, t('overview.usageOffHint')),
         ),
       )
     }
@@ -166,7 +171,7 @@
     const generatedAt = summary.generatedAt ? ACC.fmt.dateTime(summary.generatedAt) : ''
 
     const statCards = [
-      { key: 'sessions', label: t('overview.sessions'), source: counts.sessions, page: 'sessions' },
+      { key: 'sessions', label: t('overview.sessions'), source: counts.sessions },
       { key: 'tools', label: t('overview.tools'), source: counts.tools, page: 'tools' },
       { key: 'presets', label: t('overview.presets'), source: counts.presets, page: 'meta' },
       {
@@ -257,8 +262,7 @@
               key: card.key,
               label: card.label,
               source: card.source,
-              pageTitle: t(`nav.${card.page}`),
-              onOpen: () => navigate(card.page),
+              ...(card.page === undefined ? {} : { pageTitle: t(`nav.${card.page}`), onOpen: () => navigate(card.page) }),
               t,
             }),
           ),

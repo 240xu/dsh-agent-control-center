@@ -585,7 +585,6 @@ const ACC_PAGE_ICONS = {
   overview: 'overview',
   agents: 'agents',
   tools: 'tools',
-  sessions: 'sessions',
   meta: 'meta',
   usage: 'usage',
   diagnostics: 'diagnostics',
@@ -688,7 +687,7 @@ function groupedPages(pages) {
  */
 function AccSection(props) {
   const t = props.t
-  const pages = ACC.pagesSorted()
+  const pages = ACC.consolePages()
   const navGroups = groupedPages(pages)
   const rootRef = useRef(null)
   const [activeId, setActiveId] = useState(() => {

@@ -112,6 +112,16 @@ ACC.pagesSorted = function pagesSorted() {
 }
 
 /**
+ * Pages the console lists in its own navigation. A page whose home is a
+ * first-level settings section (使用统计) still registers itself so the section
+ * can render it and deep links keep resolving, but it must not appear twice.
+ * @returns {ReturnType<typeof ACC.pagesSorted>}
+ */
+ACC.consolePages = function consolePages() {
+  return ACC.pagesSorted().filter((page) => page.inConsole !== false)
+}
+
+/**
  * Call one host method through the plugin transport.
  * @param {string} method
  * @param {Record<string, unknown>} [params]

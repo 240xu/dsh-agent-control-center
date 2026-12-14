@@ -1645,6 +1645,8 @@
     titleKey: 'nav.usage',
     order: 50,
     group: 'insight',
+    // 使用统计在设置里是一个一级分区；控制台再列一次就是同一个东西出现两遍。
+    inConsole: false,
     render: (props) => h(UsagePage, props),
   })
 })()

@@ -106,7 +106,6 @@ for (const relative of REQUIRED) {
 const MODULES = [
   ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
   ['tools', 'lib/modules/b-tools.js', 'src/client/pages/tools.js', 'src/client/i18n/tools.js', 'tests/tools.test.mjs'],
-  ['sessions', 'lib/modules/c-sessions.js', 'src/client/pages/sessions.js', 'src/client/i18n/sessions.js', 'tests/sessions.test.mjs'],
   ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
   ['meta', 'lib/modules/e-meta.js', 'src/client/pages/meta.js', 'src/client/i18n/meta.js', 'tests/meta.test.mjs'],
   ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],

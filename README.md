@@ -70,8 +70,6 @@ that link to their pages.*
 - One switch for “continue interrupted turns after a restart”: the engine keeps three
   official continuation paths, an attempt/cooldown/stale/timeout budget and an audit trail;
   the page shows only the decision.
-- Sessions: list, search, workspace grouping, batched archive, expandable detail with
-  activity statistics and lineage.
 - **Workspace package**: scan a workspace, see exactly what would go in and what is skipped,
   then build one ZIP in process and download it. Session-log export is the host's own
   `/export`; this page covers the files it does not.
@@ -114,8 +112,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.35.1.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.35.1.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.35.2.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.35.2.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -124,7 +122,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.35.1
+dsh plugin --profile web add dsh-agent-control-center@0.35.2
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -135,7 +133,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.35.1","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.35.2","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -163,7 +161,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.35.1
+# → dsh-agent-control-center@0.35.2
 ```
 
 ---
@@ -196,7 +194,7 @@ dsh plugin --profile web why dsh-agent-control-center
 
 More pages: [AGENTS.md editor](docs/assets/agents.png) ·
 [instruction preview](docs/assets/instruction.png) · [templates](docs/assets/templates.png) ·
-[sessions](docs/assets/sessions.png) · [tools](docs/assets/tools.png) ·
+[tools](docs/assets/tools.png) ·
 [agent info](docs/assets/meta.png) · [session export](docs/assets/export.png) ·
 [plugin health](docs/assets/health.png) ·
 [sidebar chip](docs/assets/sidebar-chip.png)

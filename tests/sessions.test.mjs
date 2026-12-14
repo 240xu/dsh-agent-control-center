@@ -1184,18 +1184,6 @@ test('sessions: probe reports FULL, PARTIAL and BLOCKED truthfully', async (t) =
 /* Client source guards (the page cannot be mounted in node --test)           */
 /* -------------------------------------------------------------------------- */
 
-test('client page: no delete entry, no direct fetch/require, archive-only messaging', async () => {
-  const page = await readFile(new URL('../src/client/pages/sessions.js', import.meta.url), 'utf8')
-  const i18n = await readFile(new URL('../src/client/i18n/sessions.js', import.meta.url), 'utf8')
-  assert.equal(page.includes("'sessions.delete'"), false, 'the page must not call a delete method')
-  assert.equal(/\bfetch\s*\(/.test(page), false, 'pages must use ACC.api, never fetch')
-  assert.equal(/\brequire\s*\(/.test(page), false, 'pages must not require anything')
-  assert.equal(page.includes('ACC.registerPage('), true)
-  assert.equal(i18n.includes("'sessions.deleteNotice'"), true)
-  assert.equal(i18n.includes("'sessions.tabAll'"), true)
-  assert.equal(i18n.includes("'sessions.tabArchived'"), true)
-})
-
 test('sessions.detail: a log past the scan budget degrades honestly instead of reading it', async (t) => {
   // The cap exists so one huge session cannot block the page for seconds; the
   // response still answers, says what it did not read, and points at the host's

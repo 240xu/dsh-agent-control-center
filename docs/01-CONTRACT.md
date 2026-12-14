@@ -319,8 +319,8 @@ ACC.i18n.add({ zh: { 'agents.title': 'AGENTS.md', ... }, en: { ... } })
 |---|---|---|---|---|
 | A 指令文件 | `lib/modules/a-agents.js`, `lib/core/markdown-checks.js`, `lib/core/diff.js`(共享，A 先建) | `src/client/pages/agents.js` | `src/client/i18n/agents.js` | `tests/agents.test.mjs` |
 | B 工具 | `lib/modules/b-tools.js` | `pages/tools.js` | `i18n/tools.js` | `tests/tools.test.mjs` |
-| C 会话 | `lib/modules/c-sessions.js` | `pages/sessions.js` | `i18n/sessions.js` | `tests/sessions.test.mjs` |
-| D 统计 | `lib/modules/d-usage.js`, `lib/core/usage-ledger.js` | `pages/usage.js` | `i18n/usage.js` | `tests/usage.test.mjs` |
+| C 会话 | `lib/modules/c-sessions.js`（页面由 `@240xu/dsh-message-ops` 提供，本插件无页） | — | — | `tests/sessions.test.mjs` |
+| D 统计 | `lib/modules/d-usage.js`, `lib/core/usage-ledger.js` | `pages/usage.js`（**只作设置的一级分区渲染，不进控制台导航**） | `i18n/usage.js` | `tests/usage.test.mjs` |
 | E Agent 信息 | `lib/modules/e-meta.js` | `pages/meta.js` | `i18n/meta.js` | `tests/meta.test.mjs` |
 | F 诊断 | `lib/modules/f-diagnostics.js` | `pages/diagnostics.js` | `i18n/diagnostics.js` | `tests/diagnostics.test.mjs` |
 | G 模板 | `lib/modules/g-templates.js`, `templates/*.json` | `pages/templates.js` | `i18n/templates.js` | `tests/templates.test.mjs` |
