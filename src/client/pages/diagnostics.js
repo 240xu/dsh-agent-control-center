@@ -170,11 +170,12 @@
         parsed.chips.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.evidenceEmpty')) : null,
         parsed.chips.map((chip, index) =>
           h(
+            C.Tip,
+            { key: `${chip.key}-${index}`, label: chip.key.length > 0 ? `${chip.key}=${chip.value}` : chip.value },
+            h(
             'span',
             {
-              key: `${chip.key}-${index}`,
               className: 'acc-mono',
-              title: chip.key.length > 0 ? `${chip.key}=${chip.value}` : chip.value,
               style: {
                 display: 'inline-flex',
                 alignItems: 'baseline',
@@ -192,6 +193,7 @@
             },
             chip.key.length > 0 ? h('span', { style: { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, `${chip.key}=`) : null,
             h('span', null, chip.value),
+          ),
           ),
         ),
         props.children,

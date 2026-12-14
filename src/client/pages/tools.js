@@ -234,7 +234,7 @@
                   h(
                     'div',
                     { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-                    h('span', { title: String(row.message || '') }, hostInline(row.message, t, `tools.issue.${row.code}`)),
+                    h(C.Tip, { label: String(row.message || '') }, h('span', null, hostInline(row.message, t, `tools.issue.${row.code}`))),
                     h(RawFold, { text: row.message, t }),
                   ),
               },
@@ -256,11 +256,15 @@
                     { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
                     h('span', { className: 'acc-mono' }, String(row.id)),
                     h(
-                      'span',
-                      { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' }, title: String(row.basis || '') },
-                      row.visible === true
-                        ? row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')
-                        : String(row.basis || '—'),
+                      C.Tip,
+                      { label: String(row.basis || '') },
+                      h(
+                        'span',
+                        { className: 'acc-muted', style: { fontSize: '11px', ...CLAMP_STYLE, maxWidth: '180px' } },
+                        row.visible === true
+                          ? row.conditional === true ? t('tools.conditionalTool') : row.conditional === false ? t('tools.unconditionalTool') : t('common.unknown')
+                          : String(row.basis || '—'),
+                      ),
                     ),
                   ),
               },
@@ -295,7 +299,7 @@
                 { label: t('tools.calls'), value: String(history.calls) },
                 { label: t('tools.successes'), value: String(history.successes) },
                 { label: t('tools.failures'), value: String(history.failures) },
-                { label: t('tools.unpaired'), value: h('span', { title: t('tools.unpairedHint') }, String(history.unpaired)) },
+                { label: t('tools.unpaired'), value: h(C.Tip, { label: t('tools.unpairedHint') }, h('span', null, String(history.unpaired))) },
                 { label: t('tools.successRate'), value: rateText(history.successRate, t) },
                 { label: t('tools.lastCall'), value: history.lastCallAt ? ACC.fmt.dateTime(history.lastCallAt) : '—' },
                 {
@@ -346,7 +350,7 @@
                       h(
                         'div',
                         { style: { display: 'flex', alignItems: 'baseline', gap: '6px', minWidth: 0 } },
-                        h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, maxWidth: '150px' }, title: String(cluster.key) }, String(cluster.key)),
+                        h(C.Tip, { label: String(cluster.key) }, h('span', { className: 'acc-mono', style: { ...CLAMP_STYLE, maxWidth: '150px' } }, String(cluster.key))),
                         h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, String(cluster.kind)),
                         h('span', { className: 'acc-grow' }),
                         h('span', { style: { fontVariantNumeric: 'tabular-nums', fontSize: '12px' } }, ACC.fmt.num(Number(cluster.count) || 0)),
@@ -357,7 +361,7 @@
                         { className: 'acc-muted', style: { fontSize: '11px', display: 'flex', flexWrap: 'wrap', gap: '6px' } },
                         h('span', null, cluster.lastAt ? ACC.l10n.dateTime(cluster.lastAt, t) : '—'),
                         hostInline(cluster.example, t).length > 0
-                          ? h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' }, title: String(cluster.example) }, hostInline(cluster.example, t))
+                          ? h(C.Tip, { label: String(cluster.example) }, h('span', { style: { ...CLAMP_STYLE, maxWidth: '210px' } }, hostInline(cluster.example, t)))
                           : null,
                         h(RawFold, { text: cluster.example, t }),
                       ),
@@ -399,7 +403,7 @@
                           'div',
                           { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
                           hostInline(row.summary, t).length > 0
-                            ? h('span', { style: { maxWidth: '190px', display: 'inline-block' }, title: String(row.summary || '') }, hostInline(row.summary, t))
+                            ? h(C.Tip, { label: String(row.summary || '') }, h('span', { style: { maxWidth: '190px', display: 'inline-block' } }, hostInline(row.summary, t)))
                             : h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('tools.sampleFolded')),
                           h(RawFold, { text: row.summary, t }),
                         ),

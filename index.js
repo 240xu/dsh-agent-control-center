@@ -8,7 +8,7 @@
  *
  * @module dsh-agent-control-center
  */
-import { createCore, normalizeConfig } from './lib/core/index.js'
+import { createCore, normalizeConfig, REMOVED_FIELDS } from './lib/core/index.js'
 import nodeHttp from 'node:http'
 import nodeHttps from 'node:https'
 import { createHttp } from './lib/core/http.js'
@@ -17,7 +17,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.35.0'
+export const VERSION = '0.35.1'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -104,6 +104,13 @@ function makeLogger(ctx) {
 export function apply(ctx, rawConfig) {
   const config = normalizeConfig(rawConfig)
   const log = makeLogger(ctx)
+  // Removing a config key is this plugin's decision; a deployment that still
+  // carries it should be told, not crashed. `normalizeConfig` already dropped
+  // the value, so this is the only place left to explain why it did nothing.
+  const stale = REMOVED_FIELDS.filter((key) => rawConfig !== null && typeof rawConfig === 'object' && key in rawConfig)
+  if (stale.length > 0) {
+    log.warn(`ignoring removed config field(s): ${stale.join(', ')} — delete them from cordis.patch.yml; the feature they configured no longer exists`)
+  }
   if (config.enabled === false) {
     log.info('disabled by config; no channel, no storage writes')
     return

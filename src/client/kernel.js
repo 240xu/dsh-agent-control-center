@@ -309,6 +309,28 @@ const PRIMITIVES = (() => {
 })()
 
 /**
+ * Information the pointer must rest on to read: a label attached to the element
+ * that owns the meaning. The host's Tooltip primitive renders a real bubble that
+ * survives clipping ancestors and flips at window edges; a host without it (or a
+ * plain string) falls back to the native `title`, which is what every call site
+ * used before, so nothing regresses.
+ * @param {{ label?: unknown, side?: 'top' | 'right' | 'bottom' | 'left', children?: unknown }} props
+ */
+C.Tip = function Tip(props) {
+  const HostTooltip = PRIMITIVES === undefined ? undefined : PRIMITIVES.Tooltip
+  const label = props.label
+  const child = props.children
+  if (label === undefined || label === null || label === '') return child
+  if (typeof HostTooltip === 'function' && typeof child === 'object' && child !== null) {
+    return h(HostTooltip, { label: String(label), side: props.side === undefined ? 'top' : props.side }, child)
+  }
+  if (typeof child === 'object' && child !== null && child.props !== null && typeof child.props === 'object') {
+    return h(child.type, { ...child.props, title: String(label) }, child.children)
+  }
+  return child
+}
+
+/**
  * Inline SVG icon. Names cover the built-in page navigation plus the state
  * glyphs the shared components draw; unknown names fall back to a dot.
  * @param {{ name?: string, size?: number, className?: string }} props
@@ -396,24 +418,29 @@ C.Toolbar = function Toolbar(props) {
  */
 C.Btn = function Btn(props) {
   const tone = props.tone || 'default'
-  return h(
+  const button = h(
     'button',
     {
       type: props.type || 'button',
       className: `acc-btn acc-btn-${tone}`,
       onClick: props.onClick,
       disabled: props.disabled === true,
-      title: props.title === undefined ? props.ariaLabel : props.title,
       'aria-label': props.ariaLabel,
     },
     props.icon ? h(C.Icon, { name: props.icon, className: 'acc-btn-icon' }) : null,
     props.children,
   )
+  // A disabled button does not raise native tooltips, and an icon-only action
+  // explains itself nowhere else, so the label rides on the wrapper.
+  return h(C.Tip, { label: props.title === undefined ? props.ariaLabel : props.title }, button)
 }
 
 /** @param {{ tone?: string, children?: unknown, title?: string }} props */
 C.Badge = function Badge(props) {
-  return h('span', { className: `acc-badge acc-badge-${props.tone || 'neutral'}`, title: props.title }, props.children)
+  const badge = h('span', { className: `acc-badge acc-badge-${props.tone || 'neutral'}` }, props.children)
+  // A badge's `title` carries a reason the label cannot fit; `C.Tip` decides
+  // whether that becomes a host bubble or a native tooltip.
+  return h(C.Tip, { label: props.title }, badge)
 }
 
 /** @param {{ title?: unknown, hint?: unknown, action?: unknown, icon?: string }} props */

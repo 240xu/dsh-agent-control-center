@@ -261,3 +261,18 @@ test('http: envelope, method whitelist, media type, fence, and body cap', async 
   assert.equal(missing.status, 404)
 })
 
+
+test('config: a field removed in a later release is ignored, not fatal', async () => {
+  // Upgrading a deployed profile must not brick the plugin: the release deletes
+  // the feature, the operator's cordis.patch.yml still names its settings.
+  const { normalizeConfig, REMOVED_FIELDS } = await import('../lib/core/index.js')
+  assert.equal(REMOVED_FIELDS.length, 11)
+  const legacy = Object.fromEntries(REMOVED_FIELDS.map((key, index) => [key, index % 2 === 0 ? true : (index % 3 === 0 ? 30 : 'auto')]))
+  const config = normalizeConfig({ storageDir: '/tmp/acc-config', allowedOrigins: ['https://panel.example'], ...legacy })
+  for (const key of REMOVED_FIELDS) assert.equal(key in config, false, `${key} must not reach the runtime config`)
+  assert.deepEqual(config.allowedOrigins, ['https://panel.example'], 'a live key beside a stale one still applies')
+
+  // A misspelling is not a stale deployment and must still fail: otherwise a
+  // setting silently never took effect.
+  assert.throws(() => normalizeConfig({ storageDir: '/tmp/acc-config', autoContinu: true }), /unknown config field "autoContinu"/)
+})

@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.35.1 — 2026-12-14
+
+**0.35.0 的升级破坏：删掉的配置键把整个插件打挂了。**
+
+现场：设置面板报 **HTTP 405**。查下来不是接口问题，而是插件**整行没激活**：
+
+```
+dsh: warning: 1 entry did not activate
+agent-control-center: Error: agent-control-center: unknown config field "autoContinue"
+    at normalizeConfig (lib/core/index.js:341)
+```
+
+`cordis.patch.yml` 里还留着 `autoContinue: true`（0.35.0 已删除该键），而
+`normalizeConfig` 对未声明键是硬失败 → 装配失败 → 路由不存在。实测对照：
+
+| 请求 | 结果 |
+| --- | --- |
+| `POST /__agent-control-center/api`（路由不存在） | **405**（宿主对未注册路径的 POST） |
+| `GET /__agent-control-center/health` | 404 |
+
+### 修法
+
+删特性是插件自己的决定，但**不该把已部署的配置打死**。现在：
+
+- `lib/core/index.js` 新增并导出 `REMOVED_FIELDS`（11 个 `autoContinue*` 键）
+- `normalizeConfig` 遇到它们**跳过**，不写入运行时配置；其它未知键仍然抛错（拼错必须 fail loud）
+- `index.js` 装配层对这些键发一条 `warn`：「已移除，请从配置里删掉」
+- 测试锁住：11 个旧键全通过且不进 config；`autoContinu` 这种拼错仍抛
+
+线上同步把 profile 里那两行旧配置删了（备份在 `/tmp/cordis-patch.bak-*`）。
+
+### 顺带完成 Tooltip 批
+
+- `kernel.js` 新增 `C.Tip`：宿主 `PRIMITIVES.Tooltip` 存在就用真气泡（自动翻转、portal），
+  缺失时退回原生 `title`——旧宿主不会因此丢信息
+- `C.Badge` / `C.Btn` 的 `title` 统一走 `C.Tip`，于是 badge 原因、禁用按钮说明、图标按钮
+  含义都变成真 Tooltip（禁用按钮原本连原生 title 都不触发）
+- 逐页改掉叶子元素的裸 `title`：tools 6 处、overview 3 处、diagnostics 1 处、usage 1 处
+
+496 tests, `verify: ok`。
+
 ## 0.35.0 — 2026-12-13
 
 **删掉断点续跑，顺手把 12 个页面按设计规范过了一遍。**

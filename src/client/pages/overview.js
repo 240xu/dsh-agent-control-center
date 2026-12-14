@@ -204,7 +204,7 @@
               label: t('overview.dshVersion'),
               value: environment.dshVersion
                 ? String(environment.dshVersion)
-                : h('span', { title: String(environment.dshVersionReason || '') }, String(t('common.unknown'))),
+                : h(C.Tip, { label: String(environment.dshVersionReason || '') }, h('span', null, String(t('common.unknown')))),
             },
             { label: t('overview.node'), value: String(environment.node || '') },
             { label: t('overview.platform'), value: String(environment.platform || '') },
@@ -217,9 +217,9 @@
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
                 h(
-                  'span',
-                  { title: missing.length > 0 ? `${t('overview.missing')}: ${missing.join(', ')}` : t('common.none') },
-                  t('overview.capabilitiesValue', { present: capabilities.present, total: capabilities.total }),
+                  C.Tip,
+                  { label: missing.length > 0 ? `${t('overview.missing')}: ${missing.join(', ')}` : t('common.none') },
+                  h('span', null, t('overview.capabilitiesValue', { present: capabilities.present, total: capabilities.total })),
                 ),
                 h(
                   'div',
@@ -235,7 +235,7 @@
             },
             {
               label: t('overview.missing'),
-              value: missing.length === 0 ? t('common.none') : h('span', { className: 'acc-mono', title: missing.join(', ') }, missing.join(', ')),
+              value: missing.length === 0 ? t('common.none') : h(C.Tip, { label: missing.join(', ') }, h('span', { className: 'acc-mono' }, missing.join(', '))),
             },
           ],
         }),

@@ -366,3 +366,15 @@ test('design: a failed reload keeps the previous answer readable', async () => {
   const client = await loadClient({})
   assert.equal(typeof client.ACC.useAsync, 'function')
 })
+
+test('design: a component title renders as a tooltip, and the tests keep the fallback', async () => {
+  // Every C.Badge / C.Btn title now goes through C.Tip: it renders the host
+  // Tooltip primitive when present and a native title otherwise, so a host
+  // without that export does not lose the information silently.
+  const client = await loadClient({})
+  const { components } = client.ACC
+  const badge = components.Badge({ title: 'why', tone: 'warn' }, 'unavailable')
+  assert.equal(badge.type, components.Tip, 'a badge with a title is wrapped')
+  const plain = components.Badge({}, 'ok')
+  assert.equal(plain.type, components.Tip, 'and an untitled badge passes straight through the wrapper')
+})

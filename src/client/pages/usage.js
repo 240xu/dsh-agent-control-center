@@ -526,7 +526,7 @@
                   h(
                     'div',
                     { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
-                    h('strong', { style: { fontSize: '13px', color: TOKENS.text }, title: provider.detectDetail || undefined }, provider.label),
+                    h(C.Tip, { label: provider.detectDetail || '' }, h('strong', { style: { fontSize: 13, color: TOKENS.text } }, provider.label)),
                     provider.plan ? h(C.Badge, { tone: 'neutral' }, provider.plan) : null,
                     provider.kind === 'balance' ? h(C.Badge, { tone: 'neutral' }, t('usage.quotaKindBalance')) : null,
                     provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, t(`usage.quotaStatus.${provider.status}`)),

@@ -96,8 +96,8 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 dsh plugin --profile web add dsh-agent-control-center
 
 # 或从打包产物安装
-npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.35.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.35.0.tgz
+npm pack                       # 在本仓库执行 → dsh-agent-control-center-0.35.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.35.1.tgz
 
 # 或从本地 checkout 安装（用绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -106,7 +106,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 需要可复现时钉住确切版本：
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.35.0
+dsh plugin --profile web add dsh-agent-control-center@0.35.1
 ```
 
 然后**重启 Web GUI**（Host 半区在启动时才挂载 HTTP 路由），打开
@@ -116,7 +116,7 @@ dsh plugin --profile web add dsh-agent-control-center@0.35.0
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.35.0","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.35.1","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -143,7 +143,7 @@ dsh plugin --profile web remove dsh-agent-control-center
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.35.0
+# → dsh-agent-control-center@0.35.1
 ```
 
 ---
