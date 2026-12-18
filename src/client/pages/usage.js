@@ -106,7 +106,7 @@
     const known = [
       'five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet',
       'primary', 'secondary', 'weekly', 'rolling', 'monthly', 'plan',
-      'premium_interactions', 'chat', 'code',
+      'premium_interactions', 'chat', 'code', 'key_limit', 'free_daily',
     ]
     const key = String(window.key || '')
     if (known.includes(key)) return t(`usage.quotaWindow.${key}`)

@@ -1046,6 +1046,28 @@ function StandaloneSection(props) {
   )
 }
 
+/**
+ * Settings-nav glyphs. The host settings shell paints a row's glyph through
+ * `settings.section.icon`, addressed by the section's id; without one every
+ * plugin section falls back to the same host gear. Both glyphs live in the
+ * kernel's icon table, on the host's 16px grid; `currentColor` inherits the nav
+ * row's own ink and the selected row draws slightly heavier, matching the host
+ * medium/regular weights.
+ * @param {{ size?: number, active?: boolean }} props
+ */
+function ConsoleSectionIcon(props) {
+  const size = Number.isFinite(props && props.size) && props.size > 0 ? props.size : 16
+  const strokeWidth = props !== null && props !== undefined && props.active === true ? 1.6 : 1.3
+  return h(C.Icon, { name: 'console', size, strokeWidth })
+}
+
+/** @param {{ size?: number, active?: boolean }} props */
+function UsageSectionIcon(props) {
+  const size = Number.isFinite(props && props.size) && props.size > 0 ? props.size : 16
+  const strokeWidth = props !== null && props !== undefined && props.active === true ? 1.6 : 1.3
+  return h(C.Icon, { name: 'usage', size, strokeWidth })
+}
+
 function apply(ctx) {
   const t = ctx.locale.bind(ACC.NS)
   ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
@@ -1092,6 +1114,22 @@ function apply(ctx) {
         titleKey: 'usage.sectionLabel',
         descriptionKey: 'usage.sectionDescription',
       }),
+    ),
+  )
+  // The settings shell paints a nav row's glyph from `settings.section.icon`,
+  // addressed by the section's id; without a matching registration every plugin
+  // section falls back to the same host gear. The ids must equal the
+  // `settings.section` ids above or the contribution never renders.
+  ctx.slots.inject('settings.section.icon', () =>
+    ctx.slots.register(
+      { name: 'settings.section.icon', id: 'agent-control-center', order: 200 },
+      (slotProps) => h(ConsoleSectionIcon, slotProps),
+    ),
+  )
+  ctx.slots.inject('settings.section.icon', () =>
+    ctx.slots.register(
+      { name: 'settings.section.icon', id: 'agent-control-usage', order: 210 },
+      (slotProps) => h(UsageSectionIcon, slotProps),
     ),
   )
 }

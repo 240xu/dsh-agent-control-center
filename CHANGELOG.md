@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.36.0 — 2026-12-18
+
+**OpenRouter 额度修好了，还把 Key 额度与免费模型配额读出来了。**
+
+### 根因：模型 provider 的 `baseURL` 不是额度根地址
+
+`openrouters` 的 `baseURL` 是 `https://openrouter.ai/api/v1`。自动发现只做
+`.replace(/\/v1\/?$/, '')`，得到 `https://openrouter.ai/api`；额度目录再拼
+`/api/v1/credits` → `https://openrouter.ai/api/api/v1/credits` → **404**（就是你看到的那条）。
+
+修法：已知厂商的额度路径按**厂商根地址**拼（`vendorQuotaBase` 取 `baseURL` 的 origin）。
+`https://openrouter.ai/api/v1` → `https://openrouter.ai` → `/api/v1/credits` ✓。
+同类问题一并修掉：`opencode-go`（`https://opencode.ai/zen/go/v1`）、
+`zai-coding-plan`（`https://api.z.ai/api/coding/paas/v4`）等带 API 子路径的 baseURL。
+未知中转站（指纹识别）仍保留子路径、只去掉结尾 `/v1`。
+
+### OpenRouter 的额度接口（实测过）
+
+| 端点 | 返回 | 口径 |
+| --- | --- | --- |
+| `GET https://openrouter.ai/api/v1/credits` | `{data:{total_credits,total_usage}}` | 账户：余额 = total_credits − total_usage |
+| `GET https://openrouter.ai/api/v1/key` | `data.limit` / `limit_remaining` / `limit_reset`、`usage` 及 `usage_daily|weekly|monthly`、`is_free_tier`、`free_model_daily_requests`、`expires_at`、`effective_budget`、`budgets` | Key：自身限额 + 真正先挡住请求的预算（guardrail → workspace → key limit）+ 免费模型每日请求配额（UTC 零点重置） |
+
+实测本机 `openrouters` 的 key：
+
+- `/credits` → `{total_credits: 0, total_usage: 0}`
+- `/key` → `limit:100, limit_remaining:100, is_free_tier:true, free_model_daily_requests:{used:0,limit:50,remaining:50}, effective_budget:{scope:'key_limit',limit_usd:100,spend_usd:0,remaining_usd:100}, expires_at:2027-06-08`
+
+所以 OpenRouter 改成 composite（两个接口都读，互不阻塞）。卡片现在显示：
+
+- **账户余额** `$0.00`（总额 − 已用；总额为 0 时不显示「共 $0」）
+- **Key 额度** 窗口：已用 / 上限 / 剩余 / 百分比（取 `effective_budget`，缺失时退回 `limit`）
+- **免费模型每日请求** 窗口：已用 0 / 50（`windowSeconds: 86400`）
+- 备注：`免费层 Key`、`Key 到期 2027-06-08`；非 `key_limit` 的生效预算会注明 scope
+- 任一接口失败不拖死另一手：`/credits` 被拒但 `/key` 可用时仍出 Key 额度窗口，备注写「账户余额不可读：…」
+- `/api/v1/key` 与旧的 `/api/v1/auth/key` 同源；文档说 `/credits` 只给管理 key，但实测普通 key 可读，因此 401/403 走部分失败路径
+
+### 设置里的图标
+
+`settings.section.icon` 之前没注册，两个设置分区（Agent 控制台 / 使用统计）都回落成宿主齿轮。现在各有了自己的图标：
+
+- **使用统计**：上升三柱条形图（与插件自己的 usage 图标统一成同一形状）
+- **Agent 控制台**：`icon.svg` 的四格标记（3 个方块 + 加号），16px 重绘
+
+两者按宿主 16px 网格画（stroke 1.3，选中行 1.6），`currentColor` 继承导航行颜色；
+`settings.section.icon` 的 id 与 `settings.section` 的 id 完全相等（否则宿主不渲染）；
+`C.Icon` 新增 `strokeWidth` 参数以支持选中行加粗。
+
+### 测试
+
+- `vendorQuotaBase` / `originOf` 单测 + `requestFor` 端到端 URL
+- OpenRouter composite：两个路径都打到 `/api/v1/...`、Key 窗口 / 免费模型窗口数值、备注
+- 免费层（$0 账户额度 + key 限额）场景
+- `/credits` 被拒但 `/key` 成功 → 仍 ok 且备注说明
+- 设置图标：两个 section 的 icon id 完全匹配，SVG 有真实内容、active 加粗
+
+501 tests, `verify: ok`。
+
 ## 0.35.2 — 2026-12-14
 
 **去重：会话管理归 message-ops，使用统计只留一个家。**

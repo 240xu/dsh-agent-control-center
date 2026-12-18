@@ -18,7 +18,7 @@
 | `minimax-coding-plan` | MiniMax 编码套餐 | 窗口 | `GET {base}/v1/api/openplatform/coding_plan/remains`（国内 `api.minimaxi.com`，国际 `api.minimax.io`） | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY` | dsh-quota-monitor |
 | `gemini-code-assist` | Gemini Code Assist | 窗口 | `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` | `~/.gemini/oauth_creds.json` 的 `access_token` + Google Cloud `project` | dsh-provider-quota、OpenUsage |
 | `github-copilot` | GitHub Copilot | 窗口 | `GET https://api.github.com/copilot_internal/user` | `COPILOT_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`，或 `~/.config/gh/hosts.yml` 的 `oauth_token` | aistat、OpenUsage |
-| `openrouter` | OpenRouter | 余额 | `GET /api/v1/credits` | `OPENROUTER_API_KEY` | OpenUsage、dsh-quota-monitor |
+| `openrouter` | OpenRouter | 余额 + Key 限额 | `GET /api/v1/credits`（账户总额/已用）+ `GET /api/v1/key`（Key 限额、`effective_budget`、免费模型每日请求） | `OPENROUTER_API_KEY`（或 `OPENROUTER*_API_KEY`） | OpenRouter API 文档、OpenUsage、dsh-quota-monitor |
 | `deepseek` | DeepSeek | 余额 | `GET /user/balance` | `DEEPSEEK_API_KEY` | OpenUsage、dsh-quota-monitor |
 | `moonshot` | Moonshot / Kimi API | 余额 | `GET {base}/v1/users/me/balance`（国内 `api.moonshot.cn`，国际 `api.moonshot.ai`） | `MOONSHOT_API_KEY` / `MOONSHOTAI_API_KEY` / `KIMI_API_KEY` | OpenUsage、dsh-quota-monitor |
 | `xai` | xAI / Grok | 余额 | `GET {base}/api-key` | `XAI_API_KEY` | OpenUsage |
@@ -43,6 +43,8 @@
 | 来源 | 怎么认 | 凭据 |
 |---|---|---|
 | **模型 provider**（`cordis.patch.yml` / `cordis.yml` 的 `providers.*`） | 只读 `baseURL` 与 `apiKeyEnv` 两个字段：域名命中已知厂商就用对应 flavor；只有默认端点时才用 ref 名推断 | `credentials.resolve(ref)` —— 宿主自己的凭据服务解析，**不读凭据文件、不打印值** |
+
+> 已知厂商的额度路径按**厂商根地址**拼（`vendorQuotaBase` = `baseURL` 的 origin），不沿用模型 provider 的路径前缀：`https://openrouter.ai/api/v1` 只取 origin `https://openrouter.ai`，再拼 `/api/v1/credits`；模型 provider 的 `baseURL` 带的是聊天接口的子路径（`/v1`、`/api/v1`、`/api/coding/paas/v4`），不能直接当额度根地址。未知中转站（指纹识别）保留路径，只去掉结尾 `/v1`，因为中转可以挂在子路径下。
 | **未知中转站** | 两条指纹：`GET /v1/usage` 命中 Sub2API 的 `mode/quota/rate_limits`，或 `GET /api/user/self` 命中 New-API 的 `data.quota` | 同上 |
 | **本地登录** | `~/.claude/.credentials.json`、`~/.codex/auth.json`、`~/.gemini/oauth_creds.json`、`~/.config/gh/hosts.yml`、`~/.commandcode/auth.json` 存在即接管 | 文件本身 |
 | **本机 OpenDesign daemon** | `127.0.0.1:7457` 的 `install-info` 有响应就接管 | 不需要 |
@@ -90,7 +92,7 @@
 - **凭据只进请求头**：从登录文件或环境变量读出的 token 只用于 `Authorization`，不落盘、不进日志、不回传（单元测试逐字节检查）。
 - **失败是状态不是数字**：`unauthenticated` / `rate_limited` / `not_found` / `provider_error` / `invalid_response` / `unreachable`，页面显示徽标与原因。
 - **不写别人的文件、不刷新 token**：只读登录文件，绝不改写；token 过期就报 `unauthenticated` 并提示重新登录。
-- 唯一需要第二个请求的字段是 Gemini 的窗口（先 `loadCodeAssist` 取项目，再 `retrieveUserQuota`）；本项目把项目 ID 放在配置里，避免多打一次。
+- 需要第二个请求的：Gemini 的窗口（先 `loadCodeAssist` 取项目，再 `retrieveUserQuota`；项目 ID 可放配置避免多打一次）；OpenRouter（`/credits` 账户余额 + `/key` Key 限额与免费模型每日请求，两者互不阻塞——任一成功仍出卡片并注明另一半失败原因）。
 
 ## 界面
 
@@ -114,7 +116,7 @@
 | GitHub Copilot | `Premium 请求 25%`（300 − 225）、`Chat 不限量` |
 | Gemini Code Assist | `Gemini Pro 60%`、`Gemini Flash 10%`（POST 带 project） |
 | Z.ai 编码套餐 | `5 小时窗口 42%`、`每周窗口 13%`（unit 3/5 → 5h，unit 6/1 → 周） |
-| OpenRouter | 余额 `$15.75`（20 − 4.25） |
+| OpenRouter | 账户余额 `$15.75`（总额 20 − 已用 4.25）；Key 额度 24.5/100；免费模型每日请求 12/50 等（来自 `/key`，见 `tests/quota.test.mjs`） |
 | DeepSeek | 余额 `¥12.3`（含赠金/充值拆分） |
 | Moonshot | 余额 `¥88.5`（含代金券） |
 | xAI | 余额 `$7.5`（已用 2.5 / 总额 10） |

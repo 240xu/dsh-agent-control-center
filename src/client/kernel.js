@@ -247,11 +247,20 @@ const ACC_ICONS = {
     ['path', { d: 'M8 7.2v4.1' }],
     ['circle', { cx: 8, cy: 4.85, r: 0.72, fill: 'currentColor', stroke: 'none' }],
   ],
+  // A rising three-bar chart: the settings nav and the usage page share this
+  // one glyph so the section and its page read as the same thing.
   usage: [
-    ['path', { d: 'M2.6 13.1h10.8' }],
-    ['path', { d: 'M4.6 13.1V9.5' }],
-    ['path', { d: 'M8 13.1V5.2' }],
-    ['path', { d: 'M11.4 13.1V7.6' }],
+    ['path', { d: 'M2.6 13.2h10.8' }],
+    ['path', { d: 'M4.6 13.2V9.6' }],
+    ['path', { d: 'M8 13.2V6.1' }],
+    ['path', { d: 'M11.4 13.2V3.7' }],
+  ],
+  // The plugin's own four-tile mark (three tiles and a plus), matching icon.svg.
+  console: [
+    ['rect', { x: 2, y: 2, width: 4.9, height: 4.9, rx: 1.2 }],
+    ['rect', { x: 9.1, y: 2, width: 4.9, height: 4.9, rx: 1.2 }],
+    ['rect', { x: 2, y: 9.1, width: 4.9, height: 4.9, rx: 1.2 }],
+    ['path', { d: 'M9.35 11.55h4.4M11.55 9.35v4.4' }],
   ],
   diagnostics: [['path', { d: 'M1.8 8h3.05l1.5-3.5L8.6 11.5l1.45-3.5h3.15' }]],
   templates: [
@@ -357,7 +366,8 @@ C.Icon = function Icon(props) {
       viewBox: '0 0 16 16',
       fill: 'none',
       stroke: 'currentColor',
-      strokeWidth: 1.5,
+      // Host nav glyphs draw at 1.3px; callers may step it up for a selected row.
+      strokeWidth: typeof props.strokeWidth === 'number' ? props.strokeWidth : 1.5,
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
       'aria-hidden': 'true',

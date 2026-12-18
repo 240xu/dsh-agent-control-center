@@ -167,6 +167,63 @@ async function loadClient(answers) {
   return { pages, ACC, C, react, apiCalls, answers, translate }
 }
 
+/**
+ * Load the whole client bundle (kernel, dictionaries, pages and app) inside one
+ * function scope, as the real bundle does, and return the slot registrations its
+ * `apply` makes. This is the only way a test can see `settings.section` and
+ * `settings.section.icon` — they are registered through `ctx.slots`, not data.
+ */
+async function loadApp() {
+  const react = makeReact()
+  const files = [path.join(SRC, 'kernel.js')]
+  for (const dir of ['i18n', 'pages']) {
+    for (const name of (await readdir(path.join(SRC, dir))).sort()) {
+      if (name.endsWith('.js')) files.push(path.join(SRC, dir, name))
+    }
+  }
+  files.push(path.join(SRC, 'app.js'))
+  const parts = []
+  for (const file of files) parts.push((await readFile(file, 'utf8')).trimEnd())
+  // Every source is a plain script sharing one closure; the trailing `;` keeps
+  // two adjacent IIFEs from parsing as one call expression.
+  const factory = new Function(
+    'React', 'h', 'require', 'window', 'document', 'localStorage', 'console',
+    `${parts.join('\n;\n')}\n`,
+  )
+  const document = {
+    baseURI: 'http://127.0.0.1/',
+    createElement: () => ({ setAttribute() {}, textContent: '', remove() {} }),
+    head: { appendChild() {} },
+  }
+  const exported = factory(react.React, react.h, () => undefined, {}, document, {}, console)
+  const slots = []
+  const ctx = {
+    locale: {
+      bind: () => (key, params) => String(key),
+      register: () => () => {},
+    },
+    effect: (fn) => { fn() },
+    slots: {
+      inject: (_name, fn) => fn(),
+      register: (descriptor, component) => { slots.push({ descriptor, component }); return () => {} },
+    },
+  }
+  exported.apply(ctx)
+  return { slots, react }
+}
+
+/**
+ * Walk nested function components down to the host element they render, so a
+ * test can inspect the real `<svg>` instead of the wrapper around it.
+ */
+function hostElement(node) {
+  let current = node
+  for (let depth = 0; depth < 10 && current !== null && typeof current === 'object' && typeof current.type === 'function'; depth += 1) {
+    current = current.type(current.props)
+  }
+  return current
+}
+
 test('usage page: a day with no data shows dashes, not zeros', async () => {
   const client = await loadClient({})
   const page = client.pages.get('usage')
@@ -377,4 +434,25 @@ test('design: a component title renders as a tooltip, and the tests keep the fal
   assert.equal(badge.type, components.Tip, 'a badge with a title is wrapped')
   const plain = components.Badge({}, 'ok')
   assert.equal(plain.type, components.Tip, 'and an untitled badge passes straight through the wrapper')
+})
+
+test('design: each settings section has its own nav glyph, addressed by the same id', async () => {
+  const { slots } = await loadApp()
+  const sections = slots.filter((slot) => slot.descriptor.name === 'settings.section')
+  const sectionIds = sections.map((slot) => slot.descriptor.id).sort()
+  assert.deepEqual(sectionIds, ['agent-control-center', 'agent-control-usage'], 'two first-level sections')
+  for (const id of sectionIds) {
+    // The host addresses the icon by the section's id; an unmatched id never
+    // renders and the row silently falls back to the generic gear.
+    const icon = slots.find((slot) => slot.descriptor.name === 'settings.section.icon' && slot.descriptor.id === id)
+    assert.ok(icon !== undefined, `section ${id} has no icon registration`)
+    const svg = hostElement(icon.component({ size: 16, active: false }))
+    assert.equal(svg.type, 'svg')
+    assert.equal(svg.props.width, 16)
+    assert.equal(svg.props['aria-hidden'], 'true')
+    assert.ok(svg.children.length >= 3, `${id} glyph has real artwork`)
+    // The selected row draws slightly heavier, mirroring the host's two weights.
+    const activeSvg = hostElement(icon.component({ size: 16, active: true }))
+    assert.ok(activeSvg.props.strokeWidth > svg.props.strokeWidth)
+  }
 })

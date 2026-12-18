@@ -112,8 +112,8 @@ the same Web client.
 dsh plugin --profile web add dsh-agent-control-center
 
 # or from a packed tarball
-npm pack                       # in this repository → dsh-agent-control-center-0.35.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.35.2.tgz
+npm pack                       # in this repository → dsh-agent-control-center-0.36.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.36.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -122,7 +122,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 Pin an exact version when you need reproducibility:
 
 ```bash
-dsh plugin --profile web add dsh-agent-control-center@0.35.2
+dsh plugin --profile web add dsh-agent-control-center@0.36.0
 ```
 
 Then **restart the Web GUI** (the host half mounts its HTTP route at boot), and open
@@ -133,7 +133,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.35.2","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.36.0","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -161,7 +161,7 @@ Prefer to keep the plugin installed but silent? Set `enabled: false` in the prof
 
 ```bash
 dsh plugin --profile web why dsh-agent-control-center
-# → dsh-agent-control-center@0.35.2
+# → dsh-agent-control-center@0.36.0
 ```
 
 ---

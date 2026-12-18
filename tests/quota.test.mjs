@@ -16,7 +16,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import createQuotaModule from '../lib/modules/m-quota.js'
-import { CATALOG, QUOTA_FLAVORS, classifyFailure, requestFor, resolveCredential } from '../lib/core/quota.js'
+import { CATALOG, QUOTA_FLAVORS, classifyFailure, originOf, requestFor, resolveCredential } from '../lib/core/quota.js'
+import { vendorQuotaBase } from '../lib/core/quota-detect.js'
 import { connectOptionsFor, connectViaProxy, getJson } from '../lib/core/quota-http.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
@@ -334,6 +335,134 @@ test('quota.list: OpenRouter reports the remaining credit balance', async (t) =>
   assert.equal(provider.balance.amount, 15.75)
   assert.equal(provider.balance.currency, 'USD')
   assert.equal(provider.windows.length, 0)
+})
+
+test('quota endpoints: a vendor base URL comes from the origin, never a /v1 trim', () => {
+  // The model provider's baseURL is its chat-completions surface and may carry
+  // any API subpath. Trimming only `/v1` gave `https://openrouter.ai/api` and the
+  // catalog then appended `/api/v1/credits` a second time.
+  assert.equal(originOf('https://openrouter.ai/api/v1'), 'https://openrouter.ai')
+  assert.equal(vendorQuotaBase('https://openrouter.ai/api/v1'), 'https://openrouter.ai')
+  assert.equal(vendorQuotaBase('https://opencode.ai/zen/go/v1'), 'https://opencode.ai')
+  assert.equal(vendorQuotaBase('https://api.z.ai/api/coding/paas/v4'), 'https://api.z.ai')
+  assert.equal(vendorQuotaBase('https://api.deepseek.com/v1'), 'https://api.deepseek.com')
+  assert.equal(
+    requestFor(CATALOG.openrouter, { id: 'or', flavor: 'openrouter', baseUrl: vendorQuotaBase('https://openrouter.ai/api/v1') }, { token: 'k' }).url,
+    'https://openrouter.ai/api/v1/credits',
+  )
+  assert.equal(
+    requestFor(CATALOG.openrouter, { id: 'or', flavor: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1' }, { token: 'k' }).url,
+    'https://openrouter.ai/api/v1/credits',
+    'an already-suffixed base is not doubled either',
+  )
+})
+
+test('quota endpoints: OpenRouter reads /credits and /key through the documented /api/v1 path', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/credits': () => ({ body: { data: { total_credits: 20, total_usage: 4.25 } } }),
+    '/api/v1/key': () => ({
+      body: {
+        data: {
+          label: 'sk-or-v1-abc...xyz',
+          limit: 100,
+          limit_remaining: 75.5,
+          limit_reset: 'monthly',
+          usage: 24.5,
+          usage_daily: 1.25,
+          usage_weekly: 4.5,
+          usage_monthly: 24.5,
+          is_free_tier: false,
+          free_model_daily_requests: { used: 12, limit: 50, remaining: 38 },
+          effective_budget: {
+            scope: 'key_limit',
+            limit_usd: 100,
+            spend_usd: 24.5,
+            remaining_usd: 75.5,
+            reset_interval: 'monthly',
+            resets_at: '2026-12-31T00:00:00.000Z',
+          },
+          expires_at: '2027-12-31T23:59:59Z',
+        },
+      },
+    }),
+  })
+  // The model provider's base URL carries `/api/v1`; the quota endpoints must
+  // land on `/api/v1/...`, never `/api/v1/api/v1/...`.
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'or', flavor: 'openrouter', baseUrl: `${server.base}/api/v1`, apiKey: 'sk-or-x' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.deepEqual(server.calls.map((call) => call.url).sort(), ['/api/v1/credits', '/api/v1/key'])
+  assert.deepEqual([...new Set(server.calls.map((call) => call.headers.authorization))], ['Bearer sk-or-x'])
+
+  assert.equal(provider.balance.amount, 15.75)
+  assert.equal(provider.balance.limit, 20)
+  assert.equal(provider.balance.used, 4.25)
+  const key = provider.windows.find((window) => window.key === 'key_limit')
+  assert.equal(key.used, 24.5)
+  assert.equal(key.limit, 100)
+  assert.equal(key.remaining, 75.5)
+  assert.equal(key.usedPercent, 24.5)
+  assert.equal(key.resetAt, '2026-12-31T00:00:00.000Z')
+  const free = provider.windows.find((window) => window.key === 'free_daily')
+  assert.equal(free.used, 12)
+  assert.equal(free.limit, 50)
+  assert.equal(free.remaining, 38)
+  assert.equal(free.usedPercent, 24)
+  assert.equal(free.windowSeconds, 86400)
+  assert.ok(provider.notes.some((note) => note.includes('今日 $1.25')), JSON.stringify(provider.notes))
+  assert.ok(provider.notes.some((note) => note.includes('Key 到期 2027-12-31')), JSON.stringify(provider.notes))
+})
+
+test('quota.list: a free-tier OpenRouter key shows its caps even with zero account credits', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/credits': () => ({ body: { data: { total_credits: 0, total_usage: 0 } } }),
+    '/api/v1/key': () => ({
+      body: {
+        data: {
+          limit: 100,
+          limit_remaining: 100,
+          limit_reset: null,
+          usage: 0,
+          usage_daily: 0,
+          usage_weekly: 0,
+          usage_monthly: 0,
+          is_free_tier: true,
+          free_model_daily_requests: { used: 0, limit: 50, remaining: 50 },
+          effective_budget: { scope: 'key_limit', limit_usd: 100, spend_usd: 0, remaining_usd: 100, reset_interval: null, resets_at: null },
+        },
+      },
+    }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'or', flavor: 'openrouter', baseUrl: server.base, apiKey: 'k' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.balance.amount, 0)
+  assert.equal(provider.balance.limit, undefined, 'a zero purchase does not claim a $0 total')
+  const key = provider.windows.find((window) => window.key === 'key_limit')
+  assert.equal(key.limit, 100)
+  assert.equal(key.used, 0)
+  assert.equal(key.usedPercent, 0)
+  assert.equal(provider.windows.find((window) => window.key === 'free_daily').limit, 50)
+  assert.ok(provider.notes.includes('免费层 Key'), JSON.stringify(provider.notes))
+})
+
+test('quota.list: an OpenRouter key that cannot read /credits still shows its /key limits', async (t) => {
+  const server = await startServer(t, {
+    '/api/v1/credits': () => ({ status: 401, body: { error: { code: 401, message: 'Only management keys can perform this operation' } } }),
+    '/api/v1/key': () => ({ body: { data: { limit: 100, limit_remaining: 100, usage: 0, is_free_tier: true } } }),
+  })
+  const { methods } = await buildQuota(t, {
+    providers: [{ id: 'or', flavor: 'openrouter', baseUrl: server.base, apiKey: 'k' }],
+  })
+  const provider = (await methods['quota.list']({})).providers[0]
+  assert.equal(provider.status, 'ok', provider.detail)
+  assert.equal(provider.balance, null)
+  assert.equal(provider.windows.length, 1)
+  assert.match(provider.notes.join('；'), /账户余额不可读/)
 })
 
 test('quota.list: DeepSeek balance keeps its currency and the credit split', async (t) => {
