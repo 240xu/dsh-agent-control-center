@@ -33,7 +33,7 @@ that link to their pages.*
 
 **Tune requests**
 
-- A **Temperature** card on the official *Settings → Models* page (`settings.models.footer`): one switch plus a 0–2 level control with 0.05 steps and quick presets. Enabled, every `agent/request` carries that `temperature`; off strips the field so the provider default returns. The state lives in the plugin's own `state.json`.
+- A **Temperature** card on the official *Settings → Models* page (`settings.models.footer`): one switch plus a 0–2 level control with 0.05 steps and quick presets. Enabled, every `agent/request` carries that `temperature`; off only removes a value this engine previously applied so the provider default returns, leaving any foreign value untouched. The state lives in the plugin's own `state.json`.
 - An optional **time-context zone override** (`timeContextTimeZone`): rewrites the host `@deepseek-ai/dsh-time-context` reminder's timestamp zone and browser-zone policy line to one fixed IANA zone, while keeping the real instant and elapsed duration. A remote phone/desktop browser zone therefore never reaches the model's clock context.
 
 **Understand usage**

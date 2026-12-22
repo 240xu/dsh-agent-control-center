@@ -27,7 +27,7 @@
 
 **调校请求**
 
-- 官方 *设置 → 模型* 页（`settings.models.footer`）里的**温度**卡片：一个开关，加 0–2、步进 0.05 的档位控制与快捷档位。开启后每个 `agent/request` 都带上该 `temperature`；关闭时移除该字段，恢复服务商默认值。开关与数值存在插件自己的 `state.json`。
+- 官方 *设置 → 模型* 页（`settings.models.footer`）里的**温度**卡片：一个开关，加 0–2、步进 0.05 的档位控制与快捷档位。开启后每个 `agent/request` 都带上该 `temperature`；关闭时只移除本插件此前写入的值以恢复服务商默认值，不改动其他来源的值。开关与数值存在插件自己的 `state.json`。
 - 可选的 **time-context 时区覆盖**（`timeContextTimeZone`）：把宿主 `@deepseek-ai/dsh-time-context` 提醒里的时间戳时区与浏览器时区说明行改写成固定的 IANA 时区，真实时刻与经过时长保持不变；手机/桌面浏览器报告的时区因此不会再进入模型的时间上下文。
 
 **看清用量**

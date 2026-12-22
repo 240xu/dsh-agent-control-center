@@ -71,15 +71,16 @@ test('temperature: set rejects wrong types, out-of-range values and non-step val
   })
 })
 
-test('temperature: agent/request hook applies the value when enabled and strips it when disabled', async (t) => {
+test('temperature: agent/request hook applies its own value and leaves foreign temperatures untouched', async (t) => {
   const { module, hooks } = await setup(t, { captureHooks: true })
   assert.equal(hooks.length, 1)
   assert.equal(hooks[0].event, 'agent/request')
   assert.deepEqual(hooks[0].options, { global: true })
   const hook = hooks[0].handler
   const signal = new AbortController().signal
-  // Disabled: a previous header temperature is removed.
-  assert.deepEqual(await hook({ signal }, () => Promise.resolve({ provider: 'p', model: 'm', temperature: 0.3, maxTokens: 10 })), { provider: 'p', model: 'm', maxTokens: 10 })
+  // Disabled: a temperature the module did not apply passes through untouched.
+  const foreign = { provider: 'p', model: 'm', temperature: 0.3, maxTokens: 10 }
+  assert.equal(await hook({ signal }, () => Promise.resolve(foreign)), foreign)
   // Disabled with no temperature: the config passes through untouched.
   const seed = { provider: 'p', model: 'm' }
   assert.equal(await hook({ signal }, () => Promise.resolve(seed)), seed)
@@ -87,9 +88,12 @@ test('temperature: agent/request hook applies the value when enabled and strips 
   await module.methods['temperature.set']({ enabled: true, value: 1.3 })
   assert.deepEqual(await hook({ signal }, () => Promise.resolve({ provider: 'p', model: 'm' })), { provider: 'p', model: 'm', temperature: 1.3 })
   assert.deepEqual(await hook({ signal }, () => Promise.resolve({ provider: 'p', model: 'm', temperature: 0.1 })), { provider: 'p', model: 'm', temperature: 1.3 })
-  // Toggling back off removes the previous header's value on the next request.
+  // Toggling back off removes only the value this module applied; other values
+  // stay exactly as another source proposed them.
   await module.methods['temperature.set']({ enabled: false, value: 1.3 })
   assert.deepEqual(await hook({ signal }, () => Promise.resolve({ provider: 'p', model: 'm', temperature: 1.3 })), { provider: 'p', model: 'm' })
+  const untouched = { provider: 'p', model: 'm', temperature: 0.3 }
+  assert.equal(await hook({ signal }, () => Promise.resolve(untouched)), untouched)
   // An aborted request is left exactly as proposed.
   const aborted = new AbortController(); aborted.abort()
   const proposed = { provider: 'p', model: 'm', temperature: 0.1 }

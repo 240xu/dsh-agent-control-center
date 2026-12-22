@@ -547,6 +547,18 @@ body, .acc-root {
 
 /* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
+.acc-temp-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: .5px solid var(--acc-card-stroke);
+  border-radius: var(--acc-radius-sm);
+  background: var(--acc-card);
+  color: var(--acc-fg);
+}
 /* Doubled class: the host Modal CSS module loads later in the document and
  * sets the same single-class width; equal specificity would let it win. */
 .acc-host-modal.acc-host-modal { width: min(560px, 100%); max-height: 100%; }
@@ -1080,9 +1092,11 @@ function UsageSectionIcon(props) {
 }
 
 /**
- * Temperature card for the official Models settings page (`settings.models.footer`).
- * One switch plus a stepped level control, persisted through the plugin's own
- * `temperature.get` / `temperature.set` methods.
+ * Compact temperature box for the official Models settings page
+ * (`settings.models.footer`): one switch, quick levels, a numeric value and
+ * Save, persisted through `temperature.get` / `temperature.set`. The longer
+ * explanation and the model-support warning ride on the label's tooltip so the
+ * control stays a small strip in the page footer.
  * @param {{ t: Function }} props
  */
 function ModelsTemperatureCard(props) {
@@ -1169,136 +1183,102 @@ function ModelsTemperatureCard(props) {
     }
   }
 
-  const header = { title: t('temp.title'), subtitle: t('temp.subtitle') }
   if (status === 'loading') {
-    return h(C.Card, header, h(C.Loading, { label: t('temp.loading') }))
+    return h('div', { className: 'acc-temp-box' }, h(C.Loading, { label: t('temp.loading') }))
   }
   if (status === 'error') {
     return h(
-      C.Card,
-      header,
-      h(C.ErrorBox, {
-        error: loadError,
-        label: t('temp.loadFailed'),
-        onRetry: () => setReloadNonce((nonce) => nonce + 1),
-      }),
+      'div',
+      { className: 'acc-temp-box' },
+      h('span', { role: 'alert', style: { fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.loadFailed')),
+      h(C.Btn, { tone: 'ghost', onClick: () => setReloadNonce((nonce) => nonce + 1) }, t('common.retry')),
     )
   }
 
+  const helpText = `${t('temp.subtitle')} ${t('temp.warning')}`
   return h(
-    C.Card,
-    header,
+    'div',
+    { className: 'acc-temp-box', role: 'group', 'aria-label': t('temp.title') },
     h(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      { className: 'acc-row', style: { gap: '8px', alignItems: 'center', flex: '1 1 auto', minWidth: 0 } },
+      h(
+        'span',
+        { style: { fontSize: '13px', fontWeight: 500, color: 'var(--acc-fg)', whiteSpace: 'nowrap' }, title: helpText },
+        t('temp.title'),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': enabled,
+          'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
+          className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
+          disabled: saving,
+          onClick: () => { setEnabled(!enabled); markChanged() },
+        },
+        enabled ? t('temp.on') : t('temp.off'),
+      ),
       h(
         'div',
-        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '12px' } },
-        h('span', { style: { fontSize: '13px', color: 'var(--acc-fg)' } }, t('temp.switch')),
-        h(
+        { className: 'acc-tabs', role: 'group', 'aria-label': t('temp.levelLabel'), style: { maxWidth: '100%' } },
+        presets.map((preset) => h(
           'button',
           {
+            key: preset,
             type: 'button',
-            role: 'switch',
-            'aria-checked': enabled,
-            'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
-            className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
-            disabled: saving,
-            onClick: () => { setEnabled(!enabled); markChanged() },
+            className: 'acc-tab',
+            'aria-pressed': parsed === preset,
+            'aria-label': t('temp.presetAria', { value: preset.toFixed(2) }),
+            disabled: !enabled || saving,
+            onClick: () => choose(preset),
           },
-          enabled ? t('temp.on') : t('temp.off'),
-        ),
+          preset.toFixed(2),
+        )),
       ),
+      h('input', {
+        type: 'number',
+        className: 'acc-input',
+        min: 0,
+        max: 2,
+        step: 0.05,
+        value: valueText,
+        'aria-label': t('temp.customLabel'),
+        'aria-invalid': parsed === null,
+        'aria-describedby': parsed === null ? 'acc-temperature-invalid' : undefined,
+        disabled: !enabled || saving,
+        title: t('temp.valueHint'),
+        style: { width: '80px' },
+        onChange: (event) => {
+          setValueText(event.target.value)
+          const next = parseValue(event.target.value)
+          if (next !== null) setValue(next)
+          markChanged()
+        },
+        onBlur: () => {
+          if (parsed === null) return
+          setValue(parsed)
+          setValueText(parsed.toFixed(2))
+        },
+      }),
       h(
-        'div',
-        { className: 'acc-field' },
-        h('span', { className: 'acc-label' }, t('temp.levelLabel')),
-        h(
-          'div',
-          { className: 'acc-tabs', role: 'group', 'aria-label': t('temp.levelLabel'), style: { alignSelf: 'flex-start' } },
-          presets.map((preset) => h(
-            'button',
-            {
-              key: preset,
-              type: 'button',
-              className: 'acc-tab',
-              'aria-pressed': parsed === preset,
-              'aria-label': t('temp.presetAria', { value: preset.toFixed(2) }),
-              disabled: !enabled || saving,
-              onClick: () => choose(preset),
-            },
-            preset.toFixed(2),
-          )),
-        ),
+        C.Btn,
+        { tone: 'primary', disabled: saving || parsed === null || !dirty, onClick: save },
+        saving ? t('common.loading') : t('common.save'),
       ),
-      h(
-        'div',
-        { className: 'acc-field' },
-        h('span', { className: 'acc-label' }, t('temp.customLabel')),
-        h(
-          'div',
-          { className: 'acc-row' },
-          h('input', {
-            type: 'range',
-            min: 0,
-            max: 2,
-            step: 0.05,
-            value: parsed === null ? value : parsed,
-            'aria-label': t('temp.sliderAria'),
-            'aria-describedby': parsed === null ? 'acc-temperature-hint acc-temperature-invalid' : 'acc-temperature-hint',
-            disabled: !enabled || saving,
-            style: { flex: '1 1 160px', minWidth: '120px', accentColor: 'var(--acc-accent)' },
-            onChange: (event) => choose(Number(event.target.value)),
-          }),
-          h('input', {
-            type: 'number',
-            className: 'acc-input',
-            min: 0,
-            max: 2,
-            step: 0.05,
-            value: valueText,
-            'aria-label': t('temp.customLabel'),
-            'aria-invalid': parsed === null,
-            'aria-describedby': parsed === null ? 'acc-temperature-hint acc-temperature-invalid' : 'acc-temperature-hint',
-            disabled: !enabled || saving,
-            style: { width: '84px' },
-            onChange: (event) => {
-              setValueText(event.target.value)
-              const next = parseValue(event.target.value)
-              if (next !== null) setValue(next)
-              markChanged()
-            },
-            onBlur: () => {
-              if (parsed === null) return
-              setValue(parsed)
-              setValueText(parsed.toFixed(2))
-            },
-          }),
-          h('span', { id: 'acc-temperature-hint', style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.valueHint')),
-        ),
-      ),
-      parsed === null
-        ? h('p', { id: 'acc-temperature-invalid', role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
-        : null,
-      h(
-        'div',
-        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
-        h(
-          'span',
-          { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } },
-          notice === 'saved' && !dirty ? t('temp.saved') : dirty ? t('temp.unsaved') : '',
-        ),
-        h(
-          C.Btn,
-          { tone: 'primary', disabled: saving || parsed === null || !dirty, onClick: save },
-          saving ? t('common.loading') : t('common.save'),
-        ),
-      ),
-      saveError
-        ? h(C.Notice, { tone: 'danger' }, `${t('temp.saveFailed')}: ${saveError.code || 'error'} · ${saveError.message || saveError}`)
-        : null,
-      h('p', { style: { margin: 0, fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.warning')),
+      notice === 'saved' && !dirty
+        ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.saved'))
+        : dirty
+          ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.unsaved'))
+          : null,
     ),
+    parsed === null
+      ? h('p', { id: 'acc-temperature-invalid', role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
+      : null,
+    saveError
+      ? h(C.Notice, { tone: 'danger' }, `${t('temp.saveFailed')}: ${saveError.code || 'error'} · ${saveError.message || saveError}`)
+      : null,
   )
 }
 
