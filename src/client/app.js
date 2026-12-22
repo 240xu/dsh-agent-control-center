@@ -1068,6 +1068,230 @@ function UsageSectionIcon(props) {
   return h(C.Icon, { name: 'usage', size, strokeWidth })
 }
 
+/**
+ * Temperature card for the official Models settings page (`settings.models.footer`).
+ * One switch plus a stepped level control, persisted through the plugin's own
+ * `temperature.get` / `temperature.set` methods.
+ * @param {{ t: Function }} props
+ */
+function ModelsTemperatureCard(props) {
+  const t = props.t
+  const presets = [0, 0.2, 0.5, 0.7, 1.0]
+  const [status, setStatus] = React.useState('loading')
+  const [loadError, setLoadError] = React.useState(null)
+  const [enabled, setEnabled] = React.useState(false)
+  const [value, setValue] = React.useState(0.7)
+  const [valueText, setValueText] = React.useState('0.70')
+  const [saved, setSaved] = React.useState({ enabled: false, value: 0.7 })
+  const [saving, setSaving] = React.useState(false)
+  const [saveError, setSaveError] = React.useState(null)
+  const [notice, setNotice] = React.useState('')
+  const [reloadNonce, setReloadNonce] = React.useState(0)
+
+  React.useEffect(() => {
+    let alive = true
+    const controller = new AbortController()
+    setStatus('loading')
+    setLoadError(null)
+    ACC.api('temperature.get', {}, { signal: controller.signal }).then((view) => {
+      if (!alive) return
+      const nextValue = Number(view && view.value)
+      if (!Number.isFinite(nextValue)) {
+        setStatus('error')
+        setLoadError(new ACC.ApiError('protocol', t('temp.loadFailed')))
+        return
+      }
+      const next = { enabled: view && view.enabled === true, value: nextValue }
+      setEnabled(next.enabled)
+      setValue(next.value)
+      setValueText(next.value.toFixed(2))
+      setSaved(next)
+      setNotice('')
+      setStatus('ready')
+    }).catch((error) => {
+      if (!alive || (error && error.name === 'AbortError')) return
+      setStatus('error')
+      setLoadError(error)
+    })
+    return () => { alive = false; controller.abort() }
+  }, [reloadNonce])
+
+  function parseValue(text) {
+    const trimmed = String(text).trim()
+    if (!/^(?:0|1|2)(?:\.\d{1,2})?$/.test(trimmed)) return null
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 2) return null
+    if (Math.abs(parsed * 20 - Math.round(parsed * 20)) > 1e-9) return null
+    return parsed
+  }
+
+  const parsed = parseValue(valueText)
+  const dirty = enabled !== saved.enabled || parsed !== saved.value
+
+  function markChanged() {
+    setNotice('')
+    setSaveError(null)
+  }
+  function choose(next) {
+    setValue(next)
+    setValueText(next.toFixed(2))
+    markChanged()
+  }
+
+  async function save() {
+    if (parsed === null) return
+    setSaving(true)
+    setSaveError(null)
+    setNotice('')
+    try {
+      const result = await ACC.api('temperature.set', { enabled, value: parsed })
+      const next = { enabled: result && result.enabled === true, value: Number(result && result.value) }
+      setSaved(next)
+      setEnabled(next.enabled)
+      setValue(next.value)
+      setValueText(next.value.toFixed(2))
+      setNotice('saved')
+    } catch (error) {
+      setSaveError(error)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const header = { title: t('temp.title'), subtitle: t('temp.subtitle') }
+  if (status === 'loading') {
+    return h(C.Card, header, h(C.Loading, { label: t('temp.loading') }))
+  }
+  if (status === 'error') {
+    return h(
+      C.Card,
+      header,
+      h(C.ErrorBox, {
+        error: loadError,
+        label: t('temp.loadFailed'),
+        onRetry: () => setReloadNonce((nonce) => nonce + 1),
+      }),
+    )
+  }
+
+  return h(
+    C.Card,
+    {
+      ...header,
+      actions: h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': enabled,
+          'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
+          className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
+          disabled: saving,
+          onClick: () => { setEnabled(!enabled); markChanged() },
+        },
+        enabled ? t('temp.on') : t('temp.off'),
+      ),
+    },
+    h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '12px' } },
+        h('span', { style: { fontSize: '13px', color: 'var(--acc-fg)' } }, t('temp.switch')),
+        h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, enabled ? t('temp.on') : t('temp.off')),
+      ),
+      h(
+        'div',
+        { className: 'acc-field' },
+        h('span', { className: 'acc-label' }, t('temp.levelLabel')),
+        h(
+          'div',
+          { className: 'acc-tabs', role: 'group', 'aria-label': t('temp.levelLabel') },
+          presets.map((preset) => h(
+            'button',
+            {
+              key: preset,
+              type: 'button',
+              className: 'acc-tab',
+              'aria-pressed': parsed === preset,
+              'aria-label': t('temp.presetAria', { value: preset.toFixed(2) }),
+              disabled: !enabled || saving,
+              onClick: () => choose(preset),
+            },
+            preset.toFixed(2),
+          )),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'acc-field' },
+        h('span', { className: 'acc-label' }, t('temp.customLabel')),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h('input', {
+            type: 'range',
+            min: 0,
+            max: 2,
+            step: 0.05,
+            value: parsed === null ? value : parsed,
+            'aria-label': t('temp.sliderAria'),
+            disabled: !enabled || saving,
+            style: { flex: '1 1 160px', minWidth: '120px', accentColor: 'var(--acc-accent)' },
+            onChange: (event) => choose(Number(event.target.value)),
+          }),
+          h('input', {
+            type: 'number',
+            className: 'acc-input',
+            min: 0,
+            max: 2,
+            step: 0.05,
+            value: valueText,
+            'aria-label': t('temp.customLabel'),
+            'aria-invalid': parsed === null,
+            disabled: !enabled || saving,
+            style: { width: '84px' },
+            onChange: (event) => {
+              setValueText(event.target.value)
+              const next = parseValue(event.target.value)
+              if (next !== null) setValue(next)
+              markChanged()
+            },
+            onBlur: () => {
+              if (parsed === null) return
+              setValue(parsed)
+              setValueText(parsed.toFixed(2))
+            },
+          }),
+          h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.valueHint')),
+        ),
+      ),
+      parsed === null
+        ? h('p', { role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
+        : null,
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+        h(
+          'span',
+          { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } },
+          notice === 'saved' && !dirty ? t('temp.saved') : dirty ? t('temp.unsaved') : '',
+        ),
+        h(
+          C.Btn,
+          { tone: 'primary', disabled: saving || parsed === null || !dirty, onClick: save },
+          saving ? t('common.loading') : t('common.save'),
+        ),
+      ),
+      saveError
+        ? h('p', { role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, `${t('temp.saveFailed')}: ${saveError.message || ''}`)
+        : null,
+      h('p', { style: { margin: 0, fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.warning')),
+    ),
+  )
+}
+
 function apply(ctx) {
   const t = ctx.locale.bind(ACC.NS)
   ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
@@ -1130,6 +1354,13 @@ function apply(ctx) {
     ctx.slots.register(
       { name: 'settings.section.icon', id: 'agent-control-usage', order: 210 },
       (slotProps) => h(UsageSectionIcon, slotProps),
+    ),
+  )
+  // Official Models settings page footer: one temperature switch + level card.
+  ctx.slots.inject('settings.models.footer', () =>
+    ctx.slots.register(
+      { name: 'settings.models.footer', id: 'acc-temperature', order: 50, label: () => t('temp.title') },
+      (slotProps) => h(ModelsTemperatureCard, { ...slotProps, t }),
     ),
   )
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.37.0 — 2026-12-22
+
+**温度档位与 time-context 时区覆盖并入本插件。**
+
+### 温度（Temperature）
+
+- 官方 **设置 → 模型** 页新增「温度」卡片（`settings.models.footer` 插槽）：一个开关 + 0–2 的档位控制（步进 0.05，快捷档位 0 / 0.2 / 0.5 / 0.7 / 1.0）与自定义数值输入，改动经 `temperature.get` / `temperature.set` 保存到插件 `state.json`。
+- 宿主 `agent/request` 瀑布监听：开启时给每个请求的 call config 写入 `temperature`；关闭时移除上一次请求头带入的 `temperature`，恢复服务商默认值。`dsh-llm-deepseek` 与 `dsh-llm-pi-ai` 都会把 `options.temperature` 透传给上游；不支持该字段的模型会报上游错误，关闭开关即可。
+- 新增后端模块 `temperature`（`temperature.summary` / `temperature.get` / `temperature.set`）。
+
+### time-context 时区覆盖
+
+- 原独立插件 `dsh-timezone-context` 的改写逻辑合并进本插件：配置 `timeContextTimeZone` 为某个 IANA 时区后，`agent/pre-step` 最外层监听器把宿主 `@deepseek-ai/dsh-time-context` 注入的时间戳时区（偏移 + `[IANA]`）与 `Browser time zone for this request:` 行改写为该时区，真实时刻与 elapsed 保持不变。留空则完全不介入。
+- 保留 `source.kind = "time-context"` 与消息 id，宿主自己的 10 分钟节流投影照常工作。`agent/created` 时重新注册 `prepend` 监听器，保证任意加载顺序下都位于宿主监听器之外。
+- 原 `dsh-timezone-context@0.1.0` 独立包从 profile 移除，不再需要第二个插件行。
+
+### 测试
+
+- 新增 `tests/temperature.test.mjs`（5 个用例）与 `tests/time-context.test.mjs`（7 个用例，含真实 cordis + 宿主 time-context 的两种注册顺序集成测试），测试自包含；`node --test` 514 项通过，`scripts/verify.mjs` 通过。
+
 ## 0.36.0 — 2026-12-18
 
 **OpenRouter 额度修好了，还把 Key 额度与免费模型配额读出来了。**

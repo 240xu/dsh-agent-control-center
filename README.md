@@ -31,6 +31,11 @@ that link to their pages.*
 - Two-sided instruction preview: what the files say the model receives vs the bytes the
   host actually recorded, with a byte diff.
 
+**Tune requests**
+
+- A **Temperature** card on the official *Settings → Models* page (`settings.models.footer`): one switch plus a 0–2 level control with 0.05 steps and quick presets. Enabled, every `agent/request` carries that `temperature`; off strips the field so the provider default returns. The state lives in the plugin's own `state.json`.
+- An optional **time-context zone override** (`timeContextTimeZone`): rewrites the host `@deepseek-ai/dsh-time-context` reminder's timestamp zone and browser-zone policy line to one fixed IANA zone, while keeping the real instant and elapsed duration. A remote phone/desktop browser zone therefore never reaches the model's clock context.
+
 **Understand usage**
 
 - Real token accounting from session events: uncached input / cache read / cache write /
@@ -226,6 +231,7 @@ silently disabling a page.
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | Where the ledger, state, backups and templates live |
 | `usagePrices` | `[]` | Hand-written rates: `{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}` per 1M tokens; `offPeak: true` opts the price into DeepSeek's off-peak window at `usageOffPeakRatio`, and a numeric `offPeakRatio` sets that price's own ratio |
 | `usagePriceTablePath` | `''` | Local LiteLLM `model_prices_and_context_window.json` |
+| `timeContextTimeZone` | `''` | IANA zone for the host time-context reminder (timestamp label/offset and browser-zone line); empty leaves the host message untouched |
 
 | `usageRetentionDays` | `180` | Ledger retention window |
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |

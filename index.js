@@ -14,10 +14,11 @@ import nodeHttps from 'node:https'
 import { createHttp } from './lib/core/http.js'
 import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
+import { installTimeContextOverride } from './lib/core/time-context.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.36.0'
+export const VERSION = '0.37.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -64,6 +65,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'health', load: () => import('./lib/modules/l-health.js') },
   { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
   { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
+  { id: 'temperature', load: () => import('./lib/modules/o-temperature.js') },
 ])
 
 /**
@@ -120,6 +122,10 @@ export function apply(ctx, rawConfig) {
   const registry = createRegistry({ core, log: log.info })
   core.registry = registry
   registry.begin(MODULE_MANIFEST)
+  if (typeof config.timeContextTimeZone === 'string' && config.timeContextTimeZone !== '') {
+    installTimeContextOverride(ctx, config.timeContextTimeZone)
+    log.info(`time-context zone override -> ${config.timeContextTimeZone}`)
+  }
 
   const boot = (async () => {
     try {

@@ -456,3 +456,12 @@ test('design: each settings section has its own nav glyph, addressed by the same
     assert.ok(activeSvg.props.strokeWidth > svg.props.strokeWidth)
   }
 })
+
+test('design: the temperature card registers in the official Models page footer', async () => {
+  const { slots } = await loadApp()
+  const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer' && slot.descriptor.id === 'acc-temperature')
+  assert.ok(footer !== undefined, 'settings.models.footer registration is missing')
+  assert.equal(footer.descriptor.label(), 'temp.title')
+  const rendered = footer.component({})
+  assert.equal(typeof rendered, 'object')
+})

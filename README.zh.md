@@ -25,6 +25,11 @@
   （备份 + 回读 hash）应用。
 - 两侧指令预览：文件侧「模型会收到什么」vs 宿主**实际记录的字节**，并给出字节差异。
 
+**调校请求**
+
+- 官方 *设置 → 模型* 页（`settings.models.footer`）里的**温度**卡片：一个开关，加 0–2、步进 0.05 的档位控制与快捷档位。开启后每个 `agent/request` 都带上该 `temperature`；关闭时移除该字段，恢复服务商默认值。开关与数值存在插件自己的 `state.json`。
+- 可选的 **time-context 时区覆盖**（`timeContextTimeZone`）：把宿主 `@deepseek-ai/dsh-time-context` 提醒里的时间戳时区与浏览器时区说明行改写成固定的 IANA 时区，真实时刻与经过时长保持不变；手机/桌面浏览器报告的时区因此不会再进入模型的时间上下文。
+
 **看清用量**
 
 - 从会话事件读取真实 token：未缓存输入 / 缓存读 / 缓存写 / 输出 / 调用次数，按
@@ -202,6 +207,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | 账本、状态、备份、模板的位置 |
 | `usagePrices` | `[]` | 手写价格：`{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}`，单位 $/1M；`offPeak: true` 让该价格参与 DeepSeek 谷时段（比例取 `usageOffPeakRatio`），写数值则用该价自己的比例 |
 | `usagePriceTablePath` | `''` | 本地 LiteLLM `model_prices_and_context_window.json` |
+| `timeContextTimeZone` | `''` | 宿主 time-context 提醒使用的 IANA 时区（时间戳偏移/标签与浏览器时区行）；为空则不介入宿主消息 |
 
 | `usageMaxLogBytes` | 128 MiB | 自动回放单个会话日志的上限 |
 | `usageRetentionDays` | `180` | 账本保留天数 |
