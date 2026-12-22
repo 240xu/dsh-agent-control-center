@@ -1176,30 +1176,27 @@ function ModelsTemperatureCard(props) {
 
   return h(
     C.Card,
-    {
-      ...header,
-      actions: h(
-        'button',
-        {
-          type: 'button',
-          role: 'switch',
-          'aria-checked': enabled,
-          'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
-          className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
-          disabled: saving,
-          onClick: () => { setEnabled(!enabled); markChanged() },
-        },
-        enabled ? t('temp.on') : t('temp.off'),
-      ),
-    },
+    header,
     h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h(
         'div',
-        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '12px' } },
+        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '12px' } },
         h('span', { style: { fontSize: '13px', color: 'var(--acc-fg)' } }, t('temp.switch')),
-        h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, enabled ? t('temp.on') : t('temp.off')),
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'switch',
+            'aria-checked': enabled,
+            'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
+            className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
+            disabled: saving,
+            onClick: () => { setEnabled(!enabled); markChanged() },
+          },
+          enabled ? t('temp.on') : t('temp.off'),
+        ),
       ),
       h(
         'div',
@@ -1207,7 +1204,7 @@ function ModelsTemperatureCard(props) {
         h('span', { className: 'acc-label' }, t('temp.levelLabel')),
         h(
           'div',
-          { className: 'acc-tabs', role: 'group', 'aria-label': t('temp.levelLabel') },
+          { className: 'acc-tabs', role: 'group', 'aria-label': t('temp.levelLabel'), style: { alignSelf: 'flex-start' } },
           presets.map((preset) => h(
             'button',
             {
@@ -1237,6 +1234,7 @@ function ModelsTemperatureCard(props) {
             step: 0.05,
             value: parsed === null ? value : parsed,
             'aria-label': t('temp.sliderAria'),
+            'aria-describedby': parsed === null ? 'acc-temperature-hint acc-temperature-invalid' : 'acc-temperature-hint',
             disabled: !enabled || saving,
             style: { flex: '1 1 160px', minWidth: '120px', accentColor: 'var(--acc-accent)' },
             onChange: (event) => choose(Number(event.target.value)),
@@ -1250,6 +1248,7 @@ function ModelsTemperatureCard(props) {
             value: valueText,
             'aria-label': t('temp.customLabel'),
             'aria-invalid': parsed === null,
+            'aria-describedby': parsed === null ? 'acc-temperature-hint acc-temperature-invalid' : 'acc-temperature-hint',
             disabled: !enabled || saving,
             style: { width: '84px' },
             onChange: (event) => {
@@ -1264,11 +1263,11 @@ function ModelsTemperatureCard(props) {
               setValueText(parsed.toFixed(2))
             },
           }),
-          h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.valueHint')),
+          h('span', { id: 'acc-temperature-hint', style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.valueHint')),
         ),
       ),
       parsed === null
-        ? h('p', { role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
+        ? h('p', { id: 'acc-temperature-invalid', role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
         : null,
       h(
         'div',
@@ -1285,7 +1284,7 @@ function ModelsTemperatureCard(props) {
         ),
       ),
       saveError
-        ? h('p', { role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, `${t('temp.saveFailed')}: ${saveError.message || ''}`)
+        ? h(C.Notice, { tone: 'danger' }, `${t('temp.saveFailed')}: ${saveError.code || 'error'} · ${saveError.message || saveError}`)
         : null,
       h('p', { style: { margin: 0, fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.warning')),
     ),
