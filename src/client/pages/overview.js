@@ -160,6 +160,7 @@
     const usage = summary.usageToday || {}
     const agents = summary.agents && summary.agents.available === true ? summary.agents : null
     const modules = Array.isArray(summary.modules) ? summary.modules : []
+    const pageIds = new Set((Array.isArray(ACC.pages) ? ACC.pages : []).map((page) => page.id))
     const capabilities = summary.capabilities || { present: 0, total: 0, missing: [] }
     const missing = Array.isArray(capabilities.missing) ? capabilities.missing : []
     const stateCounts = {}
@@ -306,17 +307,18 @@
               key: 'open',
               label: '',
               align: 'right',
-              render: (row) =>
-                h(
-                  C.Btn,
-                  {
-                    tone: 'ghost',
-                    onClick: () => navigate(row.id),
-                    title: t('overview.openPage', { page: t(row.titleKey) }),
-                    ariaLabel: t('overview.openPage', { page: t(row.titleKey) }),
-                  },
-                  t('overview.open'),
-                ),
+              render: (row) => (pageIds.has(row.id)
+                ? h(
+                    C.Btn,
+                    {
+                      tone: 'ghost',
+                      onClick: () => navigate(row.id),
+                      title: t('overview.openPage', { page: t(row.titleKey) }),
+                      ariaLabel: t('overview.openPage', { page: t(row.titleKey) }),
+                    },
+                    t('overview.open'),
+                  )
+                : null),
             },
           ],
           rows: modules,

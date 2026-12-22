@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.37.1 — 2026-12-22
+
+**审查修正：Overview 里的温度模块与状态缓存退避。**
+
+- `overview` 模块表按 `row.titleKey` 渲染标题，而 `temperature` 模块缺少 `nav.temperature` 文案，会显示原始 key；补上中英文标题。
+- 概览页给每个模块都画「打开」按钮，但 `temperature` 没有独立页面，点击会落到空页；现在只有 `ACC.pages` 中确实注册了页面的模块才渲染入口。
+- `temperature` 模块读取 `state.json` 失败且已有缓存时，原先每次模型请求都会重新读盘并 warn；现在按 2s TTL 延后重试，避免故障期日志与 I/O 放大。
+
+### 审查实测（0.37.0 代码）
+
+- `agent/pre-step` 覆盖钩子：注入发生时额外约 0.26 ms/次（含构造 `Intl.DateTimeFormat`），无注入时 delta 在噪声内（±0.001 ms，宿主仅 0.009 ms/次）；实际每 10 分钟最多注入一次。
+- `agent/created` 重新注册：约 0.068 ms/次，hook 数量与 fiber disposables 不随事件增长。
+- `temperature` 的 `agent/request` 钩子：缓存命中约 0.004 ms/次；`storage.readState()` 约 0.27 ms/次（2s TTL 内最多一次）。
+- 边界核对：夏令时切换、+05:30 / +05:45 / +14:00 偏移与 `mixed` 浏览器时区行均正确；`Asia/Kolkata` 等 Intl 别名会按 `resolvedOptions().timeZone` 输出规范标签（如 `Asia/Calcutta`）。
+
 ## 0.37.0 — 2026-12-22
 
 **温度档位与 time-context 时区覆盖并入本插件。**

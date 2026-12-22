@@ -20,6 +20,7 @@ ACC.addI18n({
     'nav.desc.usage': '按本地日聚合的 Token 与调用用量',
     'nav.desc.diagnostics': '宿主能力、权限与指令链的只读自检',
     'nav.desc.templates': '内置与用户模板的浏览、渲染与应用',
+    'nav.temperature': '温度',
     'nav.empty': '还没有可用页面',
     'nav.emptyHint': '插件模块尚未就绪。打开「诊断」或查看宿主日志以确认原因。',
 
@@ -90,6 +91,7 @@ ACC.addI18n({
     'nav.desc.usage': 'Token and call usage aggregated by local day',
     'nav.desc.diagnostics': 'Read-only self-check of host capabilities, permissions and the instruction chain',
     'nav.desc.templates': 'Browse, render and apply built-in and user templates',
+    'nav.temperature': 'Temperature',
     'nav.empty': 'No pages available yet',
     'nav.emptyHint': 'Plugin modules are not ready. Open Diagnostics or check the host log for the reason.',
 
