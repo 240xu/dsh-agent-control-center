@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.37.3 — 2026-12-22
+
+**修复宿主 Modal 上的模板编辑弹窗在手机/窄屏下被裁切。**
+
+- 宿主 `Modal` primitive 默认宽度 380px 且 body 不滚动；CC 的模板编辑/导入/导出弹窗直接使用它，高表单会顶部/底部超出视口，按钮不可达。`C.Modal` 现在给宿主 Modal 传 `className` / `contentClassName`：卡片宽度 `min(560px, 100%)`、`max-height: 100%`，内容区滚动、footer 固定可见，与宿主导入对话框相同模式。
+- `InlineModal` 回退路径本来已有滚动与高度约束，不受影响。
+- 顺带修复概览页在用量回放尚未完成时引用未定义常量 `PENDING_POLL_INTERVAL_MS` 导致 `Agent 控制台` 整页崩溃的问题（该常量原先只定义在 `usage.js` 的独立 IIFE 作用域里）。
+
 ## 0.37.2 — 2026-12-22
 
 **按 `dsh-client-ui-ux` 复审温度卡片。**

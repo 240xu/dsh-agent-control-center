@@ -11,6 +11,9 @@
  * Layout only lives here: the settings column already scrolls, so the page
  * never claims height/overflow. */
 (function overviewPage() {
+  // Re-read while the usage replay is still folding; the interval used to be
+  // referenced from usage.js's separate IIFE scope, which threw on first load.
+  const PENDING_POLL_INTERVAL_MS = 2_000
   /** Root rhythm: vertical only (the host owns padding and scrolling). */
   const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STAT_HINT_STYLE = { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary))', font: '12px/16px var(--dsw-font-family, sans-serif)' }

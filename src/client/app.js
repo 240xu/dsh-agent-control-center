@@ -547,6 +547,17 @@ body, .acc-root {
 
 /* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
+/* Doubled class: the host Modal CSS module loads later in the document and
+ * sets the same single-class width; equal specificity would let it win. */
+.acc-host-modal.acc-host-modal { width: min(560px, 100%); max-height: 100%; }
+.acc-host-modal > :last-child { flex-shrink: 0; }
+.acc-host-modal-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
 .acc-modal { display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: hidden; border: .5px solid var(--acc-card-stroke); border-radius: var(--dsw-radius-lg, 16px); background: var(--acc-card); color: var(--acc-fg); box-shadow: var(--acc-elev); animation: acc-rise-in .16s var(--acc-ease); }
 .acc-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
 .acc-modal-title { margin: 0; font: 500 15px/22px var(--acc-font); }

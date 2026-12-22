@@ -561,6 +561,12 @@ C.Modal = function Modal(props) {
         closeLabel: props.closeLabel || ACC.t('common.close'),
         tone: props.tone,
         footer: props.footer,
+        // Host Modal defaults to 380px and a non-scrolling body. Our forms
+        // (template editor, import/export) are taller and wider, so the card
+        // caps against the overlay padding and the content region scrolls
+        // while the footer stays put (same pattern as the host's import dialog).
+        className: 'acc-host-modal',
+        contentClassName: 'acc-host-modal-content',
       },
       props.children,
     )
