@@ -1,12 +1,13 @@
-/* AGENTS.md editor page — instruction-chain list, editor with its own metadata
- * block, severity-grouped validation with per-line jumps, and backup history.
+/* AGENTS.md editor page — one toolbar (file picker, save, templates, backups,
+ * unsaved state) over the editor, with a compact validation line under it.
+ * Scope/budget facts live in a collapsed disclosure; backups and built-in
+ * templates open in host modals.
  *
  * The page owns no transport: every read/write goes through ACC.api, which is
  * the document-relative POST channel of this plugin. Colors use only the host's
  * semantic `--dsw-alias-*` aliases (dark mode is covered by the host redefining
  * the same names). The settings content column already scrolls and is narrow
- * (~360px), so the file list stacks above the editor and only the list itself
- * scrolls; the page never claims height/overflow. */
+ * (~360px), so the page never claims height/overflow. */
 /* --------------------------------------------------------------------------
  * Shared page-side formatting attached to the kernel object.
  *
@@ -173,6 +174,9 @@ ACC.l10n = (function createL10n() {
 })();
 
 (function agentsPage() {
+  /** Root rhythm: vertical only (the host owns padding and scrolling). */
+  const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
+
   /** Host theme tokens actually present in the shell (COMPAT-CLIENT §4.2). */
   const V = {
     label: 'var(--dsw-alias-label-primary, #0f1115)',
@@ -193,31 +197,10 @@ ACC.l10n = (function createL10n() {
   }
 
   const S = {
-    root: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0', color: V.label, fontFamily: V.font, fontSize: 13, lineHeight: '22px' },
-    split: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' },
-    list: { flex: '1 1 260px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 260, overflow: 'auto', paddingRight: 2 },
-    editorColumn: { flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
+    editorColumn: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
     metaRow: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 11, color: V.secondary },
-    textarea: {
-      width: '100%',
-      minHeight: 300,
-      boxSizing: 'border-box',
-      borderRadius: V.radiusSm,
-      border: `1px solid ${V.border}`,
-      background: V.layer1,
-      color: V.label,
-      fontFamily: V.mono,
-      fontSize: 12,
-      lineHeight: '18px',
-      tabSize: 2,
-      resize: 'vertical',
-      whiteSpace: 'pre',
-      overflowWrap: 'normal',
-      overflowX: 'auto',
-    },
-    issueRow: { display: 'flex', flexDirection: 'column', gap: 2, width: '100%', padding: '6px 8px', borderRadius: V.radiusSm, border: `0.5px solid ${V.border}`, background: 'transparent' },
+    issueRow: { display: 'flex', flexDirection: 'column', gap: 2, width: '100%', padding: '6px 8px', borderRadius: V.radiusSm, border: `0.5px solid ${V.border}`, background: 'transparent', boxSizing: 'border-box' },
     monoText: { fontFamily: V.mono, fontSize: 11, color: V.secondary },
-    clamp: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
   }
 
   /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {string} source */
@@ -226,6 +209,13 @@ ACC.l10n = (function createL10n() {
     if (source === 'agents-home') return t('agents.sourceAgentsHome')
     if (source === 'project-local') return t('agents.sourceProjectLocal')
     return t('agents.sourceProject')
+  }
+
+  /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {string} source */
+  function cwdSourceLabel(t, source) {
+    if (source === 'session') return t('agents.cwdSourceSession')
+    if (source === 'working-directory-default') return t('agents.cwdSourceDefault')
+    return t('agents.cwdSourceProcess')
   }
 
   /** @param {(key: string, values?: Record<string, string | number>) => string} t @param {number | null} maxBytes */
@@ -255,179 +245,128 @@ ACC.l10n = (function createL10n() {
     return t('agents.severityInfo')
   }
 
-  /** Collapsible block with a real button header. */
-  function Disclosure(props) {
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-      h(
-        'button',
-        {
-          type: 'button',
-          onClick: props.onToggle,
-          'aria-expanded': props.open,
-          style: { display: 'flex', alignItems: 'center', gap: 6, padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' },
-        },
-        h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
-        h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, props.label),
-      ),
-      props.open ? props.children : null,
-    )
+  /** Plain-language save failure copy; never interpolates host codes or text. */
+  function saveErrorMessage(t, failure) {
+    const code = failure && typeof failure.code === 'string' ? failure.code : ''
+    if (code === 'network') return t('agents.saveFailedNetwork')
+    if (code === 'forbidden') return t('agents.saveFailedForbidden')
+    if (code === 'not_found') return t('agents.saveFailedNotFound')
+    if (code === 'bad_request') return t('agents.saveFailedInvalid')
+    return t('agents.saveFailed')
+  }
+
+  /** Strict locale pick from `{zh, en}` copy; empty when the current UI has none. */
+  function localized(value, language) {
+    if (typeof value === 'string' && value.length > 0) return value
+    if (value === null || typeof value !== 'object') return ''
+    const preferred = language === 'en' ? value.en : value.zh
+    return typeof preferred === 'string' ? preferred : ''
   }
 
   /**
-   * One row in the instruction-file list: selected state is explicit, and the
-   * budget / byte / line facts ride on the row so the list answers "which file
-   * and how big" without opening it.
-   * @param {{ item: any, active: boolean, onSelect: Function, t: Function }} props
+   * Collapsible scope and budget facts, closed by default.
+   * @param {{ chain: any, t: Function }} props
    */
-  function FileRow(props) {
-    const item = props.item
-    const badges = []
-    if (item.available !== true) badges.push(h(C.Badge, { key: 'unavailable', tone: 'warn', title: String(item.reason || '') }, props.t('agents.unavailableFile')))
-    if (item.available === true) {
-      if (item.deduped === true) badges.push(h(C.Badge, { key: 'deduped', tone: 'neutral', title: props.t('agents.dedupedBy', { path: item.dedupedBy || '' }) }, props.t('agents.deduped')))
-      if (item.budgetOmitted === true) badges.push(h(C.Badge, { key: 'omitted', tone: 'warn' }, props.t('agents.omitted')))
-      if (item.truncated === true) badges.push(h(C.Badge, { key: 'truncated', tone: 'warn' }, props.t('agents.truncatedBadge')))
-      if (item.inEffectiveChain === true) badges.push(h(C.Badge, { key: 'effective', tone: 'success' }, props.t('agents.effective')))
-    }
-    const disabled = item.available !== true
+  function ScopeDisclosure(props) {
+    const { chain, t } = props
+    const [open, setOpen] = ACC.useState(false)
+    const budget = chain.budget || {}
+    const chains = chain.chains || {}
+    const userGlobal = chains.userGlobal || {}
+    const project = chains.project || {}
+    const warnings = Array.isArray(chain.warnings) ? chain.warnings : []
     return h(
-      'button',
-      {
-        type: 'button',
-        className: `acc-list-item${props.active ? ' is-selected' : ''}`,
-        onClick: () => props.onSelect(item),
-        disabled,
-        'aria-selected': props.active,
-        title: item.displayPath,
-        style: { flexDirection: 'column', alignItems: 'stretch', gap: 2, minHeight: 0, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 },
-      },
-      h(
-        'span',
-        { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-        h('span', { className: 'acc-mono', style: { ...S.clamp, fontSize: 11 } }, item.displayPath),
-        h('span', { className: 'acc-grow' }),
-        h(C.Badge, { tone: item.source === 'user-global' || item.source === 'agents-home' ? 'info' : 'neutral' }, sourceLabel(props.t, item.source)),
-      ),
-      h(
-        'span',
-        { style: { ...S.metaRow, gap: 8 } },
-        h('span', null, item.bytes === null || item.bytes === undefined ? props.t('agents.unknown') : ACC.fmt.bytes(item.bytes)),
-        item.eol ? h('span', null, props.t(item.eol === 'crlf' ? 'agents.eolCrlf' : item.eol === 'mixed' ? 'agents.eolMixed' : item.eol === 'none' ? 'agents.eolNone' : 'agents.eolLf')) : null,
-        item.lineCount !== undefined ? h('span', null, `${props.t('agents.lineCount')} ${ACC.fmt.num(item.lineCount)}`) : null,
-        item.mtimeMs ? h('span', null, ACC.l10n.relTime(item.mtimeMs, props.t)) : null,
-      ),
-      badges.length > 0 ? h('span', { style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, badges) : null,
-    )
-  }
-
-  /** @param {{ chain: any, t: Function, onReload: Function }} props */
-  function ChainHeader(props) {
-    const chain = props.chain
-    const sourceKey = chain.cwdSource === 'session' ? 'agents.cwdSourceSession'
-      : chain.cwdSource === 'working-directory-default' ? 'agents.cwdSourceDefault' : 'agents.cwdSourceProcess'
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      C.Disclosure,
+      { open, label: t('agents.scopeTitle'), hint: t('agents.scopeHint'), onToggle: () => setOpen(!open) },
       h(C.KeyValues, {
         items: [
-          { label: props.t('agents.cwd'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.cwd || '')) },
-          { label: props.t('agents.cwdSource'), value: props.t(sourceKey) },
-          { label: props.t('agents.projectRoot'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.projectRoot || '')) },
-          { label: props.t('agents.budget'), value: `${budgetText(props.t, chain.budget.maxBytes)} · ${budgetSourceText(props.t, chain.budget.source)}` },
+          { label: t('agents.cwd'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.cwd || '')) },
+          { label: t('agents.cwdSource'), value: cwdSourceLabel(t, chain.cwdSource) },
+          { label: t('agents.projectRoot'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(chain.projectRoot || '')) },
+          { label: t('agents.budget'), value: `${budgetText(t, budget.maxBytes)} · ${budgetSourceText(t, budget.source)}` },
           {
-            label: props.t('agents.bytes'),
-            value: `${ACC.fmt.bytes(chain.chains.userGlobal.bytes)} + ${ACC.fmt.bytes(chain.chains.project.bytes)}`,
+            label: t('agents.chainBytes'),
+            value: `${ACC.fmt.bytes(userGlobal.bytes === undefined ? NaN : userGlobal.bytes)} + ${ACC.fmt.bytes(project.bytes === undefined ? NaN : project.bytes)}`,
           },
         ],
       }),
-      Array.isArray(chain.warnings) && chain.warnings.length > 0
-        ? h(
-            C.Notice,
-            { tone: 'warn' },
-            h('div', null, props.t('agents.warningsFallback')),
-            ACC.l10n.raw(props.t('agents.rawHostText'), chain.warnings.join('\n')),
-          )
-        : null,
+      warnings.length > 0 ? h(C.Notice, { tone: 'warn' }, t('agents.warningsFallback')) : null,
     )
   }
 
   /**
-   * @param {{ doc: any, t: Function, dirty: boolean, busy: string, conflict: any,
-   *   notice: any, error: any, onSave: Function, onForce: Function, onRevert: Function,
-   *   onReload: Function, onReloadDisk: Function, onViewDiff: Function, onClearConflict: Function,
+   * Toolbar row: file picker, save, templates, backups and the unsaved marker.
+   * @param {{ t: Function, items: any[], selectedPath: string, dirty: boolean, busy: string,
+   *   onSelectFile: Function, onSave: Function, onOpenTemplates: Function, onOpenBackups: Function }} props
+   */
+  function EditorToolbar(props) {
+    const { t } = props
+    const readable = props.items.filter((item) => item.available === true)
+    const selected = readable.some((item) => item.path === props.selectedPath)
+      ? props.selectedPath
+      : (readable.length > 0 ? readable[0].path : '')
+    return h(
+      'div',
+      { className: 'acc-toolbar' },
+      h(
+        'select',
+        {
+          className: 'acc-select',
+          'aria-label': t('agents.fileSelectLabel'),
+          value: selected,
+          disabled: props.busy === 'save',
+          onChange: (event) => props.onSelectFile(event.target.value),
+          style: { flex: '1 1 180px', minWidth: 0, maxWidth: 300, height: 28, minHeight: 28, padding: '2px 8px', fontSize: 12 },
+        },
+        props.items.map((item) =>
+          h('option', { key: item.path, value: item.path, disabled: item.available !== true }, String(item.displayPath || item.path || '')),
+        ),
+      ),
+      h(
+        C.Btn,
+        { tone: 'primary', onClick: props.onSave, disabled: props.busy === 'save' || !props.dirty, icon: 'check' },
+        props.busy === 'save' ? t('agents.saving') : t('agents.save'),
+      ),
+      h(C.Btn, { onClick: props.onOpenTemplates, disabled: props.busy === 'save' }, t('agents.templates')),
+      h(C.Btn, { onClick: props.onOpenBackups }, t('agents.backups')),
+      h(
+        'span',
+        { style: { marginLeft: 'auto', fontSize: 12, color: props.dirty ? V.warn : V.secondary }, role: 'status' },
+        props.dirty ? t('agents.dirty') : t('agents.clean'),
+      ),
+    )
+  }
+
+  /**
+   * @param {{ doc: any, t: Function, dirty: boolean, busy: string, conflict: boolean,
+   *   notice: string | null, error: string | null, onSave: Function, onForce: Function,
+   *   onReloadDisk: Function, onViewDiff: Function, onClearConflict: Function,
    *   editorRef: any, editorEpoch: number, onEditorChange: Function, onTabKey: Function }} props
    */
   function EditorPane(props) {
     const doc = props.doc
-    const [openMeta, setOpenMeta] = ACC.useState(false)
-    const eolKey = doc.eol === 'crlf' ? 'agents.eolCrlf' : doc.eol === 'mixed' ? 'agents.eolMixed' : doc.eol === 'none' ? 'agents.eolNone' : 'agents.eolLf'
-    const busy = props.busy
+    const { t } = props
     return h(
       'div',
       { style: S.editorColumn },
-      h(
-        'div',
-        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-        h('h4', { className: 'acc-section-title' }, props.t('agents.editor')),
-        h(
-          'div',
-          { className: 'acc-row', style: { gap: 6 } },
-          h(C.Btn, { tone: 'primary', onClick: props.onSave, disabled: busy === 'save' || !props.dirty, icon: 'check' }, busy === 'save' ? props.t('agents.saving') : props.t('agents.save')),
-          h(C.Btn, { onClick: props.onRevert, disabled: !props.dirty || busy === 'save' }, props.t('agents.revert')),
-          h(C.Btn, { onClick: props.onReload, disabled: busy === 'save' }, props.t('agents.reload')),
-        ),
-      ),
-      h(
-        'div',
-        { style: S.metaRow },
-        h('span', { className: 'acc-mono', style: { ...S.clamp, maxWidth: '190px' }, title: doc.displayPath }, doc.displayPath),
-        h(C.Badge, { tone: doc.bom ? 'warn' : 'neutral' }, doc.bom ? props.t('agents.encodingBom') : props.t('agents.encodingUtf8')),
-        h(C.Badge, { tone: doc.eol === 'mixed' ? 'warn' : 'neutral' }, props.t(eolKey)),
-        h(C.Badge, { tone: doc.guard === 'hash-only' ? 'warn' : 'success', title: doc.guard === 'hash-only' ? props.t('agents.guardHashOnly') : props.t('agents.guardHostVersion') }, props.t('agents.guard')),
-        props.dirty ? h(C.Badge, { tone: 'warn' }, props.t('agents.dirty')) : h(C.Badge, { tone: 'neutral' }, props.t('agents.clean')),
-      ),
-      h(
-        Disclosure,
-        { open: openMeta, onToggle: () => setOpenMeta((value) => !value), label: props.t('agents.metaToggle') },
-        h(C.KeyValues, {
-          items: [
-            { label: props.t('agents.bytes'), value: ACC.fmt.bytes(doc.bytes) },
-            { label: props.t('agents.lineCount'), value: ACC.fmt.num(doc.lineCount) },
-            { label: props.t('agents.charCount'), value: ACC.fmt.num(doc.charCount) },
-            { label: props.t('agents.trailingNewline'), value: doc.endsWithNewline ? props.t('agents.hasTrailing') : props.t('agents.noTrailing') },
-            { label: props.t('agents.hash'), value: h('span', { className: 'acc-mono' }, String(doc.hash || '').slice(0, 16)) },
-            {
-              label: props.t('agents.budget'),
-              value: `${ACC.fmt.bytes(doc.bytes)} / ${doc.budget && doc.budget.maxBytes !== null && doc.budget.maxBytes !== undefined ? ACC.fmt.bytes(doc.budget.maxBytes) : props.t('agents.budgetUnknown')}`,
-            },
-          ],
-        }),
-      ),
-      props.conflict !== null
+      props.conflict
         ? h(
             C.Notice,
             { tone: 'danger' },
-            h('div', { style: { fontWeight: 500 } }, props.t('agents.conflictTitle')),
-            h('div', null, props.t('agents.conflictHint')),
-            props.conflict.detail
-              ? h('div', { style: S.monoText }, ACC.l10n.host('agents.conflictDetailGeneric', props.conflict.detail) || props.t('agents.conflictDetailGeneric'))
-              : null,
-            ACC.l10n.raw(props.t('agents.rawHostText'), props.conflict.detail),
-            h(C.Notice, { tone: 'info' }, props.t('agents.conflictReloadHint')),
+            h('div', { style: { fontWeight: 500 } }, t('agents.conflictTitle')),
+            h('div', null, t('agents.conflictHint')),
+            h(C.Notice, { tone: 'info' }, t('agents.conflictReloadHint')),
             h(
               'div',
               { className: 'acc-row', style: { gap: 6, marginTop: 2 } },
-              h(C.Btn, { tone: 'primary', onClick: props.onReloadDisk }, props.t('agents.conflictReloadPrimary')),
-              h(C.Btn, { onClick: props.onViewDiff }, props.t('agents.viewDiff')),
-              h(C.Btn, { tone: 'danger', onClick: props.onForce }, props.t('agents.conflictForcePrimary')),
-              h(C.Btn, { tone: 'ghost', onClick: props.onClearConflict }, props.t('common.cancel')),
+              h(C.Btn, { tone: 'primary', onClick: props.onReloadDisk }, t('agents.conflictReloadPrimary')),
+              h(C.Btn, { onClick: props.onViewDiff }, t('agents.viewDiff')),
+              h(C.Btn, { tone: 'danger', onClick: props.onForce }, t('agents.conflictForcePrimary')),
+              h(C.Btn, { tone: 'ghost', onClick: props.onClearConflict }, t('common.cancel')),
             ),
           )
         : null,
-      props.error !== null ? h(C.Notice, { tone: 'danger' }, `${props.t('agents.saveFailed')}: ${props.error.code || 'error'} · ${props.error.message || props.error}`) : null,
-      busy === 'save' ? h(C.Notice, { tone: 'info' }, props.t('agents.savingHint')) : null,
+      props.error !== null ? h(C.Notice, { tone: 'danger' }, props.error) : null,
       props.notice !== null ? h(C.Notice, { tone: 'success' }, props.notice) : null,
       h('textarea', {
         key: `${doc.path}:${doc.hash}:${props.editorEpoch}`,
@@ -437,151 +376,134 @@ ACC.l10n = (function createL10n() {
         onKeyDown: props.onTabKey,
         spellCheck: false,
         wrap: 'off',
-        'aria-label': props.t('agents.editor'),
+        'aria-label': t('agents.editor'),
         'aria-describedby': 'acc-agents-tab-hint',
         className: 'acc-textarea',
-        style: { minHeight: 300 },
+        style: { minHeight: 320 },
       }),
-      h('div', { id: 'acc-agents-tab-hint', style: S.monoText }, props.t('agents.tabHint')),
+      h('div', { id: 'acc-agents-tab-hint', style: S.monoText }, t('agents.tabHint')),
     )
   }
 
   /**
-   * Validation report grouped by severity (error → warn → info). Every row
-   * carries its line number and a jump button, so a finding is locatable.
-   * @param {{ report: any, t: Function, onGoto: Function, onToggleIgnore: Function, busy: boolean }} props
+   * One validation finding: severity, line jump, plain reason/fix and the
+   * ignore/unignore action. The internal rule id stays out of the UI.
+   * @param {{ issue: any, t: Function, busy: boolean, onGoto: Function, onToggleIgnore: Function }} props
    */
-  function ValidationPanel(props) {
-    const report = props.report
+  function IssueRow(props) {
+    const { issue, t } = props
+    const severity = issue.severity === 'error' ? 'error' : issue.severity === 'warn' ? 'warn' : 'info'
+    const ruleKey = typeof issue.rule === 'string' && issue.rule.length > 0 ? issue.rule : 'generic'
+    const reason = ACC.l10n.host(`agents.rule.${ruleKey}.reason`, issue.reason) || t('agents.rule.generic.reason')
+    const fix = ACC.l10n.host(`agents.rule.${ruleKey}.fix`, issue.fix)
+    const ignored = issue.ignored === true
+    const line = typeof issue.line === 'number' ? issue.line : 1
+    const lineEnd = typeof issue.lineEnd === 'number' && issue.lineEnd !== line ? `–${issue.lineEnd}` : ''
+    return h(
+      'div',
+      { style: { ...S.issueRow, opacity: ignored ? 0.6 : 1 } },
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: 6 } },
+        h(C.Badge, { tone: severityTone(severity) }, severityLabel(severity, t)),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'acc-btn acc-btn-ghost',
+            onClick: () => props.onGoto(line),
+            title: t('agents.gotoLine', { line }),
+            'aria-label': t('agents.gotoLine', { line }),
+            style: { height: 24, padding: '0 6px', fontFamily: V.mono, fontSize: 11 },
+          },
+          `↦ ${t('agents.line')} ${line}${lineEnd}`,
+        ),
+        h('span', { className: 'acc-grow' }),
+        h(
+          C.Btn,
+          {
+            tone: 'ghost',
+            disabled: props.busy,
+            onClick: () => props.onToggleIgnore(issue),
+            ariaLabel: ignored ? t('agents.unignore') : t('agents.ignore'),
+          },
+          ignored ? t('agents.unignore') : t('agents.ignore'),
+        ),
+      ),
+      h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, reason),
+      fix ? h('div', { style: S.monoText }, `${t('agents.fix')}: ${fix}`) : null,
+    )
+  }
+
+  /**
+   * Validation status line under the editor: passing, or the count of failing
+   * checks with their rows; info findings stay behind "all checks".
+   * @param {{ report: any, t: Function, busy: boolean, onGoto: Function, onToggleIgnore: Function }} props
+   */
+  function ValidationStatus(props) {
+    const { report, t } = props
+    const [openAll, setOpenAll] = ACC.useState(false)
     const items = Array.isArray(report.items) ? report.items : []
-    const [openGroups, setOpenGroups] = ACC.useState({ error: true, warn: true, info: false })
-    const groups = ['error', 'warn', 'info'].map((severity) => ({
-      severity,
-      items: items.filter((item) => item.severity === severity),
-    }))
-    const noteFor = (issue) => (issue.category === 'analysis' ? props.t('agents.manualCheck') : props.t('agents.deterministic'))
+    const active = items.filter((issue) => issue.ignored !== true)
+    const errors = active.filter((issue) => issue.severity === 'error')
+    const warnings = active.filter((issue) => issue.severity === 'warn')
+    const infos = active.filter((issue) => issue.severity !== 'error' && issue.severity !== 'warn')
+    const ignored = items.filter((issue) => issue.ignored === true)
+    const failing = [...errors, ...warnings]
+    const ordered = [...errors, ...warnings, ...infos, ...ignored]
+    const failedCount = failing.length
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
       h(
         'div',
-        { className: 'acc-row', style: { gap: 6 } },
-        h(C.Badge, { tone: report.counts.error > 0 ? 'danger' : 'neutral' }, `${props.t('agents.severityError')} ${report.counts.error}`),
-        h(C.Badge, { tone: report.counts.warn > 0 ? 'warn' : 'neutral' }, `${props.t('agents.severityWarn')} ${report.counts.warn}`),
-        h(C.Badge, { tone: 'info' }, `${props.t('agents.severityInfo')} ${report.counts.info}`),
-        report.counts.ignored > 0 ? h(C.Badge, { tone: 'neutral' }, `${props.t('agents.ignoredBadge')} ${report.counts.ignored}`) : null,
+        { className: 'acc-row', style: { gap: 8 } },
+        failedCount === 0
+          ? h(C.Badge, { tone: 'success' }, t('agents.checkPassed'))
+          : h(C.Badge, { tone: errors.length > 0 ? 'danger' : 'warn' }, t('agents.checkFailedCount', { count: failedCount })),
+        ignored.length > 0 ? h('span', { style: { fontSize: 11, color: V.secondary } }, `${t('agents.ignoredBadge')} ${ignored.length}`) : null,
       ),
-      h(
-        'div',
-        { style: S.metaRow },
-        h('span', null, props.t('agents.checkedFiles', { count: items.length > 0 ? new Set(items.map((item) => item.file)).size : 0 })),
-        h('span', null, `${props.t('agents.budget')}: ${report.budget.maxBytes === null ? props.t('agents.unknown') : ACC.fmt.bytes(report.budget.maxBytes)}`),
-        report.budget.overBudget ? h(C.Badge, { tone: 'danger' }, props.t('agents.omitted')) : null,
-      ),
-      report.note ? h(C.Notice, { tone: 'info' }, report.note) : null,
-      items.length === 0 ? h(C.Notice, { tone: 'success' }, props.t('agents.noIssues')) : null,
-      groups.map((group) =>
-        group.items.length === 0
-          ? null
-          : h(
-              'div',
-              { key: group.severity, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  onClick: () => setOpenGroups((previous) => ({ ...previous, [group.severity]: !previous[group.severity] })),
-                  'aria-expanded': openGroups[group.severity] !== false,
-                  style: { display: 'flex', alignItems: 'center', gap: 6, padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' },
-                },
-                h('span', { 'aria-hidden': 'true' }, openGroups[group.severity] !== false ? '▾' : '▸'),
-                h(C.Badge, { tone: severityTone(group.severity) }, `${severityLabel(group.severity, props.t)} ${group.items.length}`),
-              ),
-              openGroups[group.severity] === false
-                ? null
-                : group.items.map((issue) => {
-                    const ruleKey = typeof issue.rule === 'string' && issue.rule.length > 0 ? issue.rule : 'generic'
-                    const reasonText = ACC.l10n.host(`agents.rule.${ruleKey}.reason`, issue.reason)
-                    const fixText = ACC.l10n.host(`agents.rule.${ruleKey}.fix`, issue.fix)
-                    return h(
-                      'div',
-                      { key: issue.fingerprint, style: { ...S.issueRow, opacity: issue.ignored ? 0.55 : 1 } },
-                      h(
-                        'div',
-                        { className: 'acc-row', style: { gap: 6 } },
-                        h(C.Badge, { tone: severityTone(group.severity) }, severityLabel(group.severity, props.t)),
-                        h('button', {
-                          type: 'button',
-                          className: 'acc-btn acc-btn-ghost',
-                          onClick: () => props.onGoto(issue.line),
-                          title: props.t('agents.gotoLine', { line: issue.line }),
-                          'aria-label': props.t('agents.gotoLine', { line: issue.line }),
-                          style: { fontFamily: V.mono, fontSize: 11 },
-                        }, `↦ ${props.t('agents.line')} ${issue.line}${issue.lineEnd && issue.lineEnd !== issue.line ? `–${issue.lineEnd}` : ''}`),
-                        h('span', { className: 'acc-mono', style: { fontSize: 11, ...S.clamp, maxWidth: '110px' }, title: String(issue.rule || issue.type || '') }, String(issue.rule || issue.type || '')),
-                        h('span', { className: 'acc-grow' }),
-                        h(C.Btn, { tone: 'ghost', disabled: props.busy, onClick: () => props.onToggleIgnore(issue), ariaLabel: `${issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')} — ${props.t(`diagnostics.check.${issue.rule}`)}` }, issue.ignored ? props.t('agents.unignore') : props.t('agents.ignore')),
-                      ),
-                      h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, reasonText),
-                      h(
-                        'div',
-                        { style: S.monoText },
-                        `${props.t('agents.issueKind')}: ${noteFor(issue)}${fixText ? ` · ${props.t('agents.fix')}: ${fixText}` : ''}${issue.ignored ? ` · ${props.t('agents.ignoredBadge')}` : ''}`,
-                      ),
-                      ACC.l10n.raw(props.t('agents.rawHostText'), `${String(issue.reason || '')}\n${String(issue.fix || '')}`),
-                    )
-                  }),
+      failing.length > 0
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            failing.map((issue, index) =>
+              h(IssueRow, {
+                key: issue.fingerprint || `${issue.file || ''}:${issue.line || 0}:${issue.rule || index}`,
+                issue,
+                t,
+                busy: props.busy,
+                onGoto: props.onGoto,
+                onToggleIgnore: props.onToggleIgnore,
+              }),
             ),
-      ),
-    )
-  }
-
-  /**
-   * Backup history as a compact table: time, size, note and the two actions.
-   * @param {{ backups: any, t: Function, onRestore: Function, onDiff: Function, busy: boolean }} props
-   */
-  function BackupsPanel(props) {
-    const backups = props.backups
-    const items = Array.isArray(backups.items) ? backups.items : []
-    return h(
-      C.Table,
-      {
-        columns: [
-          {
-            key: 'createdAt',
-            label: props.t('agents.backupTime'),
-            render: (row) =>
-              h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
-                h('span', { style: { fontSize: 11 } }, ACC.l10n.dateTime(row.createdAt, props.t)),
-                h('span', { className: 'acc-muted', style: { fontSize: 11 } }, ACC.l10n.relTime(row.createdAt, props.t)),
-                h('span', { className: 'acc-muted', style: { fontSize: 11, ...S.clamp, maxWidth: '150px' }, title: String(row.note || '') }, row.note ? String(row.note) : '—'),
+          )
+        : null,
+      infos.length > 0 || ignored.length > 0
+        ? h(
+            C.Disclosure,
+            {
+              open: openAll,
+              label: t('agents.allChecks'),
+              hint: t('agents.allChecksCount', { count: items.length }),
+              onToggle: () => setOpenAll(!openAll),
+            },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+              ordered.map((issue, index) =>
+                h(IssueRow, {
+                  key: issue.fingerprint || `${issue.file || ''}:${issue.line || 0}:${issue.rule || index}`,
+                  issue,
+                  t,
+                  busy: props.busy,
+                  onGoto: props.onGoto,
+                  onToggleIgnore: props.onToggleIgnore,
+                }),
               ),
-          },
-          { key: 'bytes', label: props.t('agents.backupBytes'), align: 'right', render: (row) => ACC.fmt.bytes(row.bytes) },
-          {
-            key: 'actions',
-            label: '',
-            align: 'right',
-            render: (row) =>
-              h(
-                'div',
-                { className: 'acc-row', style: { gap: 4, justifyContent: 'flex-end' } },
-                h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row) }, props.t('agents.backupDiff')),
-                h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row) }, props.t('agents.restore')),
-              ),
-          },
-        ],
-        rows: items,
-        rowKey: 'name',
-        empty: h(C.Empty, {
-          title: props.t('agents.noBackups'),
-          hint: props.t('agents.noBackupsHint'),
-          icon: 'inbox',
-          action: h(C.Btn, { onClick: props.onRefresh, icon: 'retry' }, props.t('agents.noBackupsAction')),
-        }),
-      },
+            ),
+          )
+        : null,
     )
   }
 
@@ -603,7 +525,7 @@ ACC.l10n = (function createL10n() {
       .join('\n')
   }
 
-  /** Line-level diff block shared by the diff dialog and the save confirmation. */
+  /** Line-level diff block shared by the diff dialogs and the save confirmation. */
   function DiffView(props) {
     const lines = localizeDiff(props.text, props.t).split('\n')
     if (lines.length === 0 || (lines.length === 1 && lines[0].length === 0)) {
@@ -629,7 +551,19 @@ ACC.l10n = (function createL10n() {
 
   /** @param {{ title: string, text: string, onClose: Function, t: Function }} props */
   function DiffModal(props) {
-    return h(C.Modal, { title: props.title, onClose: props.onClose }, h(DiffView, { text: props.text, t: props.t }))
+    return h(
+      C.Modal,
+      {
+        title: props.title,
+        onClose: props.onClose,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { onClick: props.onClose }, props.t('common.close')),
+        ),
+      },
+      h(DiffView, { text: props.text, t: props.t }),
+    )
   }
 
   /**
@@ -663,7 +597,7 @@ ACC.l10n = (function createL10n() {
       diff.status === 'loading'
         ? h(C.Loading, { label: t('agents.diffLoading') })
         : diff.error !== undefined
-          ? h(C.ErrorBox, { error: diff.error, label: t('agents.diffUnavailable') })
+          ? h(C.Notice, { tone: 'danger' }, t('agents.diffUnavailable'))
           : h(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
@@ -673,24 +607,239 @@ ACC.l10n = (function createL10n() {
     )
   }
 
-  /** @param {{ backup: any, onClose: Function, onConfirm: Function, busy: boolean, t: Function }} props */
-  function RestoreModal(props) {
+  /**
+   * Backups modal: one modal renders the list, a backup's diff, or the restore
+   * confirmation, so a restore confirmation never stacks a second dialog.
+   * @param {{ t: Function, status: string, error: any, list: any, busy: boolean,
+   *   view: any, diff: any, onClose: Function, onBackToList: Function,
+   *   onRestore: Function, onConfirmRestore: Function, onCancelRestore: Function,
+   *   onDiff: Function, onRefresh: Function }} props
+   */
+  function BackupsModal(props) {
+    const { t, view } = props
+    const restoring = view !== null && view.kind === 'restore'
+    const diffing = view !== null && view.kind === 'diff'
+    let title = t('agents.backupsTitle')
+    let tone
+    let body
+    let footer
+    if (restoring) {
+      title = t('agents.restoreConfirmTitle')
+      tone = 'warning'
+      body = [
+        h('div', { key: 'body' }, t('agents.restoreConfirmBody', { name: String(view.backup.name) })),
+        h(C.Notice, { key: 'danger', tone: 'warn' }, t('agents.restoreConfirmDanger')),
+        h(C.Notice, { key: 'scope', tone: 'info' }, t('agents.restoreScope')),
+      ]
+      footer = h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+        h(C.Btn, { onClick: props.onCancelRestore, disabled: props.busy }, t('common.cancel')),
+        h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: props.onConfirmRestore }, props.busy ? t('agents.restoring') : t('agents.restoreCta')),
+      )
+    } else if (diffing) {
+      title = `${t('agents.backupDiff')}: ${view.name}`
+      body = props.diff === null || props.diff.status === 'loading'
+        ? h(C.Loading, { label: t('agents.diffLoading') })
+        : props.diff.status === 'error'
+          ? h(C.Notice, { tone: 'danger' }, t('agents.diffUnavailable'))
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+              h(
+                'div',
+                { className: 'acc-section-title' },
+                props.diff.added === undefined && props.diff.removed === undefined
+                  ? t('agents.diffTitle')
+                  : t('agents.addedRemoved', { added: String(props.diff.added === undefined ? '—' : props.diff.added), removed: String(props.diff.removed === undefined ? '—' : props.diff.removed) }),
+              ),
+              h(DiffView, { text: props.diff.text, t }),
+            )
+      footer = h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+        h(C.Btn, { onClick: props.onBackToList }, t('agents.backToList')),
+        h(C.Btn, { onClick: props.onClose }, t('common.close')),
+      )
+    } else {
+      const list = props.list
+      if (props.status === 'error') {
+        body = h(C.ErrorBox, { error: props.error, onRetry: props.onRefresh, label: t('agents.backupsFailed') })
+      } else if (list === null) {
+        body = h(C.Loading, { label: t('common.loading') })
+      } else {
+        const items = Array.isArray(list.items) ? list.items : []
+        body = h(C.Table, {
+          columns: [
+            {
+              key: 'createdAt',
+              label: t('agents.backupTime'),
+              render: (row) =>
+                h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
+                  h('span', { style: { fontSize: 11 } }, ACC.l10n.dateTime(row.createdAt, t)),
+                  h('span', { className: 'acc-muted', style: { fontSize: 11 } }, ACC.l10n.relTime(row.createdAt, t)),
+                  row.note ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, String(row.note)) : null,
+                ),
+            },
+            { key: 'bytes', label: t('agents.backupBytes'), align: 'right', render: (row) => ACC.fmt.bytes(row.bytes) },
+            {
+              key: 'actions',
+              label: '',
+              align: 'right',
+              render: (row) =>
+                h(
+                  'div',
+                  { className: 'acc-row', style: { gap: 4, justifyContent: 'flex-end' } },
+                  h(C.Btn, { tone: 'ghost', onClick: () => props.onDiff(row) }, t('agents.backupDiff')),
+                  h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: () => props.onRestore(row) }, t('agents.restore')),
+                ),
+            },
+          ],
+          rows: items,
+          rowKey: 'name',
+          empty: h(C.Empty, {
+            title: t('agents.noBackups'),
+            hint: t('agents.noBackupsHint'),
+            icon: 'inbox',
+            action: h(C.Btn, { onClick: props.onRefresh, icon: 'retry' }, t('agents.noBackupsAction')),
+          }),
+        })
+      }
+      footer = h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+        h(C.Btn, { onClick: props.onClose }, t('common.close')),
+      )
+    }
+    return h(C.Modal, { title, tone, onClose: props.onClose, footer }, body)
+  }
+
+  /**
+   * Built-in templates modal: lists only built-in templates, renders the picked
+   * one through `templates.preview` (default/auto values applied by the host),
+   * and inserts the rendered text into the editor buffer without writing disk.
+   * @param {{ t: Function, docPath: string, onClose: Function, onInsert: Function }} props
+   */
+  function TemplatesModal(props) {
+    const { t, docPath } = props
+    const [reloadTick, setReloadTick] = ACC.useState(0)
+    const [listState, setListState] = ACC.useState({ status: 'loading' })
+    const [selectedId, setSelectedId] = ACC.useState('')
+    const [preview, setPreview] = ACC.useState({ status: 'idle' })
+    const language = ACC.l10n.lang()
+
+    ACC.useEffect(() => {
+      let alive = true
+      setListState({ status: 'loading' })
+      ACC.api('templates.list', {}).then(
+        (result) => {
+          if (!alive) return
+          const all = result && Array.isArray(result.items) ? result.items : []
+          const builtin = all.filter((item) => item && (item.builtin === true || item.source === 'builtin'))
+          setListState({ status: 'ready', items: builtin })
+          setSelectedId((previous) => (builtin.some((item) => item.id === previous) ? previous : (builtin.length > 0 ? builtin[0].id : '')))
+        },
+        (error) => {
+          if (alive) setListState({ status: 'error', error })
+        },
+      )
+      return () => {
+        alive = false
+      }
+    }, [reloadTick])
+
+    ACC.useEffect(() => {
+      if (selectedId === '' || typeof docPath !== 'string' || docPath.length === 0) {
+        setPreview({ status: 'idle' })
+        return undefined
+      }
+      let alive = true
+      setPreview({ status: 'loading' })
+      ACC.api('templates.preview', { id: selectedId, path: docPath, variables: {} }).then(
+        (result) => {
+          if (!alive) return
+          const variables = result && result.variables ? result.variables : {}
+          setPreview({
+            status: 'ready',
+            text: String(result && result.text !== undefined ? result.text : ''),
+            missing: Array.isArray(variables.missing) ? variables.missing : [],
+          })
+        },
+        (error) => {
+          if (alive) setPreview({ status: 'error', error })
+        },
+      )
+      return () => {
+        alive = false
+      }
+    }, [selectedId, docPath, reloadTick])
+
+    let body
+    if (listState.status === 'loading') {
+      body = h(C.Loading, { label: t('agents.templatesLoading') })
+    } else if (listState.status === 'error') {
+      body = h(C.ErrorBox, { error: listState.error, onRetry: () => setReloadTick((value) => value + 1), label: t('agents.templatesFailed') })
+    } else if (listState.items.length === 0) {
+      body = h(C.Empty, { title: t('agents.templatesEmpty'), icon: 'templates' })
+    } else {
+      const selected = listState.items.find((item) => item.id === selectedId) || null
+      const description = selected ? localized(selected.description, language) : ''
+      body = [
+        h(
+          'div',
+          { key: 'pick', className: 'acc-field' },
+          h('label', { className: 'acc-label', htmlFor: 'acc-agents-template-select' }, t('agents.templateSelect')),
+          h(
+            'select',
+            {
+              id: 'acc-agents-template-select',
+              className: 'acc-select',
+              value: selectedId,
+              onChange: (event) => setSelectedId(event.target.value),
+            },
+            listState.items.map((item) => {
+              const title = localized(item.title, language) || String(item.id || '')
+              return h('option', { key: item.id, value: item.id }, title)
+            }),
+          ),
+        ),
+        description ? h('div', { key: 'desc', style: { fontSize: 12, color: V.secondary } }, description) : null,
+        h(
+          'div',
+          { key: 'preview', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          preview.status === 'loading'
+            ? h('div', { style: { fontSize: 12, color: V.secondary } }, t('agents.templatePreviewing'))
+            : preview.status === 'error'
+              ? h(C.Notice, { tone: 'danger' }, t('agents.templatePreviewFailed'))
+              : preview.status === 'ready'
+                ? h(C.Code, { text: preview.text })
+                : null,
+          preview.status === 'ready' && preview.missing.length > 0
+            ? h(C.Notice, { tone: 'warn' }, t('agents.templateMissing', { names: preview.missing.join(', ') }))
+            : null,
+        ),
+      ]
+    }
+
     return h(
       C.Modal,
       {
-        title: props.t('agents.restoreConfirmTitle'),
-        tone: 'warning',
+        title: t('agents.templatesTitle'),
         onClose: props.onClose,
         footer: h(
           'div',
           { className: 'acc-row', style: { justifyContent: 'flex-end' } },
-          h(C.Btn, { onClick: props.onClose }, props.t('common.cancel')),
-          h(C.Btn, { tone: 'danger', disabled: props.busy, onClick: props.onConfirm }, props.busy ? props.t('agents.restoring') : props.t('agents.restoreCta')),
+          h(C.Btn, { onClick: props.onClose }, t('common.cancel')),
+          h(
+            C.Btn,
+            { tone: 'primary', disabled: preview.status !== 'ready', onClick: () => props.onInsert(preview.text) },
+            t('agents.templateInsert'),
+          ),
         ),
       },
-      h('div', null, props.t('agents.restoreConfirmBody', { name: String(props.backup.name) })),
-      h(C.Notice, { tone: 'warn' }, props.t('agents.restoreConfirmDanger')),
-      h(C.Notice, { tone: 'info' }, props.t('agents.restoreScope')),
+      body,
     )
   }
 
@@ -703,16 +852,20 @@ ACC.l10n = (function createL10n() {
     const [busy, setBusy] = ACC.useState('')
     const [notice, setNotice] = ACC.useState(null)
     const [error, setError] = ACC.useState(null)
-    const [conflict, setConflict] = ACC.useState(null)
-    const [diffModal, setDiffModal] = ACC.useState(null)
+    const [conflict, setConflict] = ACC.useState(false)
     const [saveConfirm, setSaveConfirm] = ACC.useState(null)
-    const [restoreTarget, setRestoreTarget] = ACC.useState(null)
+    const [editDiff, setEditDiff] = ACC.useState(null)
+    const [pendingSwitch, setPendingSwitch] = ACC.useState(null)
+    const [templatesOpen, setTemplatesOpen] = ACC.useState(false)
+    const [backupsOpen, setBackupsOpen] = ACC.useState(false)
+    const [backupsView, setBackupsView] = ACC.useState(null)
+    const [backupsDiff, setBackupsDiff] = ACC.useState(null)
     const [editorEpoch, setEditorEpoch] = ACC.useState(0)
     const [validationKey, setValidationKey] = ACC.useState(0)
     const editorRef = ACC.useRef(null)
 
     const chain = ACC.useAsync((context) => ACC.api('agents.files', { limit: 200 }, context), [reloadKey])
-    const chainData = chain.status === 'ready' ? chain.data : null
+    const chainData = chain.data === undefined ? null : chain.data
     const items = chainData && Array.isArray(chainData.items) ? chainData.items : []
     const readable = items.filter((item) => item.available === true)
 
@@ -726,6 +879,17 @@ ACC.l10n = (function createL10n() {
       setDirty(false)
     }, [chainData, selectedPath])
 
+    ACC.useEffect(() => {
+      if (!dirty) return undefined
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+      const handler = (event) => {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+      window.addEventListener('beforeunload', handler)
+      return () => window.removeEventListener('beforeunload', handler)
+    }, [dirty])
+
     const doc = ACC.useAsync(
       async (context) => {
         if (selectedPath === '') return null
@@ -733,25 +897,29 @@ ACC.l10n = (function createL10n() {
       },
       [selectedPath, reloadKey],
     )
-    const docData = doc.status === 'ready' ? doc.data : null
+    const docData = doc.data && doc.data.path === selectedPath ? doc.data : null
 
     const report = ACC.useAsync(
       async (context) => {
-        const params = selectedPath === '' ? {} : { path: selectedPath }
-        return ACC.api('agents.validate', params, context)
+        const path = selectedPath
+        const params = path === '' ? {} : { path }
+        const data = await ACC.api('agents.validate', params, context)
+        return { path, data }
       },
       [selectedPath, reloadKey, validationKey],
     )
-    const reportData = report.status === 'ready' ? report.data : null
+    const reportData = report.data && report.data.path === selectedPath ? report.data.data : null
 
     const backups = ACC.useAsync(
       async (context) => {
-        if (selectedPath === '') return null
-        return ACC.api('agents.backups', { path: selectedPath }, context)
+        const path = selectedPath
+        if (path === '') return null
+        const data = await ACC.api('agents.backups', { path }, context)
+        return { path, data }
       },
       [selectedPath, reloadKey],
     )
-    const backupsData = backups.status === 'ready' ? backups.data : null
+    const backupsData = backups.data && backups.data.path === selectedPath ? backups.data.data : null
 
     const reloadAll = ACC.useCallback(() => {
       setReloadKey((value) => value + 1)
@@ -759,7 +927,7 @@ ACC.l10n = (function createL10n() {
     }, [])
 
     const reloadDocument = ACC.useCallback(() => {
-      setConflict(null)
+      setConflict(false)
       setError(null)
       setNotice(null)
       setDirty(false)
@@ -767,6 +935,11 @@ ACC.l10n = (function createL10n() {
       setReloadKey((value) => value + 1)
       setValidationKey((value) => value + 1)
     }, [])
+
+    function updateDirtyFromElement() {
+      if (docData === null || editorRef.current === null) return
+      setDirty(editorRef.current.value !== docData.text)
+    }
 
     function onEditorChange(event) {
       if (docData === null) return
@@ -796,6 +969,30 @@ ACC.l10n = (function createL10n() {
       if (docData !== null) setDirty(element.value !== docData.text)
     }
 
+    function applySwitch(path) {
+      setSelectedPath(path)
+      setDirty(false)
+      setConflict(false)
+      setNotice(null)
+      setError(null)
+      setSaveConfirm(null)
+      setPendingSwitch(null)
+    }
+
+    function onSelectFile(path) {
+      if (path === selectedPath) return
+      if (dirty) {
+        setPendingSwitch(path)
+        return
+      }
+      applySwitch(path)
+    }
+
+    function confirmSwitch() {
+      if (pendingSwitch === null) return
+      applySwitch(pendingSwitch)
+    }
+
     /** Open the save confirmation and compute the on-disk diff first. */
     async function requestSave() {
       if (docData === null || editorRef.current === null) return
@@ -820,7 +1017,7 @@ ACC.l10n = (function createL10n() {
       if (docData === null || editorRef.current === null) return
       const content = editorRef.current.value
       setBusy('save')
-      setConflict(null)
+      setConflict(false)
       setError(null)
       setNotice(null)
       try {
@@ -837,9 +1034,11 @@ ACC.l10n = (function createL10n() {
         reloadAll()
       } catch (failure) {
         if (failure && failure.code === 'conflict') {
-          setConflict({ message: failure.message, detail: failure.hint })
+          setSaveConfirm(null)
+          setConflict(true)
         } else {
-          setError(failure)
+          setSaveConfirm(null)
+          setError(saveErrorMessage(t, failure))
         }
       } finally {
         setBusy('')
@@ -851,43 +1050,56 @@ ACC.l10n = (function createL10n() {
       setBusy('diff')
       try {
         const result = await ACC.api('agents.diff', { path: docData.path, content: editorRef.current.value })
-        setDiffModal({ title: t('agents.diffTitle'), text: String(result.diff) })
-      } catch (failure) {
-        setDiffModal({ title: t('agents.diffTitle'), text: `${t('agents.diffUnavailable')}: ${String(failure.message || failure)}` })
+        setEditDiff({ title: t('agents.diffTitle'), text: String(result.diff || '') })
+      } catch {
+        setEditDiff({ title: t('agents.diffTitle'), text: '' })
       } finally {
         setBusy('')
       }
+    }
+
+    function openBackups() {
+      setBackupsOpen(true)
+      setBackupsView(null)
+      setBackupsDiff(null)
+      backups.reload()
+    }
+
+    function closeBackups() {
+      setBackupsOpen(false)
+      setBackupsView(null)
+      setBackupsDiff(null)
     }
 
     async function showBackupDiff(backup) {
       if (docData === null) return
-      setBusy('diff')
+      setBackupsView({ kind: 'diff', name: String(backup.name) })
+      setBackupsDiff({ status: 'loading' })
       try {
         const result = await ACC.api('agents.diff', { path: docData.path, from: String(backup.name) })
-        setDiffModal({ title: `${t('agents.backupDiff')}: ${String(backup.name)}`, text: String(result.diff) })
+        setBackupsDiff({ status: 'ready', text: String(result.diff || ''), added: result.added, removed: result.removed })
       } catch (failure) {
-        setDiffModal({ title: t('agents.backupDiff'), text: `${t('agents.diffUnavailable')}: ${String(failure.message || failure)}` })
-      } finally {
-        setBusy('')
+        setBackupsDiff({ status: 'error', error: failure })
       }
     }
 
     async function confirmRestore() {
-      if (docData === null || restoreTarget === null) return
+      if (docData === null || backupsView === null || backupsView.kind !== 'restore') return
+      const target = backupsView.backup
       setBusy('restore')
       setError(null)
       setNotice(null)
       try {
-        const result = await ACC.api('agents.restore', { path: docData.path, name: String(restoreTarget.name) })
-        setNotice(t('agents.restoredOk', { name: String(restoreTarget.name), backup: String(result.backup.name) }))
-        setRestoreTarget(null)
+        const result = await ACC.api('agents.restore', { path: docData.path, name: String(target.name) })
+        setNotice(t('agents.restoredOk', { name: String(target.name), backup: String(result.backup.name) }))
+        closeBackups()
         setDirty(false)
         setEditorEpoch((value) => value + 1)
         reloadAll()
       } catch (failure) {
-        if (failure && failure.code === 'conflict') setConflict({ message: failure.message, detail: failure.hint })
-        else setError(failure)
-        setRestoreTarget(null)
+        closeBackups()
+        if (failure && failure.code === 'conflict') setConflict(true)
+        else setError(t('agents.actionFailed'))
       } finally {
         setBusy('')
       }
@@ -903,11 +1115,21 @@ ACC.l10n = (function createL10n() {
           ...(issue.ignored ? { remove: true } : {}),
         })
         setValidationKey((value) => value + 1)
-      } catch (failure) {
-        setError(failure)
+      } catch {
+        setError(t('agents.actionFailed'))
       } finally {
         setBusy('')
       }
+    }
+
+    function insertTemplate(text) {
+      if (docData === null || editorRef.current === null) return
+      editorRef.current.value = text
+      updateDirtyFromElement()
+      setTemplatesOpen(false)
+      setNotice(null)
+      setError(null)
+      setConflict(false)
     }
 
     function gotoLine(line) {
@@ -921,14 +1143,14 @@ ACC.l10n = (function createL10n() {
       element.scrollTop = Math.max(0, (line - 1) * 18 - 60)
     }
 
-    if (chain.status === 'loading') return h(C.Loading, { label: t('common.loading') })
-    if (chain.status === 'error') {
+    if (chain.status === 'loading' && chainData === null) return h(C.Loading, { label: t('common.loading') })
+    if (chain.status === 'error' && chainData === null) {
       return h(C.ErrorBox, { error: chain.error, onRetry: chain.reload, label: t('agents.loadFailed') })
     }
     if (chainData === null || readable.length === 0) {
       return h(
         'div',
-        { style: S.root },
+        { style: PAGE_STYLE },
         h(C.Empty, { title: t('agents.noFile'), hint: t('agents.noFileHint'), icon: 'inbox', action: h(C.Btn, { onClick: chain.reload, icon: 'retry' }, t('common.refresh')) }),
         items.length > 0
           ? h(C.Table, {
@@ -946,107 +1168,58 @@ ACC.l10n = (function createL10n() {
 
     return h(
       'div',
-      { style: S.root },
-      h(
-        C.Card,
-        {
-          title: t('agents.title'),
-          subtitle: t('agents.subtitle'),
-          actions: h(C.Btn, { tone: 'ghost', onClick: chain.reload, icon: 'retry', ariaLabel: t('agents.refreshChain') }, t('agents.refreshChain')),
-        },
-        h(ChainHeader, { chain: chainData, t, onReload: chain.reload }),
-      ),
-      h(
-        C.Card,
-        {
-          title: t('agents.files'),
-          subtitle: t('agents.fileListHint'),
-          actions: h(C.Badge, { tone: 'neutral' }, t('agents.fileCount', { count: items.length })),
-        },
-        h(
-          'div',
-          { style: S.split },
-          h(
-            'div',
-            { style: S.list, role: 'listbox', 'aria-label': t('agents.files') },
-            items.map((item) =>
-              h(FileRow, {
-                key: item.path,
-                item,
-                active: item.path === selectedPath,
-                t,
-                onSelect: (candidate) => {
-                  if (candidate.available !== true) return
-                  setSelectedPath(candidate.path)
-                  setDirty(false)
-                  setConflict(null)
-                  setNotice(null)
-                  setError(null)
-                },
-              }),
-            ),
-          ),
-          doc.status === 'loading'
-            ? h(C.Loading, { label: t('common.loading') })
-            : doc.status === 'error'
-              ? h(C.ErrorBox, { error: doc.error, onRetry: doc.reload, label: t('agents.readFailed') })
-              : docData !== null
-                ? h(EditorPane, {
-                    doc: docData,
-                    t,
-                    dirty,
-                    busy,
-                    conflict,
-                    notice,
-                    error,
-                    onSave: requestSave,
-                    onForce: () => doSave(true),
-                    onRevert: () => {
-                      setDirty(false)
-                      setConflict(null)
-                      setNotice(null)
-                      setEditorEpoch((value) => value + 1)
-                    },
-                    onReload: reloadDocument,
-                    onReloadDisk: reloadDocument,
-                    onViewDiff: showConflictDiff,
-                    onClearConflict: () => setConflict(null),
-                    editorRef,
-                    editorEpoch,
-                    onEditorChange,
-                    onTabKey,
-                  })
-                : null,
-        ),
-      ),
-      h(
-        C.Card,
-        { title: t('agents.validation'), subtitle: t('agents.validationHint') },
-        report.status === 'loading'
-          ? h(C.Loading, { label: t('agents.validating') })
-          : report.status === 'error'
-            ? h(C.ErrorBox, { error: report.error, onRetry: report.reload, label: t('agents.validateUnavailable') })
-            : reportData !== null
-              ? h(ValidationPanel, {
-                  report: { ...reportData, filePath: docData === null ? '' : docData.path },
-                  t,
-                  busy: busy === 'ignore',
-                  onGoto: gotoLine,
-                  onToggleIgnore: toggleIgnore,
-                })
-              : null,
-      ),
-      h(
-        C.Card,
-        { title: t('agents.backups'), subtitle: t('agents.backupsHint') },
-        backups.status === 'loading'
+      { style: PAGE_STYLE },
+      h(EditorToolbar, {
+        t,
+        items,
+        selectedPath,
+        dirty,
+        busy,
+        onSelectFile,
+        onSave: requestSave,
+        onOpenTemplates: () => setTemplatesOpen(true),
+        onOpenBackups: openBackups,
+      }),
+      doc.status === 'error'
+        ? h(C.ErrorBox, { error: doc.error, onRetry: doc.reload, label: t('agents.readFailed') })
+        : docData === null
           ? h(C.Loading, { label: t('common.loading') })
-          : backups.status === 'error'
-            ? h(C.ErrorBox, { error: backups.error, onRetry: backups.reload, label: t('agents.backupsFailed') })
-            : backupsData !== null
-              ? h(BackupsPanel, { backups: backupsData, t, busy: busy === 'restore', onRestore: setRestoreTarget, onDiff: showBackupDiff, onRefresh: backups.reload })
-              : null,
-      ),
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 } },
+              h(EditorPane, {
+                doc: docData,
+                t,
+                dirty,
+                busy,
+                conflict,
+                notice,
+                error,
+                onSave: requestSave,
+                onForce: () => doSave(true),
+                onReloadDisk: reloadDocument,
+                onViewDiff: showConflictDiff,
+                onClearConflict: () => setConflict(false),
+                editorRef,
+                editorEpoch,
+                onEditorChange,
+                onTabKey,
+              }),
+              report.status === 'error'
+                ? h(C.ErrorBox, { error: report.error, onRetry: report.reload, label: t('agents.validateUnavailable') })
+                : report.status === 'loading' && reportData === null
+                  ? h('div', { style: { fontSize: 12, color: V.secondary }, role: 'status' }, t('agents.validating'))
+                  : reportData !== null
+                    ? h(ValidationStatus, {
+                        report: reportData,
+                        t,
+                        busy: busy === 'ignore',
+                        onGoto: gotoLine,
+                        onToggleIgnore: toggleIgnore,
+                      })
+                    : null,
+            ),
+      h(ScopeDisclosure, { chain: chainData, t }),
       saveConfirm !== null
         ? h(SaveConfirm, {
             metadata: saveConfirm.metadata,
@@ -1061,9 +1234,52 @@ ACC.l10n = (function createL10n() {
             onConfirm: () => doSave(false),
           })
         : null,
-      diffModal !== null ? h(DiffModal, { title: diffModal.title, text: diffModal.text, onClose: () => setDiffModal(null), t }) : null,
-      restoreTarget !== null
-        ? h(RestoreModal, { backup: restoreTarget, t, busy: busy === 'restore', onClose: () => setRestoreTarget(null), onConfirm: confirmRestore })
+      editDiff !== null ? h(DiffModal, { title: editDiff.title, text: editDiff.text, onClose: () => setEditDiff(null), t }) : null,
+      templatesOpen && docData !== null
+        ? h(TemplatesModal, {
+            t,
+            docPath: docData.path,
+            onClose: () => setTemplatesOpen(false),
+            onInsert: insertTemplate,
+          })
+        : null,
+      backupsOpen
+        ? h(BackupsModal, {
+            t,
+            status: backups.status,
+            error: backups.error,
+            list: backupsData,
+            busy: busy === 'restore',
+            view: backupsView,
+            diff: backupsDiff,
+            onClose: closeBackups,
+            onBackToList: () => {
+              setBackupsView(null)
+              setBackupsDiff(null)
+            },
+            onRestore: (backup) => setBackupsView({ kind: 'restore', backup }),
+            onConfirmRestore: confirmRestore,
+            onCancelRestore: () => setBackupsView(null),
+            onDiff: showBackupDiff,
+            onRefresh: backups.reload,
+          })
+        : null,
+      pendingSwitch !== null
+        ? h(
+            C.Modal,
+            {
+              title: t('agents.switchTitle'),
+              tone: 'warning',
+              onClose: () => setPendingSwitch(null),
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { onClick: () => setPendingSwitch(null) }, t('common.cancel')),
+                h(C.Btn, { tone: 'danger', onClick: confirmSwitch }, t('agents.switchConfirm')),
+              ),
+            },
+            h('div', null, t('agents.switchBody')),
+          )
         : null,
     )
   }
@@ -1071,6 +1287,7 @@ ACC.l10n = (function createL10n() {
   ACC.registerPage({
     id: 'agents',
     titleKey: 'nav.agents',
+    descriptionKey: 'nav.desc.agents',
     order: 20,
     group: 'edit',
     render: (props) => h(AgentsPage, props),

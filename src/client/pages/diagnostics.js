@@ -1,22 +1,34 @@
-/* Diagnostics page — grouped, collapsible check report.
+/* Diagnostics page — one conclusion, actionable issues, then everything folded.
  *
- * Shape of the page:
- *   1. Toolbar: run again, export Markdown/JSON, last-run time.
- *   2. Four summary tiles; each tile is also the status filter (aria-pressed).
- *   3. One collapsible section per check group; only groups with visible items
- *      are rendered, and the section header keeps the group's own counts.
- *   4. Safe fixes are confirmed in a modal, show before → after, and never
- *      touch host data (only the plugin's own storage).
- *   5. Every evidence row can be copied, so a report can quote it verbatim. */
+ * Page order, top to bottom:
+ *   1. Conclusion row: healthy or N issues with error/warning counts, plus
+ *      recheck, AI prompt and report export buttons.
+ *   2. Issue cards (error/warn) sorted by severity, each with a plain title,
+ *      status badge, impact/action and evidence (copy lives inside evidence).
+ *   3. "All checks" disclosure (collapsed by default): ok/unknown checks grouped,
+ *      each row expanding to its own impact, action and evidence.
+ *   4. "Technical details" disclosure (collapsed by default): fetches
+ *      health.summary lazily on first open and renders compact key/value rows.
+ * Fix confirmation, export (Markdown/JSON) and the AI prompt panel keep their
+ * existing flows. Host evidence stays verbatim in its own evidence block; the
+ * main row never prints check ids or internal codes. */
 (function diagnosticsPage() {
   const TONES = { ok: 'success', warn: 'warn', error: 'danger', unknown: 'neutral' }
   const PAGE_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 0' }
   const STACK_STYLE = { display: 'flex', flexDirection: 'column', gap: '12px' }
-  const STATUS_ORDER = ['error', 'warn', 'unknown', 'ok']
+  const EMPTY_VALUE = '—'
+  const SEVERITY_RANK = { error: 0, warn: 1 }
+  const STATUSES = ['ok', 'warn', 'error', 'unknown']
+
+  /** @param {unknown} value @returns {boolean} */
+  function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+  }
 
   /** @param {{ status: string, t: Function }} props */
   function StatusBadge(props) {
-    return h(C.Badge, { tone: TONES[props.status] || 'neutral', title: props.status }, props.t(`diagnostics.status.${props.status}`))
+    const status = Object.prototype.hasOwnProperty.call(TONES, props.status) ? props.status : 'unknown'
+    return h(C.Badge, { tone: TONES[status] }, props.t(`diagnostics.status.${status}`))
   }
 
   /** @param {string} text @param {number} max */
@@ -74,154 +86,344 @@
   }
 
   /**
-   * One collapsible group. The header is a real button with `aria-expanded`, so
-   * keyboard and screen-reader users can fold the report without a pointer.
-   * @param {{ title: unknown, counts: any, open: boolean, onToggle: Function, children?: unknown }} props
+   * Split one host evidence string into machine `key=value` chips. Parenthetical
+   * prose and CJK tokens are dropped from the chip row; the raw host text is not
+   * repeated on the page by default.
+   * @param {unknown} text
+   * @returns {Array<{ key: string, value: string }>}
    */
-  function GroupSection(props) {
+  function evidenceChips(text) {
+    const source = String(text === null || text === undefined ? '' : text)
+    const visible = source.replace(/[（(]([^）)]*)[）)]/g, ' ')
+    const chips = []
+    for (const token of visible.split(/\s+/)) {
+      if (token.length === 0) continue
+      if (ACC.l10n.hasCjk(token)) continue
+      const equals = token.indexOf('=')
+      if (equals > 0) chips.push({ key: token.slice(0, equals), value: token.slice(equals + 1) })
+      else chips.push({ key: '', value: token })
+    }
+    return chips
+  }
+
+  /** Compact evidence block: chips plus the row's own copy button. */
+  function EvidenceBlock(props) {
+    const { t } = props
+    const chips = evidenceChips(props.text)
     return h(
-      'section',
-      {
-        style: {
-          border: '.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
-          borderRadius: 'var(--dsw-radius-sm, 8px)',
-          overflow: 'hidden',
-        },
-      },
+      'div',
+      { style: { display: 'flex', alignItems: 'flex-start', gap: '6px', minWidth: 0 } },
+      h('span', { className: 'acc-muted', style: { flex: '0 0 auto', fontSize: '11px', lineHeight: '20px' } }, t('diagnostics.evidence')),
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', flex: '1 1 auto', minWidth: 0 } },
+        chips.length === 0
+          ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.evidenceEmpty'))
+          : chips.map((chip, index) =>
+              h(
+                C.Tip,
+                { key: `${chip.key}-${index}`, label: chip.key.length > 0 ? `${chip.key}=${chip.value}` : chip.value },
+                h(
+                  'span',
+                  {
+                    className: 'acc-mono',
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'baseline',
+                      gap: '3px',
+                      padding: '0 5px',
+                      border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      lineHeight: '16px',
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    },
+                  },
+                  chip.key.length > 0 ? h('span', { style: { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, `${chip.key}=`) : null,
+                  h('span', null, chip.value),
+                ),
+              ),
+            ),
+      ),
+      props.copyText
+        ? h(CopyButton, {
+            text: props.copyText,
+            t,
+            title: t('diagnostics.copyEvidence'),
+            ariaLabel: t('diagnostics.copyEvidenceFor', { title: String(props.copyTitle || '') }),
+          })
+        : null,
+    )
+  }
+
+  /** One directly expanded issue card (error/warn), sorted above by severity. */
+  function ProblemCard(props) {
+    const { row, t } = props
+    const title = t(`diagnostics.check.${row.id}`)
+    return h(
+      'div',
+      { className: 'acc-card', style: { padding: '10px 12px', gap: '8px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px' } },
+          h('strong', { style: { fontSize: '13px' } }, title),
+          h(StatusBadge, { status: row.status, t }),
+        ),
+        row.fixable === true
+          ? h(
+              C.Btn,
+              {
+                tone: row.status === 'error' ? 'danger' : 'default',
+                disabled: props.fixing !== null && props.fixing !== undefined,
+                onClick: () => props.onFix(row.id),
+                title: t('diagnostics.fix'),
+                ariaLabel: `${t('diagnostics.fix')}: ${title}`,
+              },
+              props.fixing === row.id ? t('diagnostics.fixing') : t('diagnostics.fix'),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { className: 'acc-muted', style: { fontSize: '12px', lineHeight: '1.5' } },
+        h('div', null, `${t('diagnostics.impact')}: ${t(`diagnostics.impact.${row.id}`)}`),
+        h('div', null, `${t('diagnostics.action')}: ${t(`diagnostics.action.${row.id}`)}`),
+      ),
+      h(EvidenceBlock, {
+        t,
+        text: row.evidence,
+        copyText: `${row.id}\t${row.status}\t${String(row.evidence || '')}`,
+        copyTitle: title,
+      }),
+    )
+  }
+
+  /** One ok/unknown check row inside "All checks"; expands on click. */
+  function CheckRow(props) {
+    const { row, t } = props
+    const [open, setOpen] = ACC.useState(false)
+    const title = t(`diagnostics.check.${row.id}`)
+    return h(
+      'div',
+      { style: { borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))' } },
       h(
         'button',
         {
           type: 'button',
-          onClick: props.onToggle,
-          'aria-expanded': props.open,
+          onClick: () => setOpen(!open),
+          'aria-expanded': open,
           style: {
             display: 'flex',
-            width: '100%',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            padding: '8px 12px',
+            gap: '6px',
+            width: '100%',
+            padding: '6px 2px',
             border: 0,
-            background: props.open ? 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))' : 'transparent',
+            background: 'transparent',
             color: 'inherit',
             font: 'inherit',
             textAlign: 'left',
             cursor: 'pointer',
           },
         },
-        h(
-          'span',
-          { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 } },
-          h('span', { 'aria-hidden': 'true' }, props.open ? '▾' : '▸'),
-          h('strong', null, props.title),
-          h('span', { className: 'acc-muted' }, `(${props.counts.total})`),
-        ),
-        h(
-          'span',
-          { className: 'acc-row' },
-          STATUS_ORDER.filter((status) => (props.counts[status] || 0) > 0).map((status) =>
-            h(C.Badge, { key: status, tone: TONES[status] }, `${String(status)} ${props.counts[status]}`),
-          ),
-        ),
+        h('span', { 'aria-hidden': 'true', className: 'acc-muted', style: { fontSize: '11px' } }, open ? '▾' : '▸'),
+        h('span', { style: { flex: '1 1 auto', minWidth: 0, fontSize: '12px' } }, title),
+        h(StatusBadge, { status: row.status, t }),
       ),
-      props.open ? h('div', { style: { padding: '0 12px 12px' } }, props.children) : null,
+      open
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '0 2px 8px 18px' } },
+            h(
+              'div',
+              { className: 'acc-muted', style: { fontSize: '11px', lineHeight: '1.5' } },
+              h('div', null, `${t('diagnostics.impact')}: ${t(`diagnostics.impact.${row.id}`)}`),
+              h('div', null, `${t('diagnostics.action')}: ${t(`diagnostics.action.${row.id}`)}`),
+            ),
+            h(EvidenceBlock, {
+              t,
+              text: row.evidence,
+              copyText: `${row.id}\t${row.status}\t${String(row.evidence || '')}`,
+              copyTitle: title,
+            }),
+          )
+        : null,
+    )
+  }
+
+  /** Collapsed list of every ok/unknown check, grouped by check group. */
+  function AllChecks(props) {
+    const { items, total, counts, t } = props
+    const [open, setOpen] = ACC.useState(false)
+    const order = []
+    const grouped = new Map()
+    for (const item of items) {
+      const group = typeof item.group === 'string' ? item.group : ''
+      if (!grouped.has(group)) {
+        grouped.set(group, [])
+        order.push(group)
+      }
+      grouped.get(group).push(item)
+    }
+    return h(
+      C.Disclosure,
+      {
+        open,
+        label: t('diagnostics.allChecks', { total }),
+        hint: t('diagnostics.allChecksHint', { ok: counts.ok, unknown: counts.unknown }),
+        onToggle: () => setOpen(!open),
+      },
+      items.length === 0
+        ? h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, t('diagnostics.allChecksEmpty'))
+        : order.map((group) =>
+            h(
+              'div',
+              { key: group, style: { display: 'flex', flexDirection: 'column' } },
+              h('div', { className: 'acc-muted', style: { fontSize: '11px', padding: '4px 2px' } }, t(`diagnostics.group.${group}`)),
+              grouped.get(group).map((row) => h(CheckRow, { key: row.id, row, t })),
+            ),
+          ),
+    )
+  }
+
+  /** @param {unknown} level @param {Function} t @returns {string} */
+  function compatLabel(level, t) {
+    if (level === 'full') return t('diagnostics.compat.full')
+    if (level === 'degraded') return t('diagnostics.compat.degraded')
+    if (level === 'unsupported') return t('diagnostics.compat.unsupported')
+    if (level === 'unknown') return t('diagnostics.compat.unknown')
+    return String(level)
+  }
+
+  /** @param {unknown} level @returns {string} */
+  function compatTone(level) {
+    if (level === 'full') return 'success'
+    if (level === 'unsupported') return 'danger'
+    if (level === 'degraded' || level === 'unknown') return 'warn'
+    return 'neutral'
+  }
+
+  /** Body of the technical details disclosure: loading, failure, or key/value rows. */
+  function TechDetailsBody(props) {
+    const { t } = props
+    if (props.state.status === 'idle' || props.state.status === 'loading') {
+      return h(C.Loading, { label: t('diagnostics.techLoading') })
+    }
+    if (props.state.status === 'error') {
+      return h(C.ErrorBox, { error: props.state.error, onRetry: props.onRetry, label: t('diagnostics.techFailed') })
+    }
+    const data = isRecord(props.state.data) ? props.state.data : {}
+    if (data.available === false) {
+      const reason = typeof data.reason === 'string' && data.reason.trim().length > 0 ? data.reason : t('diagnostics.techUnavailable')
+      const error = {
+        code: t('common.unavailable'),
+        message: reason,
+        hint: typeof data.hint === 'string' && data.hint.trim().length > 0 ? data.hint : undefined,
+      }
+      return h(C.ErrorBox, { error, onRetry: props.onRetry, label: t('diagnostics.techUnavailable') })
+    }
+    const plugins = isRecord(data.plugins) ? data.plugins : {}
+    const settings = isRecord(data.settings) ? data.settings : {}
+    const sections = isRecord(data.sections) ? data.sections : {}
+    const drift = isRecord(data.drift) ? data.drift : {}
+    const compat = isRecord(data.compat) ? data.compat : {}
+    const ratio = (left, right) => `${ACC.fmt.num(left)} / ${ACC.fmt.num(right)}`
+    const compatLevel = typeof compat.level === 'string' && compat.level.length > 0 ? compat.level : null
+    const readOnly = typeof compat.readOnly === 'boolean' ? compat.readOnly : null
+    const compatValue =
+      compatLevel === null && readOnly === null
+        ? EMPTY_VALUE
+        : h(
+            'span',
+            { className: 'acc-row', style: { gap: '6px' } },
+            compatLevel === null ? null : h(C.Badge, { tone: compatTone(compatLevel) }, compatLabel(compatLevel, t)),
+            readOnly === null
+              ? compatLevel === null
+                ? null
+                : h('span', { className: 'acc-muted' }, EMPTY_VALUE)
+              : h(C.Badge, { tone: readOnly ? 'warn' : 'success' }, readOnly ? t('diagnostics.readOnlyYes') : t('diagnostics.readOnlyNo')),
+          )
+    const fields = [
+      plugins.total,
+      plugins.anomalies,
+      plugins.shared,
+      sections.count,
+      sections.conflicts,
+      settings.namespaces,
+      drift.count,
+      drift.mounted,
+      compatLevel,
+      readOnly,
+    ]
+    const partial = fields.some((value) => value === null || value === undefined)
+    return h(
+      'div',
+      { style: STACK_STYLE },
+      partial ? h(C.Notice, { tone: 'info' }, t('diagnostics.techPartial')) : null,
+      h(C.KeyValues, {
+        items: [
+          { label: t('diagnostics.techPlugins'), value: ratio(plugins.anomalies, plugins.total) },
+          { label: t('diagnostics.techShared'), value: ACC.fmt.num(plugins.shared) },
+          { label: t('diagnostics.techSections'), value: ratio(sections.conflicts, sections.count) },
+          { label: t('diagnostics.techNamespaces'), value: ACC.fmt.num(settings.namespaces) },
+          { label: t('diagnostics.techDrift'), value: ratio(drift.count, drift.mounted) },
+          { label: t('diagnostics.techCompat'), value: compatValue },
+        ],
+      }),
     )
   }
 
   /**
-   * Split one host evidence string into machine `key=value` chips plus the parts
-   * that are prose (Chinese parentheticals in this build). Chips stay visible;
-   * prose is folded into a Raw block so the English UI never prints host Chinese.
-   * @param {unknown} text
-   * @returns {{ chips: Array<{ key: string, value: string }>, raw: string }}
+   * Technical details disclosure. Collapsed until the viewer asks for it; the
+   * health.summary probe runs once on first open (never on page mount) and the
+   * in-flight request is aborted on unmount.
    */
-  function splitEvidence(text) {
-    const source = String(text === null || text === undefined ? '' : text)
-    const hidden = []
-    const visible = source.replace(/[（(]([^）)]*)[）)]/g, (match) => {
-      hidden.push(match.trim())
-      return ' '
-    })
-    const chips = []
-    for (const token of visible.split(/\s+/)) {
-      if (token.length === 0) continue
-      if (ACC.l10n.hasCjk(token)) {
-        hidden.push(token)
-        continue
-      }
-      const equals = token.indexOf('=')
-      if (equals > 0) chips.push({ key: token.slice(0, equals), value: token.slice(equals + 1) })
-      else chips.push({ key: '', value: token })
-    }
-    const raw = hidden.length > 0 ? source : ''
-    return { chips, raw }
-  }
-
-  /** Evidence chips for one check row, with the host's prose kept in a Raw fold. */
-  function EvidenceCell(props) {
+  function TechDetails(props) {
     const { t } = props
-    const parsed = splitEvidence(props.text)
+    const [open, setOpen] = ACC.useState(false)
+    const [state, setState] = ACC.useState({ status: 'idle' })
+    const controllerRef = ACC.useRef(null)
+    const load = ACC.useCallback(() => {
+      const previous = controllerRef.current
+      if (previous) previous.abort()
+      const controller = new AbortController()
+      controllerRef.current = controller
+      setState({ status: 'loading' })
+      ACC.api('health.summary', {}, { signal: controller.signal }).then(
+        (data) => {
+          if (controller.signal.aborted) return
+          setState({ status: 'ready', data })
+        },
+        (error) => {
+          if (controller.signal.aborted || (error && error.name === 'AbortError')) return
+          setState({ status: 'error', error })
+        },
+      )
+    }, [])
+    ACC.useEffect(() => {
+      if (!open || state.status !== 'idle') return undefined
+      load()
+      return undefined
+    }, [open, state.status])
+    ACC.useEffect(() => () => {
+      const controller = controllerRef.current
+      if (controller) controller.abort()
+    }, [])
     return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 } },
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', minWidth: 0 } },
-        parsed.chips.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.evidenceEmpty')) : null,
-        parsed.chips.map((chip, index) =>
-          h(
-            C.Tip,
-            { key: `${chip.key}-${index}`, label: chip.key.length > 0 ? `${chip.key}=${chip.value}` : chip.value },
-            h(
-            'span',
-            {
-              className: 'acc-mono',
-              style: {
-                display: 'inline-flex',
-                alignItems: 'baseline',
-                gap: '3px',
-                padding: '0 5px',
-                border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
-                borderRadius: '999px',
-                fontSize: '11px',
-                lineHeight: '16px',
-                maxWidth: '100%',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              },
-            },
-            chip.key.length > 0 ? h('span', { style: { color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, `${chip.key}=`) : null,
-            h('span', null, chip.value),
-          ),
-          ),
-        ),
-        props.children,
-      ),
-      ACC.l10n.raw(t('diagnostics.rawEvidence'), parsed.raw),
-    )
-  }
-
-  /** @param {{ label: string, value: number, tone: string, note?: string, onFilter: Function, active: boolean }} props */
-  function SummaryTile(props) {
-    const color =
-      props.tone === 'danger' ? 'var(--dsw-alias-state-error-primary, #ec1313)'
-        : props.tone === 'warn' ? 'var(--dsw-alias-state-warn-primary, #f59e0b)'
-          : props.tone === 'success' ? 'var(--dsw-alias-state-success-primary, #22c55e)'
-            : 'var(--dsw-alias-label-secondary, #61666b)'
-    return h(
-      'button',
+      C.Disclosure,
       {
-        type: 'button',
-        className: 'acc-card acc-stat',
-        onClick: props.onFilter,
-        'aria-pressed': props.active,
-        title: props.active ? props.titleOn : props.titleOff,
-        style: props.active ? { borderColor: 'var(--dsw-alias-border-selected, var(--dsw-alias-state-business-primary, #4176e6))' } : undefined,
+        open,
+        label: t('diagnostics.techDetails'),
+        hint: t('diagnostics.techHint'),
+        onToggle: () => setOpen(!open),
       },
-      h('span', { className: 'acc-stat-label' }, props.label),
-      h('span', { className: 'acc-stat-value', style: { color } }, String(props.value)),
-      props.note ? h('span', { className: 'acc-stat-reason', style: { color: 'var(--dsw-alias-label-secondary, #61666b)' } }, props.note) : null,
+      h(TechDetailsBody, { t, state, onRetry: load }),
     )
   }
 
@@ -242,7 +444,9 @@
     return h(
       C.Modal,
       { title: `${t('diagnostics.exportTitle')} · ${exported.filename}`, onClose, footer: null },
-      h('div', { style: STACK_STYLE },
+      h(
+        'div',
+        { style: STACK_STYLE },
         h(C.Notice, { tone: 'info' }, t('diagnostics.exportRedactionNote')),
         h(C.Code, { text: clip(exported.text, 60000) }),
         h(
@@ -267,6 +471,43 @@
           h('span', { className: 'acc-muted', 'aria-live': 'polite' }, copied === 'failed' ? t('diagnostics.copyFailed') : ''),
           h('span', { className: 'acc-grow' }),
           h(C.Btn, { tone: 'ghost', onClick: onClose }, t('common.close')),
+        ),
+      ),
+    )
+  }
+
+  /** Format chooser that opens from the single "Export report" button. */
+  function ExportPicker(props) {
+    const { t, exporting, onExport, onClose } = props
+    return h(
+      C.Modal,
+      {
+        title: t('diagnostics.exportTitle'),
+        onClose,
+        footer: h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+          h(C.Btn, { tone: 'ghost', onClick: onClose }, t('common.cancel')),
+        ),
+      },
+      h(
+        'div',
+        { style: STACK_STYLE },
+        h(C.Notice, { tone: 'info' }, t('diagnostics.exportRedactionNote')),
+        h('div', { style: { fontSize: '12px' } }, t('diagnostics.exportChoose')),
+        h(
+          'div',
+          { className: 'acc-row' },
+          h(
+            C.Btn,
+            { tone: 'primary', disabled: exporting !== null, onClick: () => onExport('md') },
+            exporting === 'md' ? t('diagnostics.exporting') : t('diagnostics.exportMd'),
+          ),
+          h(
+            C.Btn,
+            { disabled: exporting !== null, onClick: () => onExport('json') },
+            exporting === 'json' ? t('diagnostics.exporting') : t('diagnostics.exportJson'),
+          ),
         ),
       ),
     )
@@ -309,31 +550,37 @@
             value: props.question,
             placeholder: t('diagnostics.promptQuestionHint'),
             onChange: (event) => props.onQuestion(event.target.value),
-            style: { flex: '1 1 260px', minWidth: 0, padding: '4px 8px', borderRadius: 'var(--dsw-radius-sm, 8px)', border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))', background: 'transparent', color: 'inherit', font: 'inherit' },
+            style: {
+              flex: '1 1 260px',
+              minWidth: 0,
+              padding: '4px 8px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
+              background: 'transparent',
+              color: 'inherit',
+              font: 'inherit',
+            },
           }),
           h(C.Btn, { disabled: props.busy, onClick: props.onRegenerate }, props.busy ? t('diagnostics.promptGenerating') : t('diagnostics.promptRegenerate')),
         ),
-        h(
-          'textarea',
-          {
-            value: draft,
-            onChange: (event) => setDraft(event.target.value),
-            spellCheck: 'false',
-            rows: 14,
-            'aria-label': t('diagnostics.promptTitle'),
-            style: {
-              width: '100%',
-              boxSizing: 'border-box',
-              resize: 'vertical',
-              padding: '10px 12px',
-              borderRadius: 'var(--dsw-radius-sm, 8px)',
-              border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-              background: 'var(--dsw-alias-bg-layer-2, transparent)',
-              color: 'inherit',
-              font: '12px/1.55 var(--ds-font-family-code, ui-monospace, monospace)',
-            },
+        h('textarea', {
+          value: draft,
+          onChange: (event) => setDraft(event.target.value),
+          spellCheck: 'false',
+          rows: 14,
+          'aria-label': t('diagnostics.promptTitle'),
+          style: {
+            width: '100%',
+            boxSizing: 'border-box',
+            resize: 'vertical',
+            padding: '10px 12px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
+            background: 'var(--dsw-alias-bg-layer-2, transparent)',
+            color: 'inherit',
+            font: '12px/1.55 var(--ds-font-family-code, ui-monospace, monospace)',
           },
-        ),
+        }),
         h(
           'div',
           { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
@@ -344,229 +591,107 @@
     )
   }
 
-  /** @param {{ report: any, t: Function, statusFilter: string, onStatus: Function, openGroups: any, toggleGroup: Function, onFix: Function, fixing: string | null, expanded: Function }} props */
-  function DiagnosticsBody(props) {
+  /** Result of a safe fix: status summary plus before → after evidence excerpts. */
+  function FixReportNotice(props) {
     const { report, t } = props
-    const summary = report.summary || { ok: 0, warn: 0, error: 0, unknown: 0, total: 0, groups: [] }
-    const items = Array.isArray(report.items) ? report.items : []
-    const capabilityItem = items.find((item) => item.id === 'capabilities.summary')
-    const capabilities = capabilityItem && capabilityItem.details && Array.isArray(capabilityItem.details.capabilities)
-      ? capabilityItem.details.capabilities
-      : null
-    const visibleItems = props.statusFilter === '' ? items : items.filter((item) => item.status === props.statusFilter)
-    const groupOrder = []
-    const grouped = new Map()
-    for (const item of items) {
-      if (!grouped.has(item.group)) {
-        grouped.set(item.group, { group: item.group, total: 0, ok: 0, warn: 0, error: 0, unknown: 0, items: [] })
-        groupOrder.push(item.group)
-      }
-      const bucket = grouped.get(item.group)
-      bucket.total += 1
-      bucket[item.status] = (bucket[item.status] || 0) + 1
-      if (props.statusFilter === '' || item.status === props.statusFilter) bucket.items.push(item)
-    }
-    const sections = groupOrder
-      .map((group) => grouped.get(group))
-      .filter((bucket) => bucket.items.length > 0)
+    const before = isRecord(report.before) ? report.before : {}
+    const after = isRecord(report.after) ? report.after : {}
+    const note = report.fixed === true
+      ? t('diagnostics.fixApplied')
+      : report.action === 'none'
+        ? t('diagnostics.fixUnchanged')
+        : t('diagnostics.fixNoChange')
+    return h(
+      C.Notice,
+      { tone: report.fixed === true ? 'success' : 'warn' },
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+        h('div', null, `${t('diagnostics.fixDone')}: ${t(`diagnostics.check.${report.id}`)}`),
+        h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, note),
+        h(
+          'div',
+          { className: 'acc-grid-2' },
+          h(
+            'div',
+            null,
+            h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.before')),
+            h(StatusBadge, { status: before.status, t }),
+            h('div', { className: 'acc-mono', style: { fontSize: '11px', wordBreak: 'break-word' } }, clip(before.evidence, 200)),
+          ),
+          h(
+            'div',
+            null,
+            h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.after')),
+            h(StatusBadge, { status: after.status, t }),
+            h('div', { className: 'acc-mono', style: { fontSize: '11px', wordBreak: 'break-word' } }, clip(after.evidence, 200)),
+          ),
+        ),
+        report.recheckedAt
+          ? h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, `${t('diagnostics.rechecked')}: ${ACC.l10n.dateTime(report.recheckedAt, t)}`)
+          : null,
+      ),
+    )
+  }
 
+  /** @param {any} report @param {any[]} items */
+  function statusCounts(report, items) {
+    const counts = { ok: 0, warn: 0, error: 0, unknown: 0 }
+    if (items.length > 0) {
+      for (const item of items) {
+        const status = item && item.status
+        if (typeof status === 'string' && typeof counts[status] === 'number') counts[status] += 1
+      }
+      return counts
+    }
+    const summary = isRecord(report.summary) ? report.summary : {}
+    for (const status of STATUSES) {
+      if (typeof summary[status] === 'number' && Number.isFinite(summary[status])) counts[status] = summary[status]
+    }
+    return counts
+  }
+
+  /** @param {{ report: any, items: any[], t: Function, onFix: Function, fixing: string | null }} props */
+  function DiagnosticsBody(props) {
+    const { report, items, t } = props
+    const summary = isRecord(report.summary) ? report.summary : {}
+    const counts = statusCounts(report, items)
+    const total = typeof summary.total === 'number' && Number.isFinite(summary.total) ? summary.total : items.length
+    const problems = items
+      .filter((item) => item && (item.status === 'error' || item.status === 'warn'))
+      .sort((left, right) => (SEVERITY_RANK[left.status] ?? 9) - (SEVERITY_RANK[right.status] ?? 9))
+    const normal = items.filter((item) => item && (item.status === 'ok' || item.status === 'unknown'))
     return h(
       'div',
-      { style: PAGE_STYLE },
-      h(
-        'div',
-        { className: 'acc-stat-grid', role: 'group', 'aria-label': t('diagnostics.filterStatus') },
-        h(SummaryTile, {
-          label: t('diagnostics.summary.error'), value: summary.error, tone: 'danger',
-          onFilter: () => props.onStatus(props.statusFilter === 'error' ? '' : 'error'),
-          active: props.statusFilter === 'error',
-          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.error') }),
-        }),
-        h(SummaryTile, {
-          label: t('diagnostics.summary.warn'), value: summary.warn, tone: 'warn',
-          onFilter: () => props.onStatus(props.statusFilter === 'warn' ? '' : 'warn'),
-          active: props.statusFilter === 'warn',
-          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.warn') }),
-        }),
-        h(SummaryTile, {
-          label: t('diagnostics.summary.unknown'), value: summary.unknown, tone: 'neutral',
-          onFilter: () => props.onStatus(props.statusFilter === 'unknown' ? '' : 'unknown'),
-          active: props.statusFilter === 'unknown',
-          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.unknown') }),
-        }),
-        h(SummaryTile, {
-          label: t('diagnostics.summary.ok'), value: summary.ok, tone: 'success',
-          note: t('diagnostics.summary.total', { total: summary.total }),
-          onFilter: () => props.onStatus(props.statusFilter === 'ok' ? '' : 'ok'),
-          active: props.statusFilter === 'ok',
-          titleOn: t('diagnostics.filterClear'), titleOff: t('diagnostics.filterOnly', { status: t('diagnostics.status.ok') }),
-        }),
-      ),
-      h(
-        'div',
-        { className: 'acc-row', style: { justifyContent: 'space-between' } },
-        h(
-          'div',
-          { className: 'acc-row' },
-          h('span', { className: 'acc-muted' }, props.statusFilter === '' ? t('diagnostics.filterAllActive') : t('diagnostics.filterActive', { status: t(`diagnostics.status.${props.statusFilter}`), count: visibleItems.length })),
-          props.statusFilter === '' ? null : h(C.Btn, { tone: 'ghost', onClick: () => props.onStatus('') }, t('diagnostics.filterClear')),
-        ),
-        h(
-          'div',
-          { className: 'acc-row' },
-          h(C.Btn, { tone: 'ghost', onClick: () => props.expanded(true) }, t('diagnostics.expandAll')),
-          h(C.Btn, { tone: 'ghost', onClick: () => props.expanded(false) }, t('diagnostics.collapseAll')),
-        ),
-      ),
-      h(
-        C.Notice,
-        { tone: summary.error > 0 ? 'danger' : summary.warn > 0 ? 'warn' : 'success' },
-        summary.worst === null
-          ? t('diagnostics.noneWorst')
-          : h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
-              h('div', null, h('strong', null, `${t('diagnostics.worst')}: ${t(`diagnostics.check.${summary.worst.id}`)}`), ` (${t(`diagnostics.status.${summary.worst.status}`)})`),
-              h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, t(`diagnostics.impact.${summary.worst.id}`)),
-              h(EvidenceCell, { text: summary.worst.evidence, t }),
-            ),
-      ),
-      report.note
-        ? h(
-            C.Notice,
-            { tone: 'info' },
-            ACC.l10n.host('diagnostics.noteBudgetUnknown', report.note),
-            ACC.l10n.raw(t('diagnostics.rawEvidence'), report.note),
-          )
-        : null,
-      sections.length === 0
-        ? h(C.Empty, {
-            title: t('diagnostics.noMatch'),
-            hint: t('diagnostics.noMatchHint'),
-            action: h(C.Btn, { onClick: () => props.onStatus('') }, t('diagnostics.filterClear')),
-          })
-        : sections.map((bucket) =>
-            h(
-              GroupSection,
-              {
-                key: bucket.group,
-                title: t(`diagnostics.group.${bucket.group}`),
-                counts: bucket,
-                open: props.openGroups[bucket.group] !== false,
-                onToggle: () => props.toggleGroup(bucket.group),
-              },
-              h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column' } },
-                bucket.items.map((row) =>
-                  h(
-                    'div',
-                    {
-                      key: row.id,
-                      style: {
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '3px',
-                        padding: '8px 2px',
-                        borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
-                      },
-                    },
-                    h(
-                      'div',
-                      { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
-                      h('strong', { style: { fontSize: '12px' } }, t(`diagnostics.check.${row.id}`)),
-                      h(StatusBadge, { status: row.status, t }),
-                      h('span', { className: 'acc-grow' }),
-                      row.fixable === true
-                        ? h(
-                            C.Btn,
-                            {
-                              tone: row.status === 'error' ? 'danger' : 'default',
-                              disabled: props.fixing !== null && props.fixing !== undefined,
-                              onClick: () => props.onFix(row.id),
-                              title: t('diagnostics.fixConfirm'),
-                              'aria-label': `${t('diagnostics.fix')}: ${t(`diagnostics.check.${row.id}`)}`,
-                            },
-                            props.fixing === row.id ? t('diagnostics.fixing') : t('diagnostics.fix'),
-                          )
-                        : h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.notFixable')),
-                    ),
-                    h(
-                      'div',
-                      { style: { display: 'flex', alignItems: 'flex-start', gap: '4px', minWidth: 0 } },
-                      h('span', { className: 'acc-mono', style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #61666b)', flex: '0 0 auto' } }, `#${row.id}`),
-                      h(EvidenceCell, { text: row.evidence, t }),
-                      h(CopyButton, {
-                        text: `${row.id}\t${row.status}\t${String(row.evidence || '')}`,
-                        t,
-                        title: t('diagnostics.copyEvidence'),
-                        ariaLabel: t('diagnostics.copyEvidenceFor', { id: row.id }),
-                      }),
-                    ),
-                    h(
-                      'div',
-                      { className: 'acc-muted', style: { fontSize: '11px', lineHeight: '1.5' } },
-                      h('div', null, `${t('diagnostics.impact')}: ${t(`diagnostics.impact.${row.id}`)}`),
-                      h('div', null, `${t('diagnostics.action')}: ${t(`diagnostics.action.${row.id}`)}`),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      capabilities === null
+      { style: STACK_STYLE },
+      report.note ? h(C.Notice, { tone: 'info' }, t('diagnostics.noteBudgetUnknown')) : null,
+      problems.length === 0
         ? null
         : h(
-            C.Card,
-            { title: t('diagnostics.capabilities') },
-            h(C.Table, {
-              columns: [
-                {
-                  key: 'name',
-                  label: t('diagnostics.capabilityName'),
-                  render: (row) =>
-                    h(
-                      'div',
-                      { style: { display: 'flex', flexDirection: 'column', gap: '1px' } },
-                      h('span', { className: 'acc-mono' }, row.name),
-                      h(
-                        'span',
-                        { className: 'acc-muted acc-mono', style: { fontSize: '11px', wordBreak: 'break-word' } },
-                        Array.isArray(row.methods) ? row.methods.join(', ') || '—' : '—',
-                      ),
-                      row.detail ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, ACC.l10n.host('diagnostics.capabilityDetailGeneric', row.detail)) : null,
-                      row.detail ? ACC.l10n.raw(t('diagnostics.rawEvidence'), String(row.detail)) : null,
-                    ),
-                },
-                {
-                  key: 'present',
-                  label: t('diagnostics.status'),
-                  render: (row) => h(C.Badge, { tone: row.present ? 'success' : 'warn' }, row.present ? t('diagnostics.capabilityPresent') : t('diagnostics.capabilityMissing')),
-                },
-              ],
-              rows: capabilities,
-              rowKey: 'name',
-            }),
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+            problems.map((row) => h(ProblemCard, { key: row.id, row, t, onFix: props.onFix, fixing: props.fixing })),
           ),
+      h(AllChecks, { items: normal, total, counts, t }),
+      h(TechDetails, { t }),
     )
   }
 
   /** @param {{ t: Function }} props */
   function DiagnosticsPage(props) {
     const { t } = props
-    // The explicit Run button must not reuse a cached pass.
+    // The explicit Recheck button must not reuse a cached pass.
     const forceRun = ACC.useRef(false)
     const state = ACC.useAsync((context) => {
       const refresh = forceRun.current
       forceRun.current = false
       return ACC.api('diagnostics.run', refresh ? { refresh: true } : {}, context)
     }, [])
-    const [statusFilter, setStatusFilter] = ACC.useState('')
-    const [closedGroups, setClosedGroups] = ACC.useState({})
     const [fixTarget, setFixTarget] = ACC.useState(null)
     const [fixing, setFixing] = ACC.useState(null)
     const [fixReport, setFixReport] = ACC.useState(null)
     const [fixError, setFixError] = ACC.useState(null)
+    const [exportOpen, setExportOpen] = ACC.useState(false)
     const [exporting, setExporting] = ACC.useState(null)
     const [exported, setExported] = ACC.useState(null)
     const [exportError, setExportError] = ACC.useState(null)
@@ -613,8 +738,10 @@
         const result = await ACC.api('diagnostics.export', { format })
         const text = format === 'md' ? result.text : JSON.stringify(result.document, null, 2)
         setExported({ format, filename: result.filename, text })
+        setExportOpen(false)
       } catch (error) {
         setExportError(error)
+        setExportOpen(false)
       } finally {
         setExporting(null)
       }
@@ -623,10 +750,22 @@
     if (state.status === 'loading') return h(C.Loading, { label: t('diagnostics.running') })
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
 
-    const report = state.data || {}
-    const filter = statusFilter
-    const openGroups = {}
-    for (const key of Object.keys(closedGroups)) openGroups[key] = !closedGroups[key]
+    const report = isRecord(state.data) ? state.data : {}
+    const items = Array.isArray(report.items) ? report.items : []
+    const counts = statusCounts(report, items)
+    const issueCount = counts.error + counts.warn
+    const conclusionTone = counts.error > 0 ? 'danger' : counts.warn > 0 ? 'warn' : 'success'
+    const conclusionText =
+      issueCount === 0
+        ? t('diagnostics.conclusionOk')
+        : t('diagnostics.conclusionIssues', { count: issueCount, errors: counts.error, warns: counts.warn })
+    const generatedText = report.generatedAt
+      ? `${t('diagnostics.generatedAt')}: ${ACC.l10n.dateTime(report.generatedAt, t)}${report.cached === true ? ` · ${t('diagnostics.cached')}` : ''}`
+      : t('diagnostics.fresh')
+    const rerun = () => {
+      forceRun.current = true
+      state.reload()
+    }
     const fixTitle = fixTarget === null ? '' : t(`diagnostics.check.${fixTarget}`)
 
     return h(
@@ -634,41 +773,38 @@
       { style: PAGE_STYLE },
       h(
         C.Card,
-        {
-          title: t('diagnostics.title'),
-          subtitle: t('diagnostics.subtitle'),
-          actions: [
-            h(C.Btn, { key: 'run', tone: 'primary', onClick: () => { forceRun.current = true; state.reload() } }, t('diagnostics.run')),
-            h(C.Btn, { key: 'prompt', disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
-            h(C.Btn, { key: 'md', disabled: exporting !== null, onClick: () => runExport('md') }, exporting === 'md' ? t('diagnostics.exporting') : t('diagnostics.exportMd')),
-            h(C.Btn, { key: 'json', disabled: exporting !== null, onClick: () => runExport('json') }, exporting === 'json' ? t('diagnostics.exporting') : t('diagnostics.exportJson')),
-          ],
-        },
+        null,
         h(
           'div',
-          { className: 'acc-row', style: { justifyContent: 'space-between' } },
-          h('span', { className: 'acc-muted' }, `${t('diagnostics.generatedAt')}: ${report.generatedAt ? ACC.l10n.dateTime(report.generatedAt, t) : '—'}`),
-          h('span', { className: 'acc-muted' }, report.cached === true ? t('diagnostics.cached') : t('diagnostics.fresh')),
+          { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '8px 12px' } },
+          h(
+            'div',
+            { className: 'acc-row', style: { gap: '8px' } },
+            h(C.Badge, { tone: conclusionTone }, conclusionText),
+            h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, generatedText),
+          ),
+          h(
+            C.Toolbar,
+            null,
+            h(C.Btn, { tone: 'primary', onClick: rerun }, t('diagnostics.run')),
+            h(C.Btn, { disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
+            h(
+              C.Btn,
+              {
+                disabled: exporting !== null,
+                onClick: () => {
+                  setExportError(null)
+                  setExportOpen(true)
+                },
+              },
+              t('diagnostics.exportReport'),
+            ),
+          ),
         ),
       ),
       exportError ? h(C.ErrorBox, { error: exportError, label: t('diagnostics.exportFailed') }) : null,
       fixError ? h(C.ErrorBox, { error: fixError, label: t('diagnostics.fixFailed') }) : null,
-      fixReport
-        ? h(
-            C.Notice,
-            { tone: fixReport.fixed ? 'success' : 'warn' },
-            h('div', null, `${t('diagnostics.fixDone')}: ${t(`diagnostics.check.${fixReport.id}`)}`),
-            h('div', { className: 'acc-muted', style: { fontSize: '11px' } }, ACC.l10n.map(fixReport.fixed ? 'diagnostics.fixApplied' : 'diagnostics.fixNoChange')),
-            ACC.l10n.raw(t('diagnostics.rawEvidence'), `${String(fixReport.action || '')}\n${String(fixReport.detail || '')}`),
-            h(
-              'div',
-              { className: 'acc-grid-2', style: { marginTop: '6px' } },
-              h('div', null, h('div', { className: 'acc-muted' }, `${t('diagnostics.before')} · ${fixReport.before.status}`), h('div', { className: 'acc-mono' }, clip(fixReport.before.evidence, 200))),
-              h('div', null, h('div', { className: 'acc-muted' }, `${t('diagnostics.after')} · ${fixReport.after.status}`), h('div', { className: 'acc-mono' }, clip(fixReport.after.evidence, 200))),
-            ),
-            fixReport.recheckedAt ? h('div', { className: 'acc-muted' }, `${t('diagnostics.rechecked')}: ${ACC.l10n.dateTime(fixReport.recheckedAt, t)}`) : null,
-          )
-        : null,
+      fixReport ? h(FixReportNotice, { report: fixReport, t }) : null,
       promptError ? h(C.ErrorBox, { error: promptError, label: t('diagnostics.promptFailed') }) : null,
       prompt === null
         ? null
@@ -681,32 +817,21 @@
             onRegenerate: () => buildPrompt(promptQuestion),
             onClose: () => setPrompt(null),
           }),
-      state.data && state.data.items && state.data.items.length === 0
+      items.length === 0
         ? h(C.Empty, {
             title: t('diagnostics.empty'),
             hint: t('diagnostics.emptyHint'),
-            action: h(C.Btn, { tone: 'primary', onClick: state.reload }, t('diagnostics.run')),
+            action: h(C.Btn, { tone: 'primary', onClick: rerun }, t('diagnostics.run')),
           })
         : h(DiagnosticsBody, {
             report,
+            items,
             t,
-            statusFilter: filter,
-            onStatus: setStatusFilter,
-            openGroups,
-            toggleGroup: (group) => setClosedGroups((previous) => ({ ...previous, [group]: !previous[group] })),
-            expanded: (open) => {
-              if (open) {
-                setClosedGroups({})
-                return
-              }
-              const next = {}
-              for (const bucket of report.summary && Array.isArray(report.summary.groups) ? report.summary.groups : []) next[bucket.group] = true
-              setClosedGroups(next)
-            },
             onFix: (id) => setFixTarget(id),
             fixing,
           }),
       exported ? h(ExportDialog, { t, exported, onClose: () => setExported(null) }) : null,
+      exportOpen ? h(ExportPicker, { t, exporting, onExport: runExport, onClose: () => setExportOpen(false) }) : null,
       fixTarget === null
         ? null
         : h(
@@ -731,8 +856,8 @@
   ACC.registerPage({
     id: 'diagnostics',
     titleKey: 'nav.diagnostics',
+    descriptionKey: 'nav.desc.diagnostics',
     order: 70,
-    group: 'maintain',
     render: (props) => h(DiagnosticsPage, props),
   })
 })()

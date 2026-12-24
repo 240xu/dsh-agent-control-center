@@ -138,9 +138,12 @@ async function loadClient(answers) {
   vm.runInContext('globalThis.__ACC = ACC', context)
   const ACC = context.__ACC
   assert.ok(ACC !== undefined, 'kernel.js must create ACC')
-  const original = { addI18n: ACC.addI18n, t: ACC.t }
+  const original = { addI18n: ACC.addI18n, t: ACC.t, registerPage: ACC.registerPage }
   ACC.addI18n = (dictionary) => original.addI18n.call(ACC, dictionary)
-  ACC.registerPage = (page) => pages.set(page.id, page)
+  ACC.registerPage = (page) => {
+    pages.set(page.id, page)
+    original.registerPage.call(ACC, page)
+  }
 
   // The page loads through ACC.api; answer every RPC from the test's table.
   ACC.api = async (name) => {
@@ -173,7 +176,7 @@ async function loadClient(answers) {
  * `apply` makes. This is the only way a test can see `settings.section` and
  * `settings.section.icon` — they are registered through `ctx.slots`, not data.
  */
-async function loadApp() {
+async function loadApp(answers = {}) {
   const react = makeReact()
   const files = [path.join(SRC, 'kernel.js')]
   for (const dir of ['i18n', 'pages']) {
@@ -184,22 +187,33 @@ async function loadApp() {
   files.push(path.join(SRC, 'app.js'))
   const parts = []
   for (const file of files) parts.push((await readFile(file, 'utf8')).trimEnd())
+  // Expose ACC for assertions without changing production behaviour.
+  parts[parts.length - 1] = parts[parts.length - 1].replace(
+    "return { inject: ['slots', 'locale'], apply }",
+    "return { inject: ['slots', 'locale'], apply, __acc: ACC }",
+  )
   // Every source is a plain script sharing one closure; the trailing `;` keeps
   // two adjacent IIFEs from parsing as one call expression.
   const factory = new Function(
     'React', 'h', 'require', 'window', 'document', 'localStorage', 'console',
     `${parts.join('\n;\n')}\n`,
   )
+  let acc
+  const translate = (key, params) => {
+    const dict = acc?.i18n?.zh ?? {}
+    const value = dict[key] ?? key
+    return String(value).replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (params !== undefined && name in params ? String(params[name]) : whole))
+  }
   const document = {
     baseURI: 'http://127.0.0.1/',
     createElement: () => ({ setAttribute() {}, textContent: '', remove() {} }),
     head: { appendChild() {} },
   }
-  const exported = factory(react.React, react.h, () => undefined, {}, document, {}, console)
+  const exported = factory(react.React, react.h, () => undefined, {}, document, { getItem: () => null, setItem: () => {} }, console)
   const slots = []
   const ctx = {
     locale: {
-      bind: () => (key, params) => String(key),
+      bind: () => translate,
       register: () => () => {},
     },
     effect: (fn) => { fn() },
@@ -209,7 +223,13 @@ async function loadApp() {
     },
   }
   exported.apply(ctx)
-  return { slots, react }
+  acc = exported.__acc
+  acc.api = async (name) => {
+    const answer = answers[name]
+    if (answer === undefined) throw new Error(`unexpected API call: ${name}`)
+    return typeof answer === 'function' ? answer() : answer
+  }
+  return { slots, react, ACC: acc, translate, answers }
 }
 
 /**
@@ -250,10 +270,10 @@ test('usage page: a day with no data shows dashes, not zeros', async () => {
   assert.match(text, /输入 —/, `an empty day must not claim four measured zeros, got: ${text.slice(0, 300)}`)
 })
 
-test('usage page: the detection panel and the limit setting survive an unavailable quota', async () => {
-  // When no provider is configured the page used to drop the detection summary,
-  // the limit setting and the sign-in entry — the three things that explain the
-  // state and offer a way out.
+test('usage page: quota and log-limit details live in Advanced when no quota is configured', async () => {
+  // An unconfigured quota no longer occupies a card on the first screen: the
+  // explanation, detection summary and log-limit setting are one disclosure
+  // away in Advanced.
   const client = await loadClient({})
   const page = client.pages.get('usage')
   const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
@@ -274,9 +294,11 @@ test('usage page: the detection panel and the limit setting survive an unavailab
   }
   client.answers['quota.opendesign.status'] = { signedIn: false }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
-  assert.match(text, /没有配置额度提供方/, 'the reason must be printed')
-  assert.match(text, /自动发现/, 'the detection summary must stay visible')
+  // With no usable quota source, cells 13/14/15 are the trend, records and
+  // advanced disclosure flags; open Advanced.
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 15: true })
+  assert.match(text, /订阅额度未配置/, 'the reason must be printed in Advanced')
+  assert.match(text, /日志上限/, 'the limit setting must stay reachable')
 })
 
 test('usage page: the account action sits next to the plan badge, not in a second block', async () => {
@@ -300,9 +322,10 @@ test('usage page: the account action sits next to the plan badge, not in a secon
   }
   client.answers['quota.opendesign.status'] = { signedIn: true }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  // With a usable quota card, cell 13 is its details-disclosure flag.
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 13: true })
   assert.match(text, /OpenDesigngo/, 'the plan badge stays on the provider row')
-  assert.match(text, /go退出/, `the sign-out action belongs on that row, got: ${text.slice(0, 400)}`)
+  assert.match(text, /退出/, `the sign-out action lives in the quota details, got: ${text.slice(0, 500)}`)
   assert.doesNotMatch(text, /OpenDesign 账户/, 'no second account block repeating the same state')
 })
 
@@ -322,8 +345,8 @@ test('usage page: the oversized-log notice names the setting that fixes it', asy
   client.answers['quota.opendesign.status'] = { signedIn: false }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
   const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
-  assert.match(text, /数据分析/, 'the notice must name where the setting lives')
-  assert.match(text, /统计范围/, 'and the setting it names')
+  assert.match(text, /高级/, 'the notice must name where the setting lives')
+  assert.match(text, /日志上限/, 'and the setting it names')
 })
 
 test('usage page: the records table renders one row per call', async () => {
@@ -351,10 +374,10 @@ test('usage page: the records table renders one row per call', async () => {
     currency: 'USD',
     currencies: ['USD'],
   }
-  // Cell 3 is `openAnalysis`: the records card lives inside the analysis
-  // disclosure, which is collapsed until the user opens it.
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 3: true })
-  assert.match(text, /用量记录/, 'the records card must appear in the analysis section')
+  // Without a usable quota card, cell 14 is the records disclosure flag: the
+  // records table is collapsed and loaded lazily until the user opens it.
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 14: true })
+  assert.match(text, /用量记录/, 'the records card must appear in the records section')
   assert.match(text, /deepseek · m/, 'a row names its route')
   assert.match(text, /$0.0012|0.0012/, 'a row shows its cost')
 })
@@ -376,7 +399,7 @@ test('usage page: a host that predates usage.records renders no broken card', as
   // The host answers an unknown method with a not_found ApiError; the page must
   // treat that as "this card does not exist yet", not as a failure.
   client.answers['usage.records'] = () => { throw Object.assign(new Error('未知方法：usage.records'), { code: 'not_found' }) }
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 3: true })
+  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 14: true })
   // "没有用量记录" is the chart's own empty text, so the card is identified by its
   // subtitle rather than by the word alone.
   assert.doesNotMatch(text, /次模型调用/, 'no card when the host cannot answer')
@@ -461,7 +484,68 @@ test('design: the temperature card registers in the official Models page footer'
   const { slots } = await loadApp()
   const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer' && slot.descriptor.id === 'acc-temperature')
   assert.ok(footer !== undefined, 'settings.models.footer registration is missing')
-  assert.equal(footer.descriptor.label(), 'temp.title')
+  assert.equal(footer.descriptor.label(), '温度')
   const rendered = footer.component({})
   assert.equal(typeof rendered, 'object')
+})
+
+test('console: three pages in a single navigation row, usage stays its own section', async () => {
+  const app = await loadApp({
+    'overview.summary': {
+      usageToday: { available: true, calls: 2, totalTokens: 1234, enabled: true, pending: false },
+      diagnostics: { available: true, error: 0, warn: 0 },
+      agents: { available: true, issues: { error: 0, warn: 0 } },
+      environment: {},
+      modules: [],
+    },
+  })
+  const ids = app.ACC.consolePages().map((page) => page.id)
+  assert.deepEqual(ids, ['overview', 'agents', 'diagnostics'], 'only the three front pages are in the console')
+  const sections = app.slots.filter((slot) => slot.descriptor.name === 'settings.section')
+  assert.deepEqual(sections.map((slot) => slot.descriptor.id).sort(), ['agent-control-center', 'agent-control-usage'], 'two first-level settings sections remain')
+  const consoleSlot = sections.find((slot) => slot.descriptor.id === 'agent-control-center')
+  const text = await renderToText(consoleSlot.component, { t: app.translate }, app.react.store)
+  assert.match(text, /总览/)
+  assert.match(text, /AGENTS\.md/)
+  assert.match(text, /诊断/)
+  assert.match(text, /运行正常/)
+  assert.doesNotMatch(text, /工具管理|Agent 信息|远程访问|健康检查|指令预览|工作区打包|模板中心/)
+  assert.doesNotMatch(text, /使用统计/, 'usage is not duplicated inside the console navigation')
+})
+
+test('overview: only the calm status, today line and shortcuts are on the first screen', async () => {
+  const client = await loadClient({})
+  client.answers['overview.summary'] = {
+    pluginVersion: '0.0.0-test',
+    environment: { dshVersion: '9.9.9', node: 'v24', platform: 'linux/x64', profile: 'web' },
+    modules: [{ id: 'overview', state: 'FULL' }, { id: 'agents', state: 'FULL' }, { id: 'diagnostics', state: 'FULL' }],
+    usageToday: { available: true, enabled: true, pending: false, calls: 7, totalTokens: 4321 },
+    diagnostics: { available: true, error: 0, warn: 0 },
+    agents: { available: true, issues: { error: 0, warn: 0 } },
+  }
+  const page = client.pages.get('overview')
+  const text = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(text, /运行正常/)
+  assert.match(text, /调用 7 次/)
+  assert.match(text, /编辑 AGENTS\.md/)
+  assert.match(text, /查看诊断/)
+  assert.match(text, /技术详情/)
+  assert.doesNotMatch(text, /宿主原始|个接口|工作目录|数据目录|FULL ×/)
+})
+
+test('overview: real problems replace the calm line and point at the owning page', async () => {
+  const client = await loadClient({})
+  client.answers['overview.summary'] = {
+    pluginVersion: '0.0.0-test',
+    environment: {},
+    modules: [],
+    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
+    diagnostics: { available: true, error: 1, warn: 2 },
+    agents: { available: true, issues: { error: 0, warn: 3 } },
+  }
+  const page = client.pages.get('overview')
+  const text = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(text, /诊断：1 个错误、2 个警告/)
+  assert.match(text, /指令文件：0 个错误、3 个警告/)
+  assert.doesNotMatch(text, /运行正常/)
 })

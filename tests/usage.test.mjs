@@ -591,6 +591,10 @@ test('usage: the client page keeps the required accessibility and switch hooks',
   const page = await readFile(path.join(root, 'src/client/pages/usage.js'), 'utf8')
   assert.ok(page.includes('ACC.registerPage('), 'page must register itself')
   assert.ok(page.includes("id: 'usage'"), 'page id must be usage')
+  assert.ok(page.includes('C.Disclosure'), 'collapsed sections must use the shared Disclosure component')
+  assert.ok(page.includes('C.Card'), 'the headline must be one shared Card')
+  assert.ok(page.includes("'usage.byModel'"), 'the model table loads on demand')
+  assert.ok(page.includes("'usage.records'"), 'the records table loads on demand')
   // Toggle is a real switch for assistive tech.
   assert.ok(page.includes("role: 'switch'"), 'toggle needs role=switch')
   assert.ok(page.includes("'aria-checked'"), 'toggle needs aria-checked')
@@ -611,12 +615,28 @@ test('usage: the client page keeps the required accessibility and switch hooks',
   // The host content column scrolls; the page must not take over height/overflow.
   assert.ok(page.includes("padding: '8px 0'"), 'page root supplies its own padding only')
   assert.ok(!page.includes("overflow: 'auto'"), 'page root must not own scrolling')
+  // The raw host reason and the old "unknown" badge are gone from the main copy.
+  assert.ok(!page.includes("t('usage.unknownTag')"), 'no legacy unknown badge')
+  assert.ok(!page.includes('sinceReason'), 'raw host reason must not be rendered directly')
+  assert.ok(!page.includes('provider.detail'), 'raw provider failure text must not be rendered directly')
+  // Errors keep their retry affordance.
+  assert.ok(page.includes('onRetry:'), 'errors must expose a retry action')
   // No transport of its own: data goes through the kernel API helper only.
   assert.ok(!page.includes('require('), 'page must not require host packages')
   assert.ok(!page.includes('fetch('), 'page must not fetch directly')
 
   const i18n = await readFile(path.join(root, 'src/client/i18n/usage.js'), 'utf8')
-  for (const key of ['usage.title', 'usage.caliberTotal', 'usage.caliberBilledInput', 'usage.empty', 'usage.failed', 'usage.since']) {
+  for (const key of [
+    'nav.usage',
+    'usage.summaryTitle',
+    'usage.statCost',
+    'usage.trendModelsTitle',
+    'usage.recordsTitle',
+    'usage.advancedTitle',
+    'usage.quotaTitle',
+    'usage.chipTitle',
+    'usage.failed',
+  ]) {
     assert.ok(i18n.includes(`'${key}'`), `missing i18n key ${key}`)
   }
   const built = await readFile(path.join(root, 'client.js'), 'utf8').catch(() => '')
@@ -1092,6 +1112,45 @@ test('usage: usage.today reports only today with cost and peak state', async (t)
   // Same answer within the TTL: one ledger read, no recompute.
   const again = await env.module.methods['usage.today']({})
   assert.equal(again.cost, answer.cost)
+})
+
+test('usage: overview selected day carries the same cost figures as usage.today', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: {
+      deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+      relay: { 'unpriced-model': { inputTokens: 500, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+
+  const overview = await env.module.methods['usage.overview']({})
+  const todayView = await env.module.methods['usage.today']({})
+  assert.equal(overview.day.cost, 1.5)
+  assert.equal(overview.day.cost, todayView.cost, 'the page card and the sidebar chip must agree')
+  assert.equal(overview.day.currency, 'USD')
+  assert.equal(overview.day.currency, todayView.currency)
+  assert.deepEqual(overview.day.currencies, ['USD'])
+  assert.equal(overview.day.priced, true)
+  assert.equal(overview.day.priced, todayView.priced)
+  assert.equal(overview.day.unpricedCount, 1)
+  assert.equal(overview.day.unpricedCount, todayView.unpricedCount)
+
+  // Without any price list the selected day reports no amount, never a fake zero.
+  const home2 = await makeTempHome(t)
+  const unpriced = buildUsage({ home: home2, config: { usageBuiltinPrices: false }, services: {} })
+  await unpriced.module.init()
+  await writeFile(unpriced.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: { deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } } },
+  }))}\n`)
+  const noPrices = await unpriced.module.methods['usage.overview']({})
+  assert.equal(noPrices.day.cost, null)
+  assert.equal(noPrices.day.currency, null)
+  assert.deepEqual(noPrices.day.currencies, [])
+  assert.equal(noPrices.day.priced, false)
+  assert.equal(noPrices.day.unpricedCount, 1)
 })
 
 test('usage: a restart keeps attribution through the route the ledger remembers', async (t) => {

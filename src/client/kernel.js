@@ -102,6 +102,7 @@ ACC.registerPage = function registerPage(definition) {
     descriptionKey: definition.descriptionKey,
     icon: typeof definition.icon === 'string' ? definition.icon : undefined,
     order: typeof definition.order === 'number' ? definition.order : 100,
+    inConsole: definition.inConsole !== false,
     render: definition.render,
   })
 }

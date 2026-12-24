@@ -104,25 +104,34 @@ for (const relative of REQUIRED) {
 }
 
 const MODULES = [
+  // Modules with a client page: host module + page + i18n + test must exist.
   ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
-  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/tools.js', 'src/client/i18n/tools.js', 'tests/tools.test.mjs'],
   ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
-  ['meta', 'lib/modules/e-meta.js', 'src/client/pages/meta.js', 'src/client/i18n/meta.js', 'tests/meta.test.mjs'],
-  ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
-  ['templates', 'lib/modules/g-templates.js', 'src/client/pages/templates.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
-  ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
-  ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/instruction.js', 'src/client/i18n/instruction.js', 'tests/instruction.test.mjs'],
-  ['workspace', 'lib/modules/k-workspace.js', 'src/client/pages/workspace.js', 'src/client/i18n/workspace.js', 'tests/workspace.test.mjs'],
-  ['health', 'lib/modules/l-health.js', 'src/client/pages/health.js', 'src/client/i18n/health.js', 'tests/health-check.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
-  ['remote', 'lib/modules/n-remote.js', 'src/client/pages/remote.js', 'src/client/i18n/remote.js', 'tests/remote.test.mjs'],
+  ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
+  ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
+  // Backend-only modules: the API stays, the client page was removed from the UI.
+  ['tools', 'lib/modules/b-tools.js', null, null, 'tests/tools.test.mjs'],
+  ['sessions', 'lib/modules/c-sessions.js', null, null, 'tests/sessions.test.mjs'],
+  ['meta', 'lib/modules/e-meta.js', null, null, 'tests/meta.test.mjs'],
+  ['templates', 'lib/modules/g-templates.js', null, 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
+  ['instruction', 'lib/modules/j-instruction.js', null, null, 'tests/instruction.test.mjs'],
+  ['workspace', 'lib/modules/k-workspace.js', null, null, 'tests/workspace.test.mjs'],
+  ['health', 'lib/modules/l-health.js', null, null, 'tests/health-check.test.mjs'],
+  ['remote', 'lib/modules/n-remote.js', null, null, 'tests/remote.test.mjs'],
+  ['temperature', 'lib/modules/o-temperature.js', null, null, 'tests/temperature.test.mjs'],
 ]
 
 const present = []
 for (const [id, host, page, i18n, test] of MODULES) {
-  const files = { host: await exists(host), page: await exists(page), i18n: await exists(i18n), test: await exists(test) }
+  const files = {
+    host: await exists(host),
+    page: page === null ? true : await exists(page),
+    i18n: i18n === null ? true : await exists(i18n),
+    test: await exists(test),
+  }
   const done = files.host && files.page && files.i18n && files.test
-  present.push({ id, ...files, done })
+  present.push({ id, ...files, hasPage: page !== null, done })
   if (!done) notes.push(`module ${id}: ${Object.entries(files).filter(([, value]) => !value).map(([key]) => key).join(', ')} incomplete`)
 }
 
@@ -131,10 +140,10 @@ for (const [id, host, page, i18n, test] of MODULES) {
 // panel, so this gate turns it into a build failure.
 {
   const sources = [
-    ...MODULES.map(([, , page]) => page),
+    ...MODULES.map(([, , page]) => page).filter((page) => page !== null),
     'src/client/app.js',
   ]
-  const i18nFiles = ['src/client/i18n/common.js', ...MODULES.map(([, , , i18n]) => i18n)]
+  const i18nFiles = ['src/client/i18n/common.js', ...MODULES.map(([, , , i18n]) => i18n).filter((file) => file !== null)]
   const known = new Set()
   // Per-locale dictionaries: a key present in only one language renders as its
   // raw name for the other audience, which no amount of "exists somewhere"
@@ -227,7 +236,7 @@ if (await exists('package.json')) {
 }
 
 await checkPageComponents()
-process.stdout.write(`modules: ${present.map((entry) => `${entry.id}:${entry.done ? 'ready' : 'incomplete'}`).join(' ')}\n`)
+process.stdout.write(`modules: ${present.map((entry) => `${entry.id}:${entry.done ? (entry.hasPage ? 'ready' : 'api') : 'incomplete'}`).join(' ')}\n`)
 for (const note of notes) process.stdout.write(`note: ${note}\n`)
 await checkDesignRules()
 

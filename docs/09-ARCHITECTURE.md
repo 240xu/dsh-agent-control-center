@@ -13,8 +13,8 @@
 
 | 组成 | 位置 | 作用 |
 |---|---|---|
-| Host 半区 | `index.js` + `lib/**` | 九个模块的 HTTP 通道、能力探测、存储、路径围栏、诊断与修复 |
-| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置页里的一个一级分区 + 九个二级页面，无第三方运行时依赖 |
+| Host 半区 | `index.js` + `lib/**` | 十四个模块的 HTTP 通道、能力探测、存储、路径围栏、诊断与修复 |
+| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置里的控制台一级分区（总览 / AGENTS.md / 诊断）+ 使用统计一级分区 + 模型页温度小条，无第三方运行时依赖 |
 | 配置 | `cordis.patch.yml` 的 row `config` | 开关、存储根、备份数、台账保留期、回放窗口 |
 | 包元数据 | `package.json` | `dsh.bundle.patch`、`dsh.client.platform=web`、兼容区间、`exports` |
 
@@ -26,14 +26,14 @@
 DSH Web GUI (browser)
 ├── Settings dialog
 │   └── settings.section  id=agent-control-center  order=200     ← client.js
-│       └── 12 pages (client-side secondary navigation)
+│       └── 3 console pages: overview / agents / diagnostics (one navigation row)
 └── HTTP (same origin)
     └── /__agent-control-center/health  GET
     └── /__agent-control-center/api     POST  {method, params}
         └── index.js apply(ctx)
             ├── lib/core/http.js      围栏 / 信封 / 体积上限 / 状态码
             ├── lib/core/registry.js  方法白名单 + 模块状态 + dispatch
-            └── lib/modules/a..i.js   九个模块
+            └── lib/modules/a..o.js   十四个模块
                 ├── ctx.get('<service>')  ← 宿主服务（按需读取，缺失降级）
                 └── lib/core/store.js     ← 插件自有存储（原子写 / 锁 / 审计）
 ```
@@ -42,31 +42,35 @@ DSH Web GUI (browser)
 
 ### 2.1 入口 `index.js`
 
-- 导出：`name`、`VERSION`（`0.6.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
+- 导出：`name`、`VERSION`（`0.38.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
 - `inject = []` 是硬约束：**任何宿主服务缺失都不阻止插件激活**，只让对应模块降级为 PARTIAL/BLOCKED。
 - 启动序列（`apply`）：
   1. `normalizeConfig(rawConfig)`：未知字段/类型错误/越界 → **加载期直接抛错**（fail loud，不做静默兜底）；
   2. `createCore({ctx, config, log})`：建存储、路径围栏、能力表；
-  3. `registry.begin(MODULE_MANIFEST)`：按清单动态 `import()` 九个模块并逐个初始化；
+  3. `registry.begin(MODULE_MANIFEST)`：按清单动态 `import()` 十四个模块并逐个初始化；
   4. 异步 boot：`storage.ensureLayout()` → 写一条 `startup` 审计 → `whenReady()`；
   5. `ctx.inject(['webServer'], …)`：挂载前缀路由（`routeCtx.effect` 返回 disposer，插件卸载即撤销）。
      若 `webServer` 不存在：记一条 warn，HTTP 通道不建，页面保持 BLOCKED。
 - 模块清单（`MODULE_MANIFEST`，顺序即加载顺序）：
 
-| 模块 | 文件 | id | order | `requires` | 主要方法前缀 |
-|---|---|---|---|---|---|
-| A 指令文件 | `lib/modules/a-agents.js` | `agents` | 20 | `fs` | `agents.*` |
-| B 工具 | `lib/modules/b-tools.js` | `tools` | 20 | `tools`, `sessionQuery` | `tools.*` |
-| C 会话 | `lib/modules/c-sessions.js` | `sessions` | 30 | `sessionQuery` | `sessions.*` |
-| D 用量 | `lib/modules/d-usage.js` | `usage` | 50 | — | `usage.*` |
-| E Agent 信息 | `lib/modules/e-meta.js` | `meta` | 50 | `agents`, `agentPresets` | `meta.*` |
-| F 诊断 | `lib/modules/f-diagnostics.js` | `diagnostics` | 70 | — | `diagnostics.*` |
-| G 模板 | `lib/modules/g-templates.js` | `templates` | 80 | — | `templates.*` |
-| H 总览 | `lib/modules/h-overview.js` | `overview` | 10 | — | `overview.*` |
+| 模块 | 文件 | id | UI | 主要方法前缀 |
+|---|---|---|---|---|
+| A 指令文件 | `lib/modules/a-agents.js` | `agents` | AGENTS.md | `agents.*` |
+| B 工具 | `lib/modules/b-tools.js` | `tools` | 无（API 保留） | `tools.*` |
+| C 会话 | `lib/modules/c-sessions.js` | `sessions` | 无（API 保留） | `sessions.*` |
+| D 用量 | `lib/modules/d-usage.js` | `usage` | 使用统计（一级分区） | `usage.*` |
+| E Agent 信息 | `lib/modules/e-meta.js` | `meta` | 无（API 保留） | `meta.*` |
+| F 诊断 | `lib/modules/f-diagnostics.js` | `diagnostics` | 诊断 | `diagnostics.*` |
+| G 模板 | `lib/modules/g-templates.js` | `templates` | AGENTS.md 模板弹窗 | `templates.*` |
+| H 总览 | `lib/modules/h-overview.js` | `overview` | 总览 | `overview.*` |
+| J 指令预览 | `lib/modules/j-instruction.js` | `instruction` | 无（API 保留） | `instruction.*` |
+| K 工作区 | `lib/modules/k-workspace.js` | `workspace` | 无（API 保留） | `workspace.*` |
+| L 健康 | `lib/modules/l-health.js` | `health` | 诊断「技术详情」 | `health.*` |
+| M 额度 | `lib/modules/m-quota.js` | `quota` | 使用统计 | `quota.*`、`usage.limits.*` |
+| N 远程 | `lib/modules/n-remote.js` | `remote` | 无（API 保留） | `remote.*` |
+| O 温度 | `lib/modules/o-temperature.js` | `temperature` | 模型页温度小条 | `temperature.*` |
 
-> 客户端页面顺序按**页面注册的 order** 排序（kernel 的 `ACC.pagesSorted()`：`order` 升序，同 order 按 id），
-> 与 Host 模块 order 相互独立：实际导航为 Overview → AGENTS.md → Tools → Sessions → Usage → Agent info →
-> Diagnostics → Templates → Restart & Resume。
+> 客户端控制台页面按注册顺序排列为 **Overview → AGENTS.md → Diagnostics**；`设置 → 使用统计` 是独立一级分区（其页面带 `inConsole: false`，不再出现在控制台导航），`设置 → 模型` 底部是 `settings.models.footer` 温度小条。工具、Agent 信息、模板中心、指令预览、工作区、健康检查、远程访问的页面已从客户端移除，后端方法保留供 API 调用。
 
 ### 2.2 核心设施 `lib/core/`
 
@@ -171,9 +175,9 @@ DSH Web GUI (browser)
   样式（`<style data-plugin="dsh-agent-control-center">`，只用宿主 `--dsw-alias-*` token）、
   设置分区（`ctx.slots.register({ name: 'settings.section', id: 'agent-control-center', order: 200, label })`）。
   `label` 从 `ctx.locale.bind(NS)` 取得，语言切换时刷新。
-- **页面**：每个 `pages/<id>.js` 只调 `ACC.registerPage({ id, titleKey, order, render })`；
-  外壳 `app.js` 负责二级导航（宽屏左侧栏 / 中宽顶栏 / 窄屏下拉）与三态、表格、卡片、按钮、徽标、弹窗等共享组件。
-  九个页面全部通过 `ACC.api()` 取数，不直接 `fetch` 其它地址。
+- **页面**：当前客户端只有 `pages/{overview,agents,diagnostics,usage}.js` 四个文件，每个都调 `ACC.registerPage({ id, titleKey, order, render })`；
+  外壳 `app.js` 负责一行页面导航（`acc-tabs`）、共享状态/卡片/按钮/徽标/弹窗组件，以及两个设置一级分区：`agent-control-center`（总览 / AGENTS.md / 诊断）与 `agent-control-usage`（使用统计）。
+  四个页面全部通过 `ACC.api()` 取数，不直接 `fetch` 其它地址；工具、Agent 信息、模板中心、指令预览、工作区、健康检查、远程访问的页面已从客户端移除，后端方法保留。
 - **数据访问**：`ACC.api(method, params, {signal})` 使用**文档相对 URL**（`new URL('__agent-control-center/api', document.baseURI)`；
   宿主带 `<base href="./">`，绝对路径在子路径部署会 404），保留 `credentials: 'same-origin'`。
   页面必须实现 loading / error（可重试，显示 code+message）/ empty（给下一步动作）三态；卸载时清理定时器与
@@ -249,7 +253,7 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
    方法名必须 `<id>.<action>`，并提供一个 `<id>.summary` 供总览/诊断聚合（`docs/04-MODULE-AUTHORING.md` 的契约要求）。
 2. 在 `index.js` 的 `MODULE_MANIFEST` 追加一条 `{ id, load: () => import('./lib/modules/<letter>-<id>.js') }`。
 3. 客户端：新建 `src/client/pages/<id>.js`（`ACC.registerPage`）与 `src/client/i18n/<id>.js`（zh/en 同 key 集合）。
-4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id 与 Host/页面/i18n/测试四个文件路径。
+4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id、Host 文件、测试路径；有 UI 的模块再填 page 与 i18n（后端-only 模块填 `null`）。
 5. 文档：若页面面向用户，更新 README 能力表与 `docs/07-GUIDE.md`。
 6. 门禁：`node scripts/build-client.mjs && node --test && node scripts/verify.mjs`。
 

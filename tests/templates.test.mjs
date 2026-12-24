@@ -471,9 +471,11 @@ test('templates: mutations require authentication', async (t) => {
   )
 })
 
-test('templates: the client pages render through ACC.api only', async () => {
+test('templates: the remaining client pages render through ACC.api only', async () => {
+  // The template picker now lives in the AGENTS.md page as a modal; the
+  // standalone Templates page was removed from the UI. Backend methods remain.
   const root = path.resolve(import.meta.dirname, '..', 'src', 'client')
-  for (const page of ['diagnostics.js', 'templates.js']) {
+  for (const page of ['diagnostics.js', 'agents.js']) {
     const source = await readFile(path.join(root, 'pages', page), 'utf8')
     assert.match(source, /ACC\.registerPage\(/)
     assert.match(source, /ACC\.api\(/)
@@ -481,12 +483,14 @@ test('templates: the client pages render through ACC.api only', async () => {
     assert.equal(/\brequire\s*\(/.test(source), false, `${page} must not require host packages`)
     assert.equal(/document\.body/.test(source), false)
   }
-  const templates = await readFile(path.join(root, 'pages', 'templates.js'), 'utf8')
-  assert.match(templates, /C\.Modal/)
-  assert.match(templates, /C\.Code/)
+  const agents = await readFile(path.join(root, 'pages', 'agents.js'), 'utf8')
+  assert.match(agents, /C\.Modal/)
+  assert.match(agents, /C\.Code/)
+  assert.match(agents, /templates\.list/)
   const diagnostics = await readFile(path.join(root, 'pages', 'diagnostics.js'), 'utf8')
   assert.match(diagnostics, /C\.Notice/)
   assert.match(diagnostics, /C\.Badge/)
+  assert.equal(await readFile(path.join(root, 'pages', 'templates.js'), 'utf8').then(() => true, () => false), false, 'the standalone templates page is gone')
 })
 
 test('templates: apply writes through the real AGENTS.md save pipeline (integration)', async (t) => {

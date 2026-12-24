@@ -99,148 +99,15 @@ body, .acc-root {
 /* Plugin identity as a breadcrumb eyebrow; the page name owns the H2. */
 .acc-eyebrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; color: var(--acc-fg-faint); font: 500 11px/16px var(--acc-font); letter-spacing: .04em; }
 .acc-eyebrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-eyebrow .acc-version { height: 16px; padding: 0 5px; font-size: 10px; }
 .acc-title { margin: 0; color: var(--acc-fg); font: 500 20px/28px var(--acc-font); letter-spacing: -.01em; }
 .acc-subtitle { margin: 4px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 60ch; }
-.acc-header-meta { display: flex; align-items: center; gap: 8px; flex: none; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
 .acc-version { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid var(--acc-card-stroke); border-radius: 999px; background: var(--acc-card); color: var(--acc-fg-faint); font: 500 11px/1 var(--acc-font); letter-spacing: .02em; }
 .acc-header .acc-btn-ghost { height: 24px; padding: 0 8px; font-size: 12px; color: var(--acc-fg-weak); }
 .acc-header .acc-btn-ghost .acc-icon { width: 14px; height: 14px; }
 
-/* ---- layout ------------------------------------------------------------- */
-.acc-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.acc-body-narrow { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.acc-root[data-acc-layout="wide"] .acc-body { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px; align-items: start; }
-
-/* ---- navigation: rail (wide) ------------------------------------------- */
-.acc-nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.acc-root[data-acc-layout="wide"] .acc-nav {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  max-height: min(560px, calc(100vh - 200px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 2px 4px 2px 0;
-}
-/* Section label above each rail group: 11px uppercase micro-heading. The rail
- * is 176px, so a long English label truncates instead of wrapping; the full
- * text stays in the DOM (accessible name) and in the title attribute. */
-.acc-nav-group {
-  padding: 8px 8px 2px;
-  color: var(--acc-fg-faint);
-  font: 500 11px/16px var(--acc-font);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.acc-nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  min-width: 0;
-  padding: 6px 8px 6px 10px;
-  border: 0;
-  border-radius: var(--acc-radius-sm);
-  background: transparent;
-  color: var(--acc-fg-weak);
-  font: 500 13px/20px var(--acc-font);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease);
-}
-.acc-nav-item:hover { background: var(--acc-hover); color: var(--acc-fg); }
-.acc-nav-item:active { background: var(--acc-active); }
-.acc-nav-item.is-active { background: color-mix(in srgb, var(--acc-accent) 9%, transparent); color: var(--acc-accent-text); font-weight: 500; }
-.acc-root[data-acc-layout="wide"] .acc-nav-item.is-active::before { content: ''; position: absolute; inset-block: 7px; inset-inline-start: 0; width: 2px; border-radius: 2px; background: var(--acc-accent); }
-.acc-nav-icon { flex: none; color: var(--acc-fg-faint); transition: color var(--acc-fast) var(--acc-ease); }
-.acc-nav-item:hover .acc-nav-icon { color: var(--acc-fg-weak); }
-.acc-nav-item.is-active .acc-nav-icon { color: var(--acc-accent-text); }
-.acc-nav-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Module health is a short TEXT pill (WCAG 1.4.1: never colour alone): the
- * state name is visible, the detail string is the tooltip, the tint/ink pair
- * is the measured badge pairing. Geometry only here — the tint, border and ink
- * come from the shared badge tones so the nav cannot drift from them. */
-.acc-nav .acc-nav-state {
-  flex: none;
-  min-width: 0;
-  max-width: 84px;
-  height: 16px;
-  padding: 0 5px;
-  gap: 0;
-  font: 500 10px/16px var(--acc-font);
-  letter-spacing: .02em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ---- navigation: wrapped bar (mid) ------------------------------------- */
-.acc-nav-horizontal {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border: .5px solid var(--acc-card-stroke);
-  border-radius: var(--acc-radius);
-  background: var(--acc-card);
-}
-.acc-nav-horizontal .acc-nav-item { width: auto; min-height: 28px; padding: 3px 9px; font: 500 12px/18px var(--acc-font); }
-.acc-nav-horizontal .acc-nav-item.is-active { font-weight: 500; }
-.acc-nav-horizontal .acc-nav-icon { width: 14px; height: 14px; }
-.acc-nav-horizontal .acc-nav-label { flex: 0 1 auto; }
-.acc-nav-horizontal .acc-nav-state { position: static; margin-inline-start: 2px; max-width: 72px; }
-/* Mid width: the group is a tab row above the page row. Tabs are a segmented
- * control; the page row still wraps if a group holds many pages. */
-.acc-nav-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.acc-nav-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border: .5px solid var(--acc-card-stroke);
-  border-radius: var(--acc-radius);
-  background: var(--acc-hover);
-}
-.acc-nav-tab {
-  min-width: 0;
-  min-height: 26px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--acc-radius-sm);
-  background: transparent;
-  color: var(--acc-fg-weak);
-  font: 500 12px/18px var(--acc-font);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.acc-nav-tab:hover { background: var(--acc-hover); color: var(--acc-fg); }
-.acc-nav-tab.is-active { background: var(--acc-card); color: var(--acc-fg); font-weight: 500; box-shadow: 0 0 0 .5px var(--acc-card-stroke); }
-/* A hairline marks the group boundary in the wrapped bar; the rail uses its
- * label and the narrow select its optgroup, so this appears mid-only. */
-.acc-nav-sep {
-  flex: none;
-  align-self: center;
-  width: 2px;
-  height: 8px;
-  margin: 0 4px;
-  border-radius: 1px;
-  background: var(--acc-border);
-}
-
-/* ---- navigation: dropdown (narrow) ------------------------------------- */
-.acc-narrowbar { position: relative; display: flex; align-items: center; min-width: 0; }
-.acc-narrowbar-icon { position: absolute; inset-inline-start: 10px; color: var(--acc-fg-faint); pointer-events: none; }
-.acc-narrowbar .acc-select { width: 100%; padding-inline-start: 32px; }
+/* ---- single-row page navigation ---------------------------------------- */
+.acc-console { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.acc-nav-simple { align-self: flex-start; max-width: 100%; }
 
 /* ---- content ------------------------------------------------------------ */
 .acc-content { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -590,7 +457,6 @@ body, .acc-root {
 [data-acc-layout="narrow"] .acc-card-heading { flex-basis: 100%; }
 [data-acc-layout="narrow"] .acc-card-actions { width: 100%; justify-content: flex-start; margin-inline-start: 0; }
 @media (max-width: 520px) {
-  .acc-header-meta { width: 100%; }
   .acc-stat-value { font-size: 18px; line-height: 26px; }
   .acc-kv-row { grid-template-columns: minmax(84px, 38%) minmax(0, 1fr); }
   .acc-modal-head, .acc-modal-body, .acc-modal-footer { padding-inline: 12px; }
@@ -603,115 +469,22 @@ body, .acc-root {
 
 const ACC_PAGE_STORAGE_KEY = 'dsh-acc:page'
 
-/** Page id → icon name for hosts that registered pages without `icon`. */
-const ACC_PAGE_ICONS = {
-  overview: 'overview',
-  agents: 'agents',
-  tools: 'tools',
-  meta: 'meta',
-  usage: 'usage',
-  diagnostics: 'diagnostics',
-  templates: 'templates',
-  remote: 'remote',
-  workspace: 'package',
-}
-
 /** Fallback one-line descriptions when a page registers no `descriptionKey`. */
 const ACC_PAGE_DESCRIPTIONS = {
   overview: 'nav.desc.overview',
   agents: 'nav.desc.agents',
-  tools: 'nav.desc.tools',
-  sessions: 'nav.desc.sessions',
-  meta: 'nav.desc.meta',
-  usage: 'nav.desc.usage',
   diagnostics: 'nav.desc.diagnostics',
-  templates: 'nav.desc.templates',
-}
-
-/** Module state → shared i18n key for the visible navigation pill. */
-const ACC_STATE_KEYS = {
-  FULL: 'common.stateFull',
-  PARTIAL: 'common.statePartial',
-  ALTERNATIVE: 'common.stateAlternative',
-  BLOCKED: 'common.stateBlocked',
-  DEFERRED: 'common.stateDeferred',
-  UNKNOWN: 'common.stateUnknown',
-}
-
-/** Rail needs room for a 176px column; below that the navigation becomes a bar. */
-const ACC_LAYOUT_RAIL_MIN = 640
-/** Below this the navigation becomes a dropdown. */
-const ACC_LAYOUT_BAR_MIN = 460
-
-/**
- * Fixed navigation group order, shared by the rail, the wrapped bar and the
- * narrow select. The landing page (Overview) lives in `insight`, so that group
- * leads and the active tab sits at the start of every surface.
- */
-const ACC_NAV_GROUPS = ['insight', 'edit', 'maintain']
-/**
- * Fallback split for pages that register no `group`: ≤20 edit, ≤60 insight,
- * everything later maintain. Explicit `group` always wins, so pages stay
- * correctly placed when their order changes to fit a different section.
- */
-const ACC_NAV_INSIGHT_MAX_ORDER = 60
-
-/** @param {{ id: string, icon?: string, state?: string }} page @returns {string} */
-function pageIcon(page) {
-  if (page && typeof page.icon === 'string' && ACC.icons[page.icon]) return page.icon
-  if (page && ACC_PAGE_ICONS[page.id]) return ACC_PAGE_ICONS[page.id]
-  return 'dot'
-}
-
-/** @param {string} state @returns {string} badge tone for a module state */
-function stateTone(state) {
-  if (state === 'FULL') return 'success'
-  if (state === 'PARTIAL' || state === 'ALTERNATIVE') return 'warn'
-  if (state === 'BLOCKED') return 'danger'
-  return 'neutral'
-}
-
-/** @param {number} width @returns {'wide' | 'mid' | 'narrow'} */
-function layoutForWidth(width) {
-  if (width >= ACC_LAYOUT_RAIL_MIN) return 'wide'
-  if (width >= ACC_LAYOUT_BAR_MIN) return 'mid'
-  return 'narrow'
+  usage: 'nav.desc.usage',
 }
 
 /**
- * Resolve one page's navigation group. An explicit `group` wins; otherwise
- * `order` keeps pages written before the groups existed in a sensible slot.
- * @param {{ group?: string, order?: number }} page
- * @returns {'edit' | 'insight' | 'maintain'}
- */
-function groupOf(page) {
-  if (page && ACC_NAV_GROUPS.includes(page.group)) return page.group
-  const order = page && typeof page.order === 'number' ? page.order : 100
-  if (order <= 20) return 'edit'
-  return order <= ACC_NAV_INSIGHT_MAX_ORDER ? 'insight' : 'maintain'
-}
-
-/**
- * Bucket already-sorted pages into the fixed group order. Empty groups are
- * dropped so a label never appears without pages under it.
- * @param {readonly object[]} pages
- * @returns {Array<{ id: 'edit' | 'insight' | 'maintain', pages: object[] }>}
- */
-function groupedPages(pages) {
-  const buckets = { edit: [], insight: [], maintain: [] }
-  for (const page of pages) buckets[groupOf(page)].push(page)
-  return ACC_NAV_GROUPS.filter((id) => buckets[id].length > 0).map((id) => ({ id, pages: buckets[id] }))
-}
-
-/**
- * The one settings page. Owns internal navigation only; each page owns its
- * data, loading/error/empty states and destructive confirmations.
+ * The one settings page. Owns the single-row page navigation only; each page
+ * owns its data, loading/error/empty states and confirmations.
  * @param {{ t: (key: string, values?: Record<string, string | number>) => string }} props
  */
 function AccSection(props) {
   const t = props.t
   const pages = ACC.consolePages()
-  const navGroups = groupedPages(pages)
   const rootRef = useRef(null)
   const [activeId, setActiveId] = useState(() => {
     try {
@@ -722,29 +495,9 @@ function AccSection(props) {
     }
     return pages.length > 0 ? pages[0].id : ''
   })
-  // The settings panel is ~560px wide even on a 1440px viewport, so the
-  // navigation mode follows the measured section width, not the viewport.
-  const [layout, setLayout] = useState(() => {
-    if (typeof window === 'undefined') return 'mid'
-    return window.innerWidth >= 720 ? 'mid' : 'narrow'
-  })
-
-  useEffect(() => {
-    const node = rootRef.current
-    if (!node) return undefined
-    const apply = (width) => setLayout(layoutForWidth(width))
-    apply(node.getBoundingClientRect().width)
-    if (typeof ResizeObserver !== 'function') return undefined
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0]
-      if (entry) apply(entry.contentRect.width)
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
 
   // Long ids/paths become hoverable: one observer for the whole section beats
-  // nine pages repeating title plumbing (modal content is outside this tree).
+  // each page repeating title plumbing (modal content is outside this tree).
   useEffect(() => ACC.annotateTruncation(rootRef.current), [])
 
   useEffect(() => {
@@ -760,149 +513,48 @@ function AccSection(props) {
     }
   }, [activeId, pages])
 
-  const health = ACC.useAsync((context) => ACC.health(context), [])
-  const moduleStates = useMemo(() => {
-    const out = {}
-    const modules = health.status === 'ready' && health.data && Array.isArray(health.data.modules) ? health.data.modules : []
-    for (const entry of modules) out[entry.id] = entry
-    return out
-  }, [health.status, health.data])
-
   const active = pages.find((page) => page.id === activeId) || pages[0]
-  const wide = layout === 'wide'
   const pageTitle = active ? t(active.titleKey) : t('nav.title')
   const pageDescription = active ? t(active.descriptionKey || ACC_PAGE_DESCRIPTIONS[active.id] || 'nav.description') : t('nav.description')
-
-  /** @param {object} page @returns {unknown} */
-  function renderNavItem(page) {
-    const isActive = page.id === activeId
-    const label = t(page.titleKey)
-    const moduleState = moduleStates[page.id]
-    const showState = moduleState !== undefined && moduleState.state !== 'FULL'
-    return h(
-      'button',
-      {
-        key: page.id,
-        type: 'button',
-        className: `acc-nav-item${isActive ? ' is-active' : ''}`,
-        'aria-current': isActive ? 'page' : undefined,
-        title: label,
-        onClick: () => setActiveId(page.id),
-      },
-      h(C.Icon, { name: pageIcon(page), className: 'acc-nav-icon' }),
-      h('span', { className: 'acc-nav-label' }, label),
-      showState
-        ? h(
-            'span',
-            {
-              className: `acc-nav-state acc-badge acc-badge-${stateTone(moduleState.state)}`,
-              title: String(moduleState.detail || moduleState.state),
-            },
-            t(ACC_STATE_KEYS[moduleState.state] || 'common.stateUnknown'),
-          )
-        : null,
-    )
-  }
-
   return h(
     'div',
-    { className: 'acc-root', 'data-acc-layout': layout, 'data-acc-page': active ? active.id : '', ref: rootRef },
+    { className: 'acc-root', 'data-acc-layout': 'standalone', 'data-acc-page': active ? active.id : '', ref: rootRef },
     h(
       'header',
       { className: 'acc-header' },
       h(
         'div',
         { className: 'acc-header-text' },
-        h(
-          'div',
-          { className: 'acc-eyebrow' },
-          h('span', { className: 'acc-eyebrow-name' }, t('nav.title')),
-          health.status === 'ready' && health.data
-            ? h('span', { className: 'acc-version', title: String(health.data.storageRoot || '') }, `v${health.data.version}`)
-            : null,
-        ),
+        h('div', { className: 'acc-eyebrow' }, h('span', { className: 'acc-eyebrow-name' }, t('nav.title'))),
         h('h2', { className: 'acc-title' }, pageTitle),
-        h('p', { className: 'acc-subtitle' }, pageDescription),
-      ),
-      h(
-        'div',
-        { className: 'acc-header-meta' },
-        health.status === 'error' ? h(C.Badge, { tone: 'danger', title: String(health.error && health.error.message) }, t('common.hostUnavailable')) : null,
-        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('nav.refreshStatusHint'), ariaLabel: t('nav.refreshStatus') }, t('nav.refreshStatus')),
+        pageDescription === '' ? null : h('p', { className: 'acc-subtitle' }, pageDescription),
       ),
     ),
     pages.length === 0
       ? h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') })
       : h(
           'div',
-          { className: wide ? 'acc-body' : 'acc-body acc-body-narrow' },
-          wide
-            ? h(
-                'nav',
-                { className: 'acc-nav', 'aria-label': t('nav.ariaLabel') },
-                navGroups.flatMap((group) => {
-                  const label = t(`nav.group.${group.id}`)
-                  return [
-                    h('div', { key: `group-${group.id}`, className: 'acc-nav-group', title: label }, label),
-                    ...group.pages.map(renderNavItem),
-                  ]
-                }),
+          { className: 'acc-console' },
+          h(
+            'nav',
+            { className: 'acc-tabs acc-nav-simple', 'aria-label': t('nav.ariaLabel') },
+            pages.map((page) => {
+              const isActive = page.id === activeId
+              const label = t(page.titleKey)
+              return h(
+                'button',
+                {
+                  key: page.id,
+                  type: 'button',
+                  'aria-current': isActive ? 'page' : undefined,
+                  className: `acc-tab${isActive ? ' is-active' : ''}`,
+                  title: label,
+                  onClick: () => setActiveId(page.id),
+                },
+                label,
               )
-            : layout === 'mid'
-              ? h(
-                  'div',
-                  { className: 'acc-nav-stack' },
-                  // Twelve pages in one wrapped bar read as a jumble at the
-                  // settings panel width, so the group becomes the first tier and
-                  // only its pages are shown below it.
-                  h(
-                    'nav',
-                    { className: 'acc-nav-tabs', role: 'tablist', 'aria-label': t('nav.groupAriaLabel') },
-                    navGroups.map((group) => {
-                      const label = t(`nav.group.${group.id}`)
-                      const selected = group.pages.some((page) => page.id === activeId)
-                      return h(
-                        'button',
-                        {
-                          key: `tab-${group.id}`,
-                          type: 'button',
-                          role: 'tab',
-                          'aria-selected': selected ? 'true' : 'false',
-                          className: `acc-nav-tab${selected ? ' is-active' : ''}`,
-                          title: label,
-                          onClick: () => setActiveId(group.pages[0].id),
-                        },
-                        label,
-                      )
-                    }),
-                  ),
-                  h(
-                    'nav',
-                    { className: 'acc-nav acc-nav-horizontal', 'aria-label': t('nav.ariaLabel') },
-                    (navGroups.find((group) => group.pages.some((page) => page.id === activeId)) || navGroups[0] || { pages: [] }).pages.map(renderNavItem),
-                  ),
-                )
-              : h(
-                  'div',
-                  { className: 'acc-narrowbar' },
-                  h(C.Icon, { name: pageIcon(active), className: 'acc-narrowbar-icon' }),
-                  h(
-                    'select',
-                    {
-                      className: 'acc-select',
-                      value: active ? active.id : '',
-                      'aria-label': t('nav.ariaLabel'),
-                      onChange: (event) => setActiveId(event.target.value),
-                    },
-                    navGroups.map((group) =>
-                      h(
-                        'optgroup',
-                        { key: `group-${group.id}`, label: t(`nav.group.${group.id}`) },
-                        group.pages.map((page) => h('option', { key: page.id, value: page.id }, t(page.titleKey))),
-                      ),
-                    ),
-                  ),
-                ),
+            }),
+          ),
           h(
             'div',
             { className: 'acc-content' },
@@ -1036,8 +688,6 @@ function DailyUsageChip(props) {
 function StandaloneSection(props) {
   const t = props.t
   const page = ACC.pages.find((entry) => entry.id === props.pageId)
-  const health = ACC.useAsync((context) => ACC.health(context), [])
-  const version = health.status === 'ready' && health.data ? String(health.data.version || '') : ''
   return h(
     'div',
     { className: 'acc-root', 'data-acc-layout': 'standalone', 'data-acc-page': props.pageId },
@@ -1047,25 +697,14 @@ function StandaloneSection(props) {
       h(
         'div',
         { className: 'acc-header-text' },
-        h(
-          'div',
-          { className: 'acc-eyebrow' },
-          h('span', { className: 'acc-eyebrow-name' }, t('nav.title')),
-          version === '' ? null : h('span', { className: 'acc-version' }, `v${version}`),
-        ),
+        h('div', { className: 'acc-eyebrow' }, h('span', { className: 'acc-eyebrow-name' }, t('nav.title'))),
         h('h2', { className: 'acc-title' }, t(props.titleKey)),
         h('p', { className: 'acc-subtitle' }, t(props.descriptionKey)),
-      ),
-      h(
-        'div',
-        { className: 'acc-header-meta' },
-        health.status === 'error' ? h(C.Badge, { tone: 'danger' }, t('common.hostUnavailable')) : null,
-        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: health.reload, title: t('nav.refreshStatusHint'), ariaLabel: t('nav.refreshStatus') }, t('nav.refreshStatus')),
       ),
     ),
     page === undefined
       ? h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') })
-      : h('div', { className: 'acc-body acc-body-narrow' }, page.render({ t })),
+      : h('div', { className: 'acc-content' }, h('div', { className: 'acc-content-inner' }, page.render({ t }))),
   )
 }
 
