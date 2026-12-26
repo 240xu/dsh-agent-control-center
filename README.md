@@ -52,11 +52,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.38.1
+dsh plugin --profile web add dsh-agent-control-center@0.38.2
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.38.1.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.38.1.tgz
+npm pack                       # → dsh-agent-control-center-0.38.2.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.38.2.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -68,7 +68,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.38.1","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.38.2","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade

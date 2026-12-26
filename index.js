@@ -18,7 +18,7 @@ import { installTimeContextOverride } from './lib/core/time-context.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.38.1'
+export const VERSION = '0.38.2'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 

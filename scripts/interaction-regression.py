@@ -32,7 +32,7 @@ def parse_args():
 
 args = parse_args()
 
-results, console, api_requests = [], [], []
+results, console, api_requests, bad_responses = [], [], [], []
 
 
 def rec(page, step, ok, detail=""):
@@ -119,6 +119,16 @@ with sync_playwright() as p:
                 pass
 
     page.on("request", on_request)
+
+    def on_response(response):
+        if response.status >= 400:
+            try:
+                body = response.text()[:160]
+            except Exception:
+                body = ""
+            bad_responses.append((response.status, response.url, body))
+
+    page.on("response", on_response)
     page.goto(f"{args.base}/?token={args.token}", wait_until="domcontentloaded", timeout=60000)
     end = time.time() + 60
     while time.time() < end:
@@ -331,13 +341,14 @@ with sync_playwright() as p:
         if records.count() > 0:
             records.click(timeout=5000)
             page.wait_for_timeout(1800)
-            rec("Usage", "records table loads", records.get_attribute("aria-expanded") == "true" and "Failed" not in text(page))
+            rec("Usage", "records table loads", records.get_attribute("aria-expanded") == "true" and "Failed" not in text(page) and "失败" not in text(page))
 
     safe("Usage", usage_page)
 
     page.screenshot(path=f"{args.out}/final.png")
     bad = [c for c in console if c is not None and c[0] in ("error", "pageerror")]
-    rec("global", "console errors", len(bad) == 0, json.dumps(bad[:3], ensure_ascii=False)[:240])
+    rec("global", "console errors", len(bad) == 0 and len(bad_responses) == 0,
+        json.dumps({"console": bad[:3], "responses": bad_responses[:3]}, ensure_ascii=False)[:300])
     failed = [r for r in results if not r["ok"]]
     print(f"RESULT {len(results) - len(failed)}/{len(results)} passed")
     open(f"{args.out}/results.json", "w").write(json.dumps(results, ensure_ascii=False, indent=1))

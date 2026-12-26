@@ -1534,3 +1534,27 @@ test('usage: the headline hit rate covers routes that report cache activity', as
   assert.equal(Math.round(overview.day.cache.hitRate * 1000) / 10, 99)
   assert.equal(overview.day.cache.excludedRoutes, 1)
 })
+
+test('usage.records: off-peak rows use the off-peak price without throwing', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const now = Date.now()
+  const events = [
+    routeEvent(1, 'deepseek', 'deepseek-flash', now - 60_000),
+    callEvent(2, now - 30_000, { inputTokens: 100, outputTokens: 10 }),
+  ]
+  const env = buildUsage({
+    home,
+    // Marking today as a holiday makes every event today off-peak regardless of
+    // the wall-clock hour, so the off-peak pricing branch is deterministic.
+    config: { usageBuiltinPrices: true, usagePeakHolidays: [today] },
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, title: 'demo', events } }) },
+  })
+  await env.module.init()
+  const answer = await env.module.methods['usage.records']({ days: 1, limit: 10 })
+  assert.equal(answer.available, true)
+  assert.equal(answer.records.length, 1)
+  assert.equal(answer.records[0].window, 'offPeak')
+  assert.equal(typeof answer.records[0].cost, 'number')
+  assert.ok(answer.records[0].cost > 0, 'off-peak cost must be priced')
+})

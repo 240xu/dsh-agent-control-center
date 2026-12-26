@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.38.2 — 2026-12-26
+
+**修复使用统计「用量记录」在谷时计价时返回 500 的问题。**
+
+- `lib/modules/d-usage.js` 补上 `offPeakPrice` 导入：当记录事件落在谷时且命中带谷时优惠的模型（例如内置 DeepSeek 官方价）时，`usage.records` 不再抛 `ReferenceError: offPeakPrice is not defined`，记录表按谷时价正常显示成本。
+- 新增 `usage.records` 谷时记录计价的回归测试；交互回归脚本记录 HTTP 4xx/5xx 响应，避免页面未显式展示的服务端 500 被漏掉。
+
 ## 0.38.1 — 2026-12-25
 
 **修复 0.38.0 审查发现的正确性与体验问题，并补齐门禁与回归测试。**
