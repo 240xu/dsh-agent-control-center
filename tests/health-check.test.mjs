@@ -500,6 +500,8 @@ test('health.summary: concurrent fold reports counts and the worst section', asy
     redactionVerified: true,
   })
   assert.deepEqual(summary.sections, { count: 3, conflicts: 1 })
+  assert.equal(summary.drift.checked, true)
+  assert.equal(summary.drift.count, 0)
   assert.equal(summary.compat.level, 'degraded')
   assert.equal(summary.compat.readOnly, true)
   // The shared settings section is the only remaining warning: plugin composition
@@ -757,4 +759,11 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   assert.equal(fenceAnswer.probes[0].hostLayer.verdict, 'unknown')
   assert.equal(fenceAnswer.probes[0].pluginLayer.accepted, true)
   assert.ok(fenceAnswer.notes.some((note) => note.includes('插件未提供宿主层探测')))
+})
+
+test('health.summary: drift is marked unchecked when pluginManager is unavailable', async (t) => {
+  const { module } = await setup(t, {})
+  const summary = await module.methods['health.summary']()
+  assert.equal(summary.drift.checked, false)
+  assert.equal(summary.drift.count, null)
 })

@@ -69,18 +69,35 @@
   /** Download helper with URL cleanup on unmount (no leaked revoke timers). */
   function useDownload() {
     const timers = ACC.useRef([])
+    const urls = ACC.useRef(new Set())
     ACC.useEffect(() => () => {
       for (const timer of timers.current) clearTimeout(timer)
       timers.current = []
+      for (const url of urls.current) {
+        try {
+          URL.revokeObjectURL(url)
+        } catch {
+          // the URL service may already be gone during teardown
+        }
+      }
+      urls.current.clear()
     }, [])
     return ACC.useCallback((input) => {
       const blob = new Blob([input.text], { type: input.mime })
       const url = URL.createObjectURL(blob)
+      urls.current.add(url)
       const anchor = document.createElement('a')
       anchor.href = url
       anchor.download = input.filename
       anchor.click()
-      const timer = setTimeout(() => URL.revokeObjectURL(url), 1000)
+      const timer = setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url)
+        } catch {
+          // ignore teardown races
+        }
+        urls.current.delete(url)
+      }, 1000)
       timers.current.push(timer)
     }, [])
   }
@@ -298,7 +315,7 @@
     if (level === 'degraded') return t('diagnostics.compat.degraded')
     if (level === 'unsupported') return t('diagnostics.compat.unsupported')
     if (level === 'unknown') return t('diagnostics.compat.unknown')
-    return String(level)
+    return t('diagnostics.compat.unknown')
   }
 
   /** @param {unknown} level @returns {string} */
@@ -333,7 +350,9 @@
     const sections = isRecord(data.sections) ? data.sections : {}
     const drift = isRecord(data.drift) ? data.drift : {}
     const compat = isRecord(data.compat) ? data.compat : {}
-    const ratio = (left, right) => `${ACC.fmt.num(left)} / ${ACC.fmt.num(right)}`
+    const ratio = (left, right) => (left === null || left === undefined || right === null || right === undefined
+      ? EMPTY_VALUE
+      : `${ACC.fmt.num(left)} / ${ACC.fmt.num(right)}`)
     const compatLevel = typeof compat.level === 'string' && compat.level.length > 0 ? compat.level : null
     const readOnly = typeof compat.readOnly === 'boolean' ? compat.readOnly : null
     const compatValue =
@@ -356,7 +375,7 @@
       sections.count,
       sections.conflicts,
       settings.namespaces,
-      drift.count,
+      drift.checked === false ? null : drift.count,
       drift.mounted,
       compatLevel,
       readOnly,
@@ -372,7 +391,7 @@
           { label: t('diagnostics.techShared'), value: ACC.fmt.num(plugins.shared) },
           { label: t('diagnostics.techSections'), value: ratio(sections.conflicts, sections.count) },
           { label: t('diagnostics.techNamespaces'), value: ACC.fmt.num(settings.namespaces) },
-          { label: t('diagnostics.techDrift'), value: ratio(drift.count, drift.mounted) },
+          { label: t('diagnostics.techDrift'), value: drift.checked === false ? t('diagnostics.techNotChecked') : ratio(drift.count, drift.mounted) },
           { label: t('diagnostics.techCompat'), value: compatValue },
         ],
       }),
@@ -430,17 +449,15 @@
   /** Export result dialog: keeps the payload, offers download + copy with feedback. */
   function ExportDialog(props) {
     const { t, exported, onClose } = props
-    const [copied, setCopied] = ACC.useState('idle')
     const [downloaded, setDownloaded] = ACC.useState('idle')
     const download = useDownload()
     ACC.useEffect(() => {
-      if (copied === 'idle' && downloaded === 'idle') return undefined
+      if (downloaded === 'idle') return undefined
       const timer = setTimeout(() => {
-        setCopied('idle')
         setDownloaded('idle')
       }, 2200)
       return () => clearTimeout(timer)
-    }, [copied, downloaded])
+    }, [downloaded])
     return h(
       C.Modal,
       { title: `${t('diagnostics.exportTitle')} · ${exported.filename}`, onClose, footer: null },
@@ -468,7 +485,6 @@
             downloaded === 'done' ? t('diagnostics.downloaded') : t('diagnostics.download'),
           ),
           h(CopyButton, { text: exported.text, t, label: t('diagnostics.copy'), title: t('diagnostics.copyReport') }),
-          h('span', { className: 'acc-muted', 'aria-live': 'polite' }, copied === 'failed' ? t('diagnostics.copyFailed') : ''),
           h('span', { className: 'acc-grow' }),
           h(C.Btn, { tone: 'ghost', onClick: onClose }, t('common.close')),
         ),
@@ -715,7 +731,10 @@
       }
     }, [])
 
+    const fixingRef = ACC.useRef(false)
     const runFix = ACC.useCallback(async (id) => {
+      if (fixingRef.current) return
+      fixingRef.current = true
       setFixing(id)
       setFixError(null)
       setFixReport(null)
@@ -726,6 +745,7 @@
       } catch (error) {
         setFixError(error)
       } finally {
+        fixingRef.current = false
         setFixing(null)
         setFixTarget(null)
       }
@@ -847,12 +867,24 @@
             C.Modal,
             {
               title: t('diagnostics.fixTitle'),
-              onClose: () => setFixTarget(null),
+              onClose: () => {
+                if (fixing === null) setFixTarget(null)
+              },
               footer: h(
                 'div',
                 { className: 'acc-row', style: { justifyContent: 'flex-end' } },
-                h(C.Btn, { tone: 'ghost', onClick: () => setFixTarget(null) }, t('common.cancel')),
-                h(C.Btn, { tone: 'primary', onClick: () => runFix(fixTarget) }, t('diagnostics.fixCta')),
+                h(C.Btn, { tone: 'ghost', disabled: fixing !== null, onClick: () => { if (fixing === null) setFixTarget(null) } }, t('common.cancel')),
+                h(
+                  C.Btn,
+                  {
+                    tone: 'primary',
+                    disabled: fixing !== null,
+                    onClick: () => {
+                      if (fixing === null) runFix(fixTarget)
+                    },
+                  },
+                  fixing !== null ? t('diagnostics.fixing') : t('diagnostics.fixCta'),
+                ),
               ),
             },
             h('p', { style: { margin: 0 } }, `${t('diagnostics.fixTarget')}: ${fixTitle}`),

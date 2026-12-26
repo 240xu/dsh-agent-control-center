@@ -1077,3 +1077,29 @@ test('usage page: refreshing quota keeps the card and its expanded details mount
   assert.match(view.text, /订阅额度/, 'the quota card must stay mounted during refresh')
   assert.match(view.text, /刷新额度/, 'expanded details must survive the refresh')
 })
+
+test('diagnostics: fix confirmation cannot submit twice while a fix is running', async () => {
+  const client = await loadClient({})
+  client.answers['diagnostics.run'] = {
+    generatedAt: '2026-12-06T10:00:00.000Z',
+    items: [{ id: 'storage.layout', group: 'storage', status: 'error', evidence: 'EACCES', fixable: true }],
+  }
+  let fixCalls = 0
+  client.answers['diagnostics.fix'] = () => {
+    fixCalls += 1
+    return new Promise(() => {})
+  }
+  const page = client.pages.get('diagnostics')
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const fixButton = findButton(view, client.translate('diagnostics.fix'))
+  assert.ok(fixButton, 'a fixable problem must offer the safe fix')
+  fixButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /确认安全修复/)
+  const confirms = findButtons(view, client.translate('diagnostics.fixCta'))
+  const confirm = confirms[confirms.length - 1]
+  assert.ok(confirm && confirm.props.disabled !== true, 'the confirmation starts enabled')
+  confirm.props.onClick()
+  confirm.props.onClick()
+  assert.equal(fixCalls, 1, 'a double submit must reach diagnostics.fix once')
+})
