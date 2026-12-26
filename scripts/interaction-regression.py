@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Per-page interaction regression for the Agent Control Center settings pages.
+"""Per-page interaction regression for the simplified Agent Control Center UI.
 
 Drives a real Chrome against a running verification instance and asserts one or
-two concrete interactions per page. It is intentionally not part of
-`node scripts/verify.mjs`: it needs Playwright, a Chrome binary, and a live
-host, so it runs on demand instead of on every gate.
+two concrete interactions for each current surface: the three console pages
+(Overview, AGENTS.md, Diagnostics), the Usage first-level section, and the
+removed pages' absence from the console navigation. It is read-only (never
+saves a file, never restores a backup, never applies a fix) and is intentionally
+not part of `node scripts/verify.mjs`: it needs Playwright, a Chrome binary, and
+a live host, so it runs on demand instead of on every gate.
 
 Usage:
     python3 scripts/interaction-regression.py --token <web token> [--base http://127.0.0.1:38080] [--out /tmp/acc-interaction]
@@ -29,291 +32,289 @@ def parse_args():
 
 args = parse_args()
 
+results, console, api_requests = [], [], []
 
-results, console = [], []
 
 def rec(page, step, ok, detail=""):
     results.append({"page": page, "step": step, "ok": bool(ok), "detail": str(detail)[:300]})
     print(f"  {'PASS' if ok else 'FAIL'} {page} / {step}{'' if detail == '' else ' — ' + str(detail)[:120]}")
 
+
 def text(page):
+    """Text of the current plugin page root (inside the host settings dialog)."""
     return page.evaluate("() => document.querySelector('.acc-root')?.innerText || ''")
+
 
 def wait_for(page, needle, seconds=30):
     end = time.time() + seconds
     while time.time() < end:
-        if needle in text(page): return True
+        if needle in text(page):
+            return True
         page.wait_for_timeout(400)
     return False
 
-def nav(page, label):
-    item = page.locator(f'.acc-nav-item:has-text("{label}")').first
-    item.scroll_into_view_if_needed(timeout=4000)
-    item.click(timeout=4000)
-    page.wait_for_timeout(600)
+
+def settings_dialog_text(page):
+    return page.evaluate("""() => {
+      const dialogs = [...document.querySelectorAll('[role=dialog]')];
+      const dlg = dialogs.find(d => d.innerText.includes('Open configuration file') || d.innerText.includes('打开配置文件'));
+      return dlg ? dlg.innerText : '';
+    }""")
+
+
+def click_settings_nav(page, label):
+    """Click one first-level settings navigation button by exact label."""
+    clicked = page.evaluate("""(label) => {
+      const dialogs = [...document.querySelectorAll('[role=dialog]')];
+      const dlg = dialogs.find(d => d.innerText.includes('Open configuration file') || d.innerText.includes('打开配置文件'));
+      if (!dlg) return false;
+      const btn = [...dlg.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+      if (!btn) return false;
+      btn.click();
+      return true;
+    }""", label)
+    page.wait_for_timeout(900)
+    return clicked
+
+
+def console_tab(page, label):
+    """Click one of the three single-row console tabs (Overview/AGENTS.md/Diagnostics)."""
+    item = page.locator('.acc-tabs button').filter(has_text=label)
+    if item.count() == 0:
+        return False
+    item.first.click(timeout=5000)
+    page.wait_for_timeout(900)
+    return True
+
+
+def click_root_button(page, label):
+    button = page.locator('.acc-root button').filter(has_text=label)
+    if button.count() == 0:
+        return False
+    button.first.click(timeout=6000)
+    page.wait_for_timeout(700)
+    return True
+
+
+def disclosure(page, label):
+    """Host button of a C.Disclosure (aria-expanded state is on the button)."""
+    return page.locator('.acc-root button.acc-disclosure-head').filter(has_text=label).first
+
+
+def health_summary_requests():
+    return sum(1 for body in api_requests if "health.summary" in body)
+
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
     page = b.new_page(viewport={"width": 1440, "height": 1000}, locale="en-US")
     page.on("console", lambda m: console.append((m.type, m.text[:200]) if m.type in ("error", "warning") else None))
     page.on("pageerror", lambda e: console.append(("pageerror", str(e)[:300])))
+
+    def on_request(request):
+        if "/__agent-control-center/api" in request.url and request.method == "POST":
+            try:
+                api_requests.append(request.post_data or "")
+            except Exception:
+                pass
+
+    page.on("request", on_request)
     page.goto(f"{args.base}/?token={args.token}", wait_until="domcontentloaded", timeout=60000)
     end = time.time() + 60
     while time.time() < end:
-        if page.evaluate("() => document.querySelector('[data-dsh-boot]') === null"): break
+        if page.evaluate("() => document.querySelector('[data-dsh-boot]') === null"):
+            break
         page.wait_for_timeout(400)
     page.wait_for_timeout(2500)
     for _ in range(8):
-        if page.evaluate("() => document.querySelectorAll('[role=dialog]').length") == 0: break
-        try: page.locator('button:has-text("Continue")').first.click(timeout=1000, force=True); page.wait_for_timeout(500); continue
-        except Exception: pass
-        try: page.locator('[aria-label="Close"]').first.click(timeout=1000, force=True); page.wait_for_timeout(500); continue
-        except Exception: page.keyboard.press("Escape"); page.wait_for_timeout(300)
+        if page.evaluate("() => document.querySelectorAll('[role=dialog]').length") == 0:
+            break
+        try:
+            page.locator('button:has-text("Continue")').first.click(timeout=1000, force=True)
+            page.wait_for_timeout(500)
+            continue
+        except Exception:
+            pass
+        try:
+            page.locator('[aria-label="Close"]').first.click(timeout=1000, force=True)
+            page.wait_for_timeout(500)
+            continue
+        except Exception:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
     for _ in range(3):
         try:
-            page.locator('[aria-label="Account menu"]').first.click(timeout=4000, force=True); page.wait_for_timeout(700)
-            page.locator('[role=menuitem]:has-text("Settings")').first.click(timeout=4000); page.wait_for_timeout(1200)
-            page.get_by_text("Agent Control Center", exact=True).first.click(timeout=6000); page.wait_for_timeout(2200)
-            if "Overview" in text(page): break
-        except Exception: page.keyboard.press("Escape"); page.wait_for_timeout(400)
+            page.locator('[aria-label="Account menu"]').first.click(timeout=4000, force=True)
+            page.wait_for_timeout(700)
+            page.locator('[role=menuitem]:has-text("Settings")').first.click(timeout=4000)
+            page.wait_for_timeout(1200)
+            click_settings_nav(page, "Agent Control Center")
+            page.wait_for_timeout(2200)
+            if "Overview" in text(page):
+                break
+        except Exception:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
 
-    steps = 0
-    def safe(page, label, fn):
-        global steps
+    def safe(label, fn):
         try:
             fn()
-             
         except Exception as exc:
             rec(label, "interaction", False, f"{type(exc).__name__}: {exc}")
             page.keyboard.press("Escape")
 
-    # --- Overview: click a stat card and expect navigation ---
+    # --- Navigation: one row with three tabs; removed pages are gone ---
+    def navigation():
+        click_settings_nav(page, "Agent Control Center")
+        wait_for(page, "Overview", 15)
+        tabs = page.evaluate("() => [...document.querySelectorAll('.acc-tabs button')].map(b => b.textContent.trim())")
+        rec("navigation", "single-row tabs are Overview/AGENTS.md/Diagnostics", tabs == ["Overview", "AGENTS.md", "Diagnostics"], tabs)
+        root = text(page)
+        removed = ["Tools", "Agent info", "Instruction preview", "Templates", "Health check", "Remote access", "Restart & Resume"]
+        present = [label for label in removed if label in root]
+        rec("navigation", "removed pages are absent from the console", len(present) == 0, present)
+        rec("navigation", "no group labels or module badges", page.locator('.acc-root .acc-group-tabs').count() == 0)
+
+    safe("navigation", navigation)
+
+    # --- Overview: calm first screen, shortcut and folded technical details ---
     def overview_page():
-        nav(page, "Overview")
-        end = time.time() + 25
-        while time.time() < end and page.locator('.acc-root .acc-stat').count() == 0:
-            page.wait_for_timeout(500)
-        count = page.locator('.acc-root .acc-stat').count()
-        rec("Overview", "stat tiles render", count > 0, f"{count} tiles")
-        if count == 0: return
-        page.locator('.acc-root .acc-stat').first.click(timeout=5000); page.wait_for_timeout(1200)
-        rec("Overview", "stat tile navigates", page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')") != "overview",
-            page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')"))
-    safe(page, "Overview", overview_page)
+        console_tab(page, "Overview")
+        got = wait_for(page, "Today's usage", 25)
+        rec("Overview", "today card renders", got, text(page)[:140])
+        if not got:
+            return
+        root = text(page)
+        rec("Overview", "shortcuts are present", "Edit AGENTS.md" in root and "Open diagnostics" in root)
+        rec("Overview", "static stat tiles are gone", page.locator(".acc-root .acc-stat").count() == 0)
+        tech = disclosure(page, "Technical details")
+        rec("Overview", "technical details starts collapsed", tech.count() > 0 and tech.get_attribute("aria-expanded") == "false")
+        if tech.count() > 0:
+            tech.click(timeout=5000)
+            page.wait_for_timeout(700)
+            rec("Overview", "technical details expands", "Plugin version" in text(page) and "Module status" in text(page))
+        if click_root_button(page, "Edit AGENTS.md"):
+            page.wait_for_timeout(900)
+            rec("Overview", "shortcut navigates to AGENTS.md", page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')") == "agents")
+        console_tab(page, "Overview")
 
-    # --- AGENTS.md: chain rows, editor binding and the write UI state machine ---
+    safe("Overview", overview_page)
+
+    # --- AGENTS.md: toolbar + editor + modals + folded scope; never saves ---
     def agents_page():
-        nav(page, "AGENTS.md")
-        if not wait_for(page, "AGENTS.md"):
-            rec("AGENTS.md", "list loaded", False, text(page)[:140]); return
-        time.sleep(4)
-        rec("AGENTS.md", "chain renders", len(text(page)) > 800, f"{len(text(page))} chars")
-        rows = page.locator('.acc-root button').filter(has_text="AGENTS.md")
-        if rows.count() == 0:
-            rec("AGENTS.md", "file rows", False, "no rows"); return
-        # Prefer the project row: the chain labels it with its source ("Project")
-        # while the user-global row carries `~` in its display path.
-        picked = None
-        for index in range(rows.count()):
-            label = rows.nth(index).inner_text()
-            if 'AGENTS.md' in label and 'Project' in label:
-                picked = rows.nth(index)
+        console_tab(page, "AGENTS.md")
+        for _ in range(40):
+            if page.locator('.acc-root textarea[aria-label="Editor"]').count() > 0:
                 break
-        if picked is None:
-            for index in range(rows.count()):
-                label = rows.nth(index).inner_text()
-                if 'AGENTS.md' in label and '~' not in label and 'CLAUDE' not in label:
-                    picked = rows.nth(index)
-                    break
-        if picked is None:
-            picked = rows.first
-        picked.click(timeout=5000); page.wait_for_timeout(1800)
-        rec("AGENTS.md", "row selection", True, f"{rows.count()} rows")
-
-        editor = '.acc-root textarea[aria-label="Editor"]'
-        if page.locator(editor).count() == 0:
-            rec("AGENTS.md", "editor present", False, "no editor"); return
-        value = page.locator(editor).first.input_value()
-        # The bound workspace decides the file: a scratch workspace holds a tiny
-        # fixture while a repository workspace holds kilobytes. Only emptiness is
-        # a failure here.
+            page.wait_for_timeout(500)
+        editor = page.locator('.acc-root textarea[aria-label="Editor"]')
+        rec("AGENTS.md", "editor renders", editor.count() > 0, text(page)[:140])
+        if editor.count() == 0:
+            return
+        value = editor.first.input_value()
         rec("AGENTS.md", "editor holds text", len(value) > 0, f"{len(value)} chars")
-        # The editor must bind to one instruction file's raw text, not a summary:
-        # the display path shown next to it names that file.
-        shown = page.evaluate("() => document.querySelector('.acc-root')?.innerText || ''")
-        rec("AGENTS.md", "chain shows file metadata", 'KiB' in shown and ('Project' in shown or 'User global' in shown))
-        # Save must stay disabled until the text actually changes, and Revert must
-        # put it back to pristine - both exercised without writing to disk.
-        save = page.locator('.acc-root button:has-text("Save")').first
+        select = page.locator('.acc-root select.acc-select').first
+        rec("AGENTS.md", "file picker renders", select.count() > 0, f"{select.locator('option').count() if select.count() > 0 else 0} options")
+        save = page.locator('.acc-root button').filter(has_text="Save").first
         rec("AGENTS.md", "save disabled when pristine", save.count() > 0 and save.is_disabled())
-        page.locator(editor).fill(value + '\n<!-- interaction-probe -->\n')
+        editor.first.fill(value + "\n<!-- interaction-probe -->\n")
         page.wait_for_timeout(600)
         rec("AGENTS.md", "save enabled after edit", not save.is_disabled())
-        revert = page.locator('.acc-root button:has-text("Revert")').first
-        if revert.count() > 0:
-            revert.click(timeout=5000); page.wait_for_timeout(800)
-            restored = page.locator(editor).first.input_value()
-            rec("AGENTS.md", "revert restores the text", restored == value, f"{len(restored)} chars")
-            rec("AGENTS.md", "save disabled again", save.is_disabled())
-        else:
-            rec("AGENTS.md", "revert control", False, "no revert button")
-    safe(page, "AGENTS.md", agents_page)
 
-    # --- Tools: search + expand + Esc keeps Settings ---
-    def tools_page():
-        nav(page, "Tools")
-        if not wait_for(page, "tools", 5): pass
-        page.wait_for_timeout(2500)
-        search = page.locator('.acc-root input[aria-label="Search tools"]').first
-        search.fill("read"); page.wait_for_timeout(700)
-        rec("Tools", "search narrows", "read" in text(page).lower())
-        expand = page.locator('.acc-root button[aria-label^="Expand detail"]').first
-        if expand.count() == 0:
-            rec("Tools", "expand row", False, "no expand button"); return
-        expand.click(timeout=5000); page.wait_for_timeout(900)
-        opened = page.evaluate("() => document.querySelectorAll('.acc-root button[aria-label^=\\'Collapse detail\\']').length")
-        rec("Tools", "row expands", opened >= 1, f"{opened} open")
-        page.keyboard.press("Escape"); page.wait_for_timeout(700)
-        rec("Tools", "Esc collapses row", page.evaluate("() => document.querySelectorAll('.acc-root button[aria-label^=\\'Collapse detail\\']').length") == 0)
-        rec("Tools", "Esc keeps Settings", page.evaluate("() => document.querySelector('.acc-root') !== null"))
-        search.fill(""); page.wait_for_timeout(500)
-    safe(page, "Tools", tools_page)
-
-    # --- Sessions: archived tab + select + expand ---
-    def sessions_page():
-        nav(page, "Sessions")
-        wait_for(page, "Session list", 20)
-        tabs = page.locator('.acc-root button:has-text("Archived")')
-        if tabs.count() > 0:
-            tabs.first.click(timeout=5000); page.wait_for_timeout(1500)
-            rec("Sessions", "archived tab", "Archived" in text(page))
-            page.locator('.acc-root button:has-text("All chats")').first.click(timeout=5000); page.wait_for_timeout(1200)
-        box = page.locator('.acc-root input[type=checkbox]').first
-        if box.count() > 0:
-            box.check(timeout=4000, force=True); page.wait_for_timeout(800)
-            rec("Sessions", "select shows toolbar", "selected" in text(page).lower())
-    safe(page, "Sessions", sessions_page)
-
-    # --- Usage: date switch ---
-    def usage_page():
-        nav(page, "Usage")
-        wait_for(page, "Usage", 10); page.wait_for_timeout(1200)
-        before = text(page)
-        sel = page.locator('.acc-root input[type=date], .acc-root select').first
-        if sel.count() == 0:
-            rec("Usage", "date control", False, "no date control"); return
-        try:
-            sel.fill("2026-11-01") if page.evaluate("() => document.querySelector('.acc-root input[type=date]') !== null") else sel.select_option(index=1)
+        # Template modal: required variable gates Insert; cancel leaves the file alone.
+        templates = page.locator('.acc-root button').filter(has_text="Templates")
+        if templates.count() > 0:
+            templates.first.click(timeout=6000)
+            page.wait_for_timeout(1600)
+            modal = page.locator('[role=dialog]').last
+            modal_text = modal.inner_text()
+            rec("AGENTS.md", "template modal lists built-in templates", "Built-in templates" in modal_text and "Pick a template" in modal_text, modal_text[:120])
+            insert = modal.locator('button').filter(has_text="Insert into editor")
+            rec("AGENTS.md", "required variable disables insert", insert.count() > 0 and insert.last.is_disabled())
+            var = modal.locator('input[aria-label="Project name"]')
+            if var.count() > 0:
+                var.first.fill("demo")
+                page.wait_for_timeout(1000)
+                rec("AGENTS.md", "filling the variable enables insert", insert.count() > 0 and not insert.last.is_disabled())
+            cancel = modal.locator('button').filter(has_text="Cancel")
+            if cancel.count() > 0:
+                cancel.first.click(timeout=5000)
+                page.wait_for_timeout(500)
+        # Backup modal opens and closes without restoring anything.
+        backups = page.locator('.acc-root button').filter(has_text="Backups")
+        if backups.count() > 0:
+            backups.first.click(timeout=6000)
             page.wait_for_timeout(1400)
-        except Exception: pass
-        rec("Usage", "date switch re-renders", len(text(page)) > 500)
-    safe(page, "Usage", usage_page)
+            modal = page.locator('[role=dialog]').last
+            rec("AGENTS.md", "backups modal opens", modal.count() > 0 and "Backups" in modal.inner_text(), modal.inner_text()[:120] if modal.count() > 0 else "none")
+            close = modal.locator('button').filter(has_text="Close")
+            if close.count() > 0:
+                close.last.click(timeout=5000)
+                page.wait_for_timeout(500)
+        scope = disclosure(page, "Scope and budget")
+        rec("AGENTS.md", "scope/budget starts collapsed", scope.count() > 0 and scope.get_attribute("aria-expanded") == "false")
+        if scope.count() > 0:
+            scope.click(timeout=5000)
+            page.wait_for_timeout(500)
+            rec("AGENTS.md", "scope/budget expands", "Working directory" in text(page))
+        # Do not save: disk stays untouched. Navigating away drops the in-memory draft.
 
-    # --- Agent info: presets tab + export tab ---
-    def meta_page():
-        nav(page, "Agent info")
-        wait_for(page, "Agents", 10); page.wait_for_timeout(1200)
-        presets = page.locator('.acc-root button:has-text("Presets")').first
-        if presets.count() > 0:
-            presets.click(timeout=5000); page.wait_for_timeout(1500)
-            rec("Agent info", "presets view", "Presets" in text(page))
-        export_tab = page.locator('.acc-root button:has-text("Export")').last
-        if export_tab.count() > 0:
-            export_tab.click(timeout=5000); page.wait_for_timeout(1500)
-            rec("Agent info", "export view", "exportedAt" in text(page) or "Export configuration" in text(page))
-    safe(page, "Agent info", meta_page)
+    safe("AGENTS.md", agents_page)
 
-    # --- Instruction: session view + compare ---
-    def instruction_page():
-        nav(page, "Instruction preview")
-        wait_for(page, "Instruction chain", 20); page.wait_for_timeout(1500)
-        by_session = page.locator('.acc-root button:has-text("By session")').first
-        if by_session.count() == 0:
-            rec("Instruction", "session tab", False, "no tab"); return
-        by_session.click(timeout=5000); page.wait_for_timeout(2500)
-        sel = page.locator('.acc-root select').first
-        if sel.count() > 0:
-            options = sel.locator('option').count()
-            rec("Instruction", "session selector", options > 1, f"{options} options")
-        rec("Instruction", "session view renders", "Session selection" in text(page) or "session" in text(page).lower())
-    safe(page, "Instruction", instruction_page)
-
-    # --- Templates: open a template detail ---
-    def templates_page():
-        nav(page, "Templates")
-        wait_for(page, "Template center", 15); page.wait_for_timeout(1200)
-        cards = page.locator('.acc-root [data-template-id], .acc-root .acc-list-item button, .acc-root button[aria-label]')
-        if cards.count() == 0:
-            rec("Templates", "list renders", False, text(page)[:120]); return
-        before = len(text(page))
-        cards.first.click(timeout=5000); page.wait_for_timeout(2500)
-        after = text(page)
-        # A template detail may render in a host modal (ported outside .acc-root).
-        dialog = page.evaluate("() => document.querySelectorAll('[role=dialog]').length")
-        rec("Templates", "detail opens", len(after) > before or "Apply" in after or dialog > 0,
-            f"{before} -> {len(after)}, dialogs={dialog}")
-    safe(page, "Templates", templates_page)
-
-    # --- Diagnostics: warn filter ---
+    # --- Diagnostics: conclusion, folded checks, lazy technical details ---
     def diagnostics_page():
-        nav(page, "Diagnostics")
-        wait_for(page, "System diagnostics", 20); page.wait_for_timeout(1500)
-        warn = page.locator('.acc-root button:has-text("Warning")').first
-        if warn.count() == 0:
-            rec("Diagnostics", "warning filter", False, "no filter"); return
-        warn.click(timeout=5000); page.wait_for_timeout(1200)
-        rec("Diagnostics", "filter applied", "Warning" in text(page))
-    safe(page, "Diagnostics", diagnostics_page)
+        console_tab(page, "Diagnostics")
+        got = wait_for(page, "Recheck", 45)
+        rec("Diagnostics", "diagnostics pass renders", got, text(page)[:140])
+        if not got:
+            return
+        root = text(page)
+        rec("Diagnostics", "conclusion and actions are present", "Export report" in root and "Ask an AI" in root)
+        checks = disclosure(page, "All checks")
+        rec("Diagnostics", "all checks starts collapsed", checks.count() > 0 and checks.get_attribute("aria-expanded") == "false")
+        if checks.count() > 0:
+            checks.click(timeout=5000)
+            page.wait_for_timeout(700)
+            rec("Diagnostics", "all checks expands", checks.get_attribute("aria-expanded") == "true" and "Normal" in text(page))
+        before = health_summary_requests()
+        tech = disclosure(page, "Technical details")
+        rec("Diagnostics", "technical details starts collapsed", tech.count() > 0 and tech.get_attribute("aria-expanded") == "false")
+        if tech.count() > 0:
+            tech.click(timeout=5000)
+            end = time.time() + 25
+            while time.time() < end and health_summary_requests() == before:
+                page.wait_for_timeout(400)
+            page.wait_for_timeout(1200)
+            rec("Diagnostics", "technical details loads health.summary on demand", health_summary_requests() > before and "Plugins" in text(page), f"requests +{health_summary_requests() - before}")
 
-    # --- Health: drift block + bundle button ---
-    def health_page():
-        nav(page, "Health check")
-        got = wait_for(page, "Drift items", 30) or wait_for(page, "Plugin rows", 15)
-        rec("Health", "drift tiles", got)
-        if not got: return
-        rec("Health", "drift counts", "Addressable" in text(page) and "Profile-owned" in text(page))
-        btn = page.locator('.acc-root button:has-text("Check bundle installation")')
-        if btn.count() == 0:
-            rec("Health", "bundle button", False, "missing"); return
-        # The button is disabled while the first read is in flight.
-        for _ in range(30):
-            if not btn.first.is_disabled(): break
-            page.wait_for_timeout(500)
-        btn.first.scroll_into_view_if_needed(); btn.first.click(timeout=6000)
-        # The shallow render already says "No drift", so wait for the deep answer
-        # to arrive (its own marker), not for any of the two states.
-        end = time.time() + 40
-        while time.time() < end:
-            if "Declared but not installed" in text(page): break
-            page.wait_for_timeout(500)
-        rec("Health", "bundle check result", "Declared but not installed" in text(page), text(page)[-160:])
-    safe(page, "Health", health_page)
+    safe("Diagnostics", diagnostics_page)
 
-    # --- Export: select a session and generate ---
-    def export_page():
-        nav(page, "Export")
-        wait_for(page, "Session", 15); page.wait_for_timeout(1500)
-        sel = page.locator('.acc-root select').first
-        if sel.count() > 0:
-            sel.select_option(index=1); page.wait_for_timeout(1500)
-            rec("Export", "session selected", True)
-        gen = page.locator('.acc-root button:has-text("Generate"), .acc-root button:has-text("Export")').first
-        if gen.count() == 0:
-            rec("Export", "generate", False, "no button"); return
-        gen.click(timeout=6000); page.wait_for_timeout(3000)
-        rec("Export", "preview produced", len(text(page)) > 800, f"{len(text(page))} chars")
-    safe(page, "Export", export_page)
+    # --- Usage (first-level settings section): main card + folds + controls ---
+    def usage_page():
+        rec("Usage", "settings nav opens Usage", click_settings_nav(page, "Usage"))
+        got = wait_for(page, "Usage overview", 30)
+        rec("Usage", "headline card renders", got, text(page)[:140])
+        if not got:
+            return
+        page.wait_for_timeout(1200)
+        root = text(page)
+        rec("Usage", "one card holds spend and buckets", "Spend" in root and "Total tokens" in root and "Cache hit" in root)
+        rec("Usage", "collection switch is accessible", page.locator('.acc-root [role="switch"]').count() > 0)
+        for title in ["Trend and models", "Usage records", "Advanced"]:
+            btn = disclosure(page, title)
+            rec("Usage", f"{title} starts collapsed", btn.count() > 0 and btn.get_attribute("aria-expanded") == "false")
+        advanced = disclosure(page, "Advanced")
+        if advanced.count() > 0:
+            advanced.click(timeout=5000)
+            page.wait_for_timeout(1400)
+            rec("Usage", "advanced exposes the log limit", "Log limit" in text(page))
+        records = disclosure(page, "Usage records")
+        if records.count() > 0:
+            records.click(timeout=5000)
+            page.wait_for_timeout(1800)
+            rec("Usage", "records table loads", records.get_attribute("aria-expanded") == "true" and "Failed" not in text(page))
 
-    # --- Restart & Resume: scan ---
-    def recovery_page():
-        nav(page, "Restart & Resume")
-        wait_for(page, "Restart", 10); page.wait_for_timeout(1200)
-        scan = page.locator('.acc-root button:has-text("Scan"), .acc-root button:has-text("Refresh")').first
-        if scan.count() == 0:
-            rec("Restart", "scan button", False, "none"); return
-        scan.click(timeout=6000); page.wait_for_timeout(2500)
-        rec("Restart", "scan runs", len(text(page)) > 300, f"{len(text(page))} chars")
-    safe(page, "Restart", recovery_page)
+    safe("Usage", usage_page)
 
     page.screenshot(path=f"{args.out}/final.png")
     bad = [c for c in console if c is not None and c[0] in ("error", "pageerror")]

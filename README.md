@@ -4,7 +4,7 @@
 
 **A calm control room for a DeepSeek Harness profile.** `Settings → Agent Control Center` has three pages — **Overview**, **AGENTS.md** and **Diagnostics** — and `Settings → Usage` is its own first-level entry. Edit and back up `AGENTS.md`, read real token usage and cost, watch subscription quotas, and check what needs attention. Everything else stays out of the way until you ask for it.
 
-Built only on official host services. It never fabricates a number, never spawns a subprocess, never executes a tool to probe it, and keeps all of its own state in one directory under `$DSH_HOME`. Network access is opt-in: while no quota source is configured the plugin sends no request at all.
+Built only on official host services. It never fabricates a number, never spawns a subprocess, never executes a tool to probe it, and keeps all of its own state in one directory under `$DSH_HOME`. Usage accounting makes no network calls. Quota checking contacts only providers explicitly configured in `quotaProviders`, or detected from this profile's active routes while `quotaAutoDetect` is on (the default); set `quotaAutoDetect: false` and leave `quotaProviders` empty to keep the plugin fully offline.
 
 ![Agent Control Center · Overview](docs/assets/overview.png)
 
@@ -16,13 +16,13 @@ Built only on official host services. It never fabricates a number, never spawns
 
 ### Settings → Agent Control Center
 
-- **Overview** — one calm status line, today's calls and tokens, shortcuts into `AGENTS.md` and Diagnostics, and a collapsed *Technical details* drawer for environment and module state. No module tables, method counts or raw host text on the first screen.
-- **AGENTS.md** — a file selector, the editor and one validation line. Save, insert a built-in template (rendered into the editor for you to save), or open backups and restore a previous version from compact modals. Chain range and budget are folded under *Range and budget*. Changing files or leaving the page with unsaved edits asks first.
+- **Overview** — one calm status line, today's calls and tokens, shortcuts into `AGENTS.md` and Diagnostics, and a collapsed *Technical details* drawer for environment and module state. An unreadable source shows an explicit unknown state instead of a green “all good”. No module tables, method counts or raw host text on the first screen.
+- **AGENTS.md** — a file selector, the editor and one validation line. Save, insert a built-in template (fill its required variables first, then insert the rendered text into the editor for you to save), or open backups and restore a previous version from compact modals. Restoring warns when the editor has unsaved changes and never writes that draft back. Chain range and budget are folded under *Range and budget*. Changing files or leaving the page with unsaved edits asks first.
 - **Diagnostics** — a plain conclusion (`All good` or `N items need attention`), only the failing/warning checks expanded first, *All checks* folded, and a *Technical details* drawer that loads plugin, settings, drift and compatibility summaries from the host on first open. Export (Markdown/JSON), “Generate AI follow-up” and safe plugin-storage fixes remain available.
 
 ### Settings → Usage
 
-- A single headline card: **spend**, total tokens, calls, cache-hit rate, the four token buckets and a one-line peak/price footnote. Day navigation and the collection switch sit in one row above it.
+- A single headline card: **spend**, total tokens, calls, cache-hit rate, the four token buckets and a one-line peak/price footnote. An incomplete spend (some models unpriced) carries a visible `+N unpriced` badge, and a missing or multi-currency amount shows `—` instead of guessing USD. Day navigation and the collection switch sit in one row above it.
 - Subscription quotas appear as a compact card only when a quota source is available; detection, per-provider windows and OpenDesign sign-in fold under *Quota details*.
 - Three collapsed sections, each loaded on first open: *Trend and models*, *Usage records* (recent calls), and *Advanced* (log size limit, statistics scope, price source, consistency and replay details).
 - A chip at the bottom-left of the sidebar shows today's tokens and estimated spend, with peak state and price source in its tooltip.
@@ -52,11 +52,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.38.0
+dsh plugin --profile web add dsh-agent-control-center@0.38.1
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.38.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.38.0.tgz
+npm pack                       # → dsh-agent-control-center-0.38.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.38.1.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -68,7 +68,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.38.0","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.38.1","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade

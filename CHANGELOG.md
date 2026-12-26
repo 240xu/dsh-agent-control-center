@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.38.1 — 2026-12-25
+
+**修复 0.38.0 审查发现的正确性与体验问题，并补齐门禁与回归测试。**
+
+### 总览与宿主信息
+- 总览在诊断/指令摘要不可用（启动超时或模块异常）时显示「部分状态未知」及原因与入口，不再显示绿色「运行正常」。
+- 总览刷新按钮传递 `overview.summary({refresh:true})`，后端同步刷新诊断摘要缓存（`diagnostics.run({refresh:true})` 也会清 `summaryCache`）；用量回放进行中时恢复仅在 `pending` 条件下的 2 秒自动刷新；刷新失败保留旧数据。
+- DSH 版本与 Profile 在未设置环境变量时从 `profileContext` / 进程入口 / 模块解析探测（总览与诊断共用）；收紧 `compat.js` 的 DSH 包名匹配，避免插件自身包名被误认。
+- 精简 `lib/core/compat.js` 版本探测的副作用：测试环境下不再把 `dsh-agent-control-center/package.json` 当作宿主清单。
+
+### AGENTS.md
+- 引入编辑器基线（内容/hash）：未保存状态只对照已确认磁盘内容；保存/恢复期间锁定输入并禁止关闭弹窗；保存成功后不再用旧文档重挂编辑器，迟到的旧读取不会覆盖已保存缓冲。
+- 恢复备份时若有未保存草稿会明确警告且不会写回；恢复后先读回最新内容再更新基线。
+- 保存确认弹窗的 diff 带请求令牌：关闭/取消后迟到响应不会重开弹窗；确认前必须 diff 就绪；写入内容严格等于确认时快照，期间改动会重新生成差异。
+- `agents.diff` 增量返回顶层 `added`/`removed`/`nextBytes`（保留 `stats`），修复保存确认与备份 diff 永远不显示增删行数、字节数「原值→原值」的问题；备份/冲突 diff 增加竞态保护，冲突差异失败显示「差异暂不可用」。
+- 英文界面本地化 `--- 备份 <name>`、`+++ 磁盘当前内容`、`(无差异)` 与末尾换行提示。
+- 指令工作区含符号链接祖先时 `authorizePath` 统一用 realpath 比较目录链，不再 403；软链别名候选标记 `editable:false`，客户端下拉同时排除已去重/不可编辑项。
+- 模板弹窗支持填写必填变量（`templates.get` 声明 + `templates.preview` 渲染）：必填变量未填时禁用「填入编辑器」；英文界面提示内置模板正文为中文。
+- `g-templates` 的目标文件白名单支持宿主 `configEditor` 配置的自定义 `instructionFileCandidates` / `localInstructionFileCandidates`。
+
+### 使用统计与侧栏 chip
+- 主卡花费在部分模型未定价时显示 `+N 未定价` 徽标并提高脚注对比度；缺少币种或多币种不可合并时显示 `—`，不再回退成 USD。
+- 侧栏 chip：`mixed` 价格源显示「混合价格源」/未知来源单独兜底；多币种不再误报「没有价格」；`unpricedCount` 在 tooltip 与可见文本（`+`）提示；`aria-label` 包含实际摘要；隐藏标签页时跳过轮询；`usage.today` 缺币种时不默认 USD。
+- 额度卡在刷新（loading/error 带旧数据）时保持挂载，展开状态保留并在卡内显示「刷新中…」/错误重试；仅当额度来源相关时才查询 OpenDesign 状态；`QuotaOffNote` 在刷新加载期间不再闪没。
+- 展开的「趋势与模型」「用量记录」跟随主卡刷新（`tablesNonce` 驱动）并按需加载；`useOverview` 刷新失败保留旧数据并显示错误条。
+- 额度余额负数显示为 `-$0.043`（符号在货币符号前）；额度窗口名补齐 `budget` / `key_quota` / `daily` 与动态前缀的英文文案；日期箭头无障碍标签改为「上一条/下一条有记录的日期」；`calibration.cost` 改为 `estimated`。
+
+### 诊断与健康摘要
+- 修复确认弹窗在修复进行中禁用按钮并阻止重复提交（同步 ref 防重入）；导出下载在卸载时回收未到期的 Blob URL；删除永远不置位的复制死状态。
+- `health.drift` 增加 `checked` 字段：宿主缺少 `pluginManager` 或列举失败时 `health.summary.drift.checked=false` 且 `count=null`，诊断「技术详情」显示「未检查」而非 0 漂移；`compatLabel` 未知等级也走本地化兜底。
+
+### 工程卫生
+- `ACC.l10n` 从 `pages/agents.js` 迁入 `kernel.js`，页面之间不再依赖加载顺序；`ACC.fmt.bytes` 支持本地化兜底、`ACC.fmt.money` 修复负数符号与三位小数。
+- 删除无人使用的 `src/client/i18n/templates.js`（134 个死 key），客户端 i18n 片段从 6 个减到 5 个。
+- `scripts/verify.mjs`：i18n 片段改为按目录扫描；新增动态 i18n key 门禁（诊断 22 项检查 × check/impact/action 与 10 个分组、AGENTS 11 条规则 + generic，在 zh/en 字典缺失即失败）；`scripts/release.mjs` 发版时同步更新 `index.js` 的 `VERSION` 并重建校验。
+- 客户端测试不再依赖硬编码 Hook 下标展开折叠区，改用真实点击并断言折叠时不渲染数据；新增总览/AGENTS/模板/使用统计/诊断/健康摘要等覆盖；`loadApp` 测试注入 `setInterval` 桩防止定时器泄漏。
+- `scripts/interaction-regression.py` 与 `scripts/ui-write-regression.py` 对齐三页 UI 与新选择器；README 双语、`docs/07-GUIDE.md`、`docs/19-FEATURE-MAP.md`、`docs/DETAIL.*` 与 `docs/05-ACCEPTANCE-EVIDENCE.md` 首页说明同步。
+
 ## 0.38.0 — 2026-12-24
 
 **Agent 控制台 UI 大瘦身：一层导航 3 页，下架 7 个低价值页面，使用统计重排。**

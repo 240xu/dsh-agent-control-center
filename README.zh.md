@@ -4,7 +4,7 @@
 
 **给 DeepSeek Harness profile 的克制控制台。** `设置 → Agent 控制台` 只有三页——**总览**、**AGENTS.md**、**诊断**；`设置 → 使用统计` 是独立的一级入口。编辑并备份 `AGENTS.md`、查看真实 token 用量与花费、关注订阅额度、检查需要处理的问题；其余内容默认收起，需要时再展开。
 
-只用宿主官方服务：不编造数字、不起子进程、不为探测而执行工具；自有状态全部放在 `$DSH_HOME` 下的一个目录。联网按需开启：未配置额度来源时不发请求。
+只用宿主官方服务：不编造数字、不起子进程、不为探测而执行工具；自有状态全部放在 `$DSH_HOME` 下的一个目录。用量统计不发起网络请求；额度检查只访问 `quotaProviders` 显式配置的来源，或在 `quotaAutoDetect` 开启（默认）时从本 profile 实际路由自动发现的来源；把 `quotaAutoDetect` 设为 `false` 并清空 `quotaProviders` 即可完全离线。
 
 ![Agent 控制台 · 总览](docs/assets/overview.png)
 
@@ -16,13 +16,13 @@
 
 ### 设置 → Agent 控制台
 
-- **总览** —— 一行状态、今日调用与 token、进入 `AGENTS.md` 与诊断的快捷按钮；底部「技术详情」默认收起，里面才是环境与模块状态。首屏不再有模块表、接口数或宿主原文。
-- **AGENTS.md** —— 文件选择器、编辑器与一行校验结果。保存、从内置模板填入内容（只进编辑器，由你确认保存）、打开备份并恢复旧版本都放在紧凑弹窗里；指令链范围与预算折叠在「范围与预算」。切换文件或离开页面时若有未保存内容，会先询问。
+- **总览** —— 一行状态、今日调用与 token、进入 `AGENTS.md` 与诊断的快捷按钮；底部「技术详情」默认收起，里面才是环境与模块状态。读取不到的数据源会显示「部分状态未知」，绝不伪装成绿色「运行正常」。首屏不再有模块表、接口数或宿主原文。
+- **AGENTS.md** —— 文件选择器、编辑器与一行校验结果。保存、从内置模板填入内容（先填写必填变量，渲染结果只进编辑器，由你确认保存）、打开备份并恢复旧版本都放在紧凑弹窗里；恢复前若有未保存草稿会明确警告且不会把草稿写回。指令链范围与预算折叠在「范围与预算」。切换文件或离开页面时若有未保存内容，会先询问。
 - **诊断** —— 先看结论（`系统正常` 或 `N 项需处理`），只展开失败/告警项；「全部检查」默认收起；「技术详情」首次展开时才读取插件、设置、配置漂移与兼容摘要。导出（Markdown/JSON）、「生成 AI 追问」与仅限插件自有存储的安全修复保留。
 
 ### 设置 → 使用统计
 
-- 唯一主卡：**花费**、总 tokens、调用次数、缓存命中率、四桶明细与一行峰谷/价格脚注；上方一行是日期切换与「采集用量」开关。
+- 唯一主卡：**花费**、总 tokens、调用次数、缓存命中率、四桶明细与一行峰谷/价格脚注；若部分模型未定价，花费旁有 `+N 未定价` 徽标；缺少币种或多币种不可合并时显示 `—`，不会猜成美元。上方一行是日期切换与「采集用量」开关。
 - 只有存在可用额度来源时才出现紧凑的「订阅额度」卡；检测、各窗口与 OpenDesign 登录收进「额度详情」。
 - 三个默认收起、首次展开才加载的区域：「趋势与模型」、**用量记录**（最近调用）、**高级**（日志上限、统计范围、价格来源、一致性与回放信息）。
 - 侧栏左下角 chip 显示今日 tokens 与估算花费，悬停可看峰谷与价格来源。
@@ -52,11 +52,11 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 
 ```bash
 # 从 npm（推荐）
-dsh plugin --profile web add dsh-agent-control-center@0.38.0
+dsh plugin --profile web add dsh-agent-control-center@0.38.1
 
 # 或从打包文件
-npm pack                       # → dsh-agent-control-center-0.38.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.38.0.tgz
+npm pack                       # → dsh-agent-control-center-0.38.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.38.1.tgz
 
 # 或从本地源码（绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -68,7 +68,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.38.0","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.38.1","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级

@@ -15,10 +15,10 @@ One first-level entry inside the DSH settings page: a small console for a profil
 | Page | In one line |
 |---|---|
 | Overview | status, today's usage, two shortcuts, technical details folded |
-| AGENTS.md | chain discovery, editor, built-in template insert, backups/restore, validation |
-| Diagnostics | issue-first checks, all checks folded, technical details on demand, export and safe fixes |
+| AGENTS.md | chain discovery, editor, built-in template variable fill and insert, backups/restore (draft warning), validation |
+| Diagnostics | issue-first checks, all checks folded, technical details on demand (unchecked drift shown honestly), export and safe fixes |
 
-`Settings → Usage` is a separate first-level entry: one headline card (spend, tokens, calls, cache hit rate), quotas when configured, and folded trend/models, records and advanced sections. `Settings → Models` carries the compact Temperature strip.
+`Settings → Usage` is a separate first-level entry: one headline card (spend, tokens, calls, cache hit rate, with a visible unpriced badge when incomplete), quotas when configured (kept mounted on refresh), and folded trend/models, records and advanced sections. `Settings → Models` carries the compact Temperature strip.
 
 ## Data and privacy
 

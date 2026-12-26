@@ -1,16 +1,16 @@
-# 功能全景（v0.38.0）
+# 功能全景（v0.38.1）
 
 > 当前状态：14 个后端模块；客户端只保留 3 个控制台页面 + 使用统计一级分区 + 模型页温度小条。
 > 复核方式：`node scripts/verify.mjs`（模块/页面/文案完整性）+ `/__agent-control-center/health`（真机状态）。
 
-## 一、界面（0.38.0）
+## 一、界面（0.38.1）
 
 ### 设置 → Agent 控制台（一层导航：总览 ｜ AGENTS.md ｜ 诊断）
 
 | 页面 | 能力 | 数据来源 |
 |---|---|---|
-| **总览** | 需要处理的事项（或“运行正常”）、今日调用/tokens、编辑 AGENTS.md / 查看诊断快捷入口；「技术详情」收起显示环境与模块状态 | `overview.summary` |
-| **AGENTS.md** | 文件选择、编辑器、保存/冲突/备份、11 条校验（info 收起）；「范围与预算」折叠；「模板」弹窗填入内置模板；「备份」弹窗查看差异与恢复；未保存切换确认 | `agents.*`、`templates.list/preview` |
+| **总览** | 需要处理的事项（或“运行正常”；数据源不可用时显示“部分状态未知”而非正常）、今日调用/tokens、编辑 AGENTS.md / 查看诊断快捷入口；「技术详情」收起显示环境与模块状态；支持 `{refresh:true}` 强制刷新诊断摘要 | `overview.summary` |
+| **AGENTS.md** | 文件选择、编辑器、保存/冲突/备份、11 条校验（info 收起）；「范围与预算」折叠；「模板」弹窗填写必填变量后填入内置模板（`templates.get` 声明变量 + `templates.preview` 渲染）；「备份」弹窗查看差异与恢复（草稿警告）；未保存切换确认 | `agents.*`、`templates.list/get/preview` |
 | **诊断** | 结论行、只展开问题项、全部检查折叠；「技术详情」首次展开才调 `health.summary`；AI 追问、导出、仅插件存储的安全修复 | `diagnostics.*`、`health.summary` |
 
 ### 设置 → 使用统计（`agent-control-usage`）
@@ -79,6 +79,6 @@
 
 ## 六、测试与门禁
 
-- `node scripts/build-client.mjs`：只打包 `src/client/pages/{overview,agents,diagnostics,usage}.js` + 6 个 i18n 片段。
-- `node scripts/verify.mjs`：14 个模块；有 UI 的模块要求 Host/页面/i18n/测试齐全，纯 API 模块标 `api`。
+- `node scripts/build-client.mjs`：只打包 `src/client/pages/{overview,agents,diagnostics,usage}.js` + 5 个 i18n 片段。
+- `node scripts/verify.mjs`：14 个模块；有 UI 的模块要求 Host/页面/i18n/测试齐全，纯 API 模块标 `api`；同时校验诊断检查/分组与 AGENTS 规则等动态 i18n key 在 zh/en 均存在。
 - `node --test tests/*.test.mjs`：后端 + 客户端渲染/契约测试。

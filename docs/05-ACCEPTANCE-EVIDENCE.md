@@ -1,5 +1,7 @@
 # 交付报告 · DSH Agent Control Center 0.1.0
 
+> 历史验收记录：以下逐页证据对应当时的页面版本；0.38.x 三页界面（总览 / AGENTS.md / 诊断）与使用统计的当前交互回归见 `scripts/interaction-regression.py`（0.38.1 已按新 UI 更新）。
+
 > 按 PROMPT-FINAL §13.5 / 附录 C.5 模板填写。目标环境：DSH `0.2.2-rc.5`（`/opt/dsh-0222`），Node `v24.22.2`，Linux x64，`profile=accverify`（隔离验收 profile）。
 > 证据等级沿用规格：**VERIFIED**（本机实际运行观察）/ **SOURCE-CONFIRMED**（读到宿主源码/类型）/ **INFERRED** / **UNKNOWN**。
 

@@ -97,26 +97,29 @@ with sync_playwright() as p:
     time.sleep(1.4)
     page.get_by_text('Agent Control Center', exact=True).first.click(timeout=6000)
     time.sleep(2.5)
-    item = page.locator('.acc-nav-item:has-text("AGENTS.md")').first
-    item.scroll_into_view_if_needed()
-    item.click(timeout=5000)
+    tab = page.locator('.acc-tabs button').filter(has_text='AGENTS.md').first
+    tab.click(timeout=5000)
     for _ in range(40):
         if page.locator('.acc-root textarea[aria-label="Editor"]').count() > 0:
             break
         time.sleep(0.5)
 
-    rows = page.locator('.acc-root button').filter(has_text='AGENTS.md')
-    picked = None
-    for index in range(rows.count()):
-        label = rows.nth(index).inner_text()
-        if 'Project' in label and 'AGENTS.md' in label:
-            picked = rows.nth(index)
-            break
-    rec('project row present', picked is not None, f'{rows.count()} rows')
-    if picked is None:
+    picked = page.evaluate("""(target) => {
+      const sel = document.querySelector('.acc-root select.acc-select');
+      if (!sel) return '';
+      const options = [...sel.options].filter((option) => !option.disabled);
+      const exact = options.find((option) => option.value === target);
+      const byName = options.find((option) => option.value.endsWith('/' + target.split('/').pop()));
+      const option = exact || byName || options[0];
+      if (!option) return '';
+      sel.value = option.value;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return option.value;
+    }""", TARGET)
+    rec('target file selectable', picked != '', picked)
+    if picked == '':
         browser.close()
         sys.exit(1)
-    picked.click(timeout=6000)
     time.sleep(2)
 
     editor = '.acc-root textarea[aria-label="Editor"]'
@@ -140,7 +143,7 @@ with sync_playwright() as p:
     save.click(timeout=6000)
     # Saving is two-step: the page computes the on-disk diff and asks for
     # confirmation in a host modal (portalled outside .acc-root), then writes.
-    confirm = page.get_by_role('button', name='Back up, then save')
+    confirm = page.locator('[role=dialog]').last.locator('button').filter(has_text='Save')
     for _ in range(30):
         if confirm.count() > 0:
             break
@@ -148,7 +151,11 @@ with sync_playwright() as p:
     modal = page.evaluate("() => document.querySelectorAll('[role=dialog]').length")
     rec('save asks for confirmation', confirm.count() > 0, f'{modal} dialog(s)')
     if confirm.count() > 0:
-        confirm.first.click(timeout=6000)
+        for _ in range(30):
+            if not confirm.last.is_disabled():
+                break
+            time.sleep(0.4)
+        confirm.last.click(timeout=6000)
         time.sleep(1)
     for _ in range(60):
         after_hash, after_len = digest()
