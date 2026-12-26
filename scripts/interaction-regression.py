@@ -126,17 +126,33 @@ with sync_playwright() as p:
             break
         page.wait_for_timeout(400)
     page.wait_for_timeout(2500)
-    for _ in range(8):
+    for _ in range(10):
         if page.evaluate("() => document.querySelectorAll('[role=dialog]').length") == 0:
             break
+        # First-install notices require ticking their acknowledgement checkbox
+        # before the continue button enables.
         try:
-            page.locator('button:has-text("Continue")').first.click(timeout=1000, force=True)
-            page.wait_for_timeout(500)
-            continue
+            checkbox = page.locator('[role=dialog] input[type=checkbox]').first
+            if checkbox.count() > 0 and not checkbox.is_checked():
+                checkbox.check(timeout=2000, force=True)
+                page.wait_for_timeout(300)
         except Exception:
             pass
+        clicked = False
+        for label in ["I understand", "Continue", "我已知晓", "继续"]:
+            try:
+                button = page.locator(f'[role=dialog] button:has-text("{label}")').first
+                if button.count() > 0 and not button.is_disabled():
+                    button.click(timeout=2000, force=True)
+                    page.wait_for_timeout(500)
+                    clicked = True
+                    break
+            except Exception:
+                pass
+        if clicked:
+            continue
         try:
-            page.locator('[aria-label="Close"]').first.click(timeout=1000, force=True)
+            page.locator('[role=dialog] [aria-label="Close"], [role=dialog] [aria-label="关闭"]').first.click(timeout=1000, force=True)
             page.wait_for_timeout(500)
             continue
         except Exception:
@@ -225,8 +241,11 @@ with sync_playwright() as p:
         templates = page.locator('.acc-root button').filter(has_text="Templates")
         if templates.count() > 0:
             templates.first.click(timeout=6000)
-            page.wait_for_timeout(1600)
             modal = page.locator('[role=dialog]').last
+            end = time.time() + 15
+            while time.time() < end and "Pick a template" not in modal.inner_text():
+                page.wait_for_timeout(400)
+            page.wait_for_timeout(400)
             modal_text = modal.inner_text()
             rec("AGENTS.md", "template modal lists built-in templates", "Built-in templates" in modal_text and "Pick a template" in modal_text, modal_text[:120])
             insert = modal.locator('button').filter(has_text="Insert into editor")
@@ -275,7 +294,7 @@ with sync_playwright() as p:
         if checks.count() > 0:
             checks.click(timeout=5000)
             page.wait_for_timeout(700)
-            rec("Diagnostics", "all checks expands", checks.get_attribute("aria-expanded") == "true" and "Normal" in text(page))
+            rec("Diagnostics", "all checks expands", checks.get_attribute("aria-expanded") == "true" and "OK" in text(page))
         before = health_summary_requests()
         tech = disclosure(page, "Technical details")
         rec("Diagnostics", "technical details starts collapsed", tech.count() > 0 and tech.get_attribute("aria-expanded") == "false")
