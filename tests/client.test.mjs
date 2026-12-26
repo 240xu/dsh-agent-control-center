@@ -240,11 +240,11 @@ async function loadClient(answers) {
   }
 
   // The page loads through ACC.api; answer every RPC from the test's table.
-  ACC.api = async (name) => {
+  ACC.api = async (name, params) => {
     apiCalls.push(name)
     const answer = answers[name]
     if (answer === undefined) throw new Error(`unexpected API call: ${name}`)
-    return typeof answer === 'function' ? answer() : answer
+    return typeof answer === 'function' ? answer(params) : answer
   }
   const dirs = ['i18n', 'pages']
   const files = []
@@ -851,4 +851,84 @@ test('agents: saving keeps the saved buffer while the stale read is still pendin
   view = await renderAgents(client)
   const editorAfterStale = view.hosts.find((node) => node.type === 'textarea')
   assert.equal(editorAfterStale.props.ref.current.value, '# Edited\n', 'a stale read must not undo the saved buffer')
+})
+
+test('templates modal: required variable cannot insert until filled', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{
+      id: 't1',
+      source: 'builtin',
+      title: { zh: '模板一', en: 'Template one' },
+      description: { zh: '描述', en: 'Description' },
+    }],
+    total: 1,
+    truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 't1',
+    source: 'builtin',
+    variables: [{ name: 'projectName', label: { zh: '项目名', en: 'Project name' }, required: true, example: 'demo' }],
+    preview: { text: '# {{projectName}}', missing: ['projectName'] },
+  }
+  let previewParams = null
+  client.answers['templates.preview'] = (params) => {
+    previewParams = params
+    const name = params && params.variables && typeof params.variables.projectName === 'string' && params.variables.projectName.length > 0
+      ? params.variables.projectName
+      : ''
+    return {
+      text: `# ${name || '{{projectName}}'}`,
+      diff: '',
+      added: 0,
+      removed: 0,
+      nextBytes: name ? 7 : 18,
+      variables: { provided: name ? ['projectName'] : [], missing: name ? [] : ['projectName'] },
+    }
+  }
+  let view = await renderAgents(client)
+  const templates = findButton(view, client.translate('agents.templates'))
+  assert.ok(templates, 'templates button must render')
+  templates.props.onClick()
+  view = await renderAgents(client)
+  const insertButtons = findButtons(view, client.translate('agents.templateInsert'))
+  const insert = insertButtons[insertButtons.length - 1]
+  assert.ok(insert, 'template modal must render the insert action')
+  assert.equal(insert.props.disabled, true, 'a required missing variable must disable insert')
+
+  const input = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === '项目名')
+  assert.ok(input, `the declared variable input must render; got: ${view.text.slice(0, 300)}`)
+  input.props.onChange({ target: { value: 'demo' } })
+  view = await renderAgents(client)
+  const enabledInserts = findButtons(view, client.translate('agents.templateInsert'))
+  const enabled = enabledInserts[enabledInserts.length - 1]
+  assert.equal(enabled.props.disabled, false, 'filling the required variable enables insert');
+  enabled.props.onClick()
+  view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  assert.equal(textarea.props.ref.current.value, '# demo')
+})
+
+test('templates modal: English UI notes that built-in template bodies are Chinese', async () => {
+  const client = await loadClient({})
+  client.document.documentElement.lang = 'en'
+  const t = englishTranslator(client)
+  primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{ id: 't1', source: 'builtin', title: { zh: '模板一', en: 'Template one' }, description: { zh: '', en: '' } }],
+    total: 1,
+    truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 't1',
+    source: 'builtin',
+    variables: [],
+    preview: { text: '# 中文内容', missing: [] },
+  }
+  client.answers['templates.preview'] = { text: '# 中文内容', diff: '', added: 0, removed: 0, nextBytes: 8, variables: { provided: [], missing: [] } }
+  let view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
+  findButton(view, t('agents.templates')).props.onClick()
+  view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
+  assert.match(view.text, /provided in Chinese/)
 })

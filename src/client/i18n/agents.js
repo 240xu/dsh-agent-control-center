@@ -116,6 +116,8 @@ ACC.addI18n({
     'agents.templatePreviewing': '正在渲染…',
     'agents.templatePreviewFailed': '预览失败，请换一个模板',
     'agents.templateMissing': '模板里还有未填写的变量：{names}',
+    'agents.templateMissingRule': '先填写带 * 的必填变量',
+    'agents.templateBodyLanguageNote': '内置模板正文为中文，填入后可自行修改',
     'agents.templateInsert': '填入编辑器',
 
     'agents.switchTitle': '切换文件？',
@@ -262,6 +264,8 @@ ACC.addI18n({
     'agents.templatePreviewing': 'Rendering…',
     'agents.templatePreviewFailed': 'Preview failed; pick another template',
     'agents.templateMissing': 'Placeholders left in the template: {names}',
+    'agents.templateMissingRule': 'Fill in the required (*) variables first',
+    'agents.templateBodyLanguageNote': 'Built-in template bodies are provided in Chinese; edit them after inserting.',
     'agents.templateInsert': 'Insert into editor',
 
     'agents.switchTitle': 'Switch file?',

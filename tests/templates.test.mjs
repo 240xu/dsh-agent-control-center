@@ -31,7 +31,7 @@ async function setup(t, options = {}) {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
   })
-  const ctx = fakeCtx({ services: {} })
+  const ctx = fakeCtx({ services: options.services ?? {} })
   const config = normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') }))
   const core = createCore({ ctx, config, log: { info() {}, warn() {}, error() {} } })
   core.version = '0.1.0-test'
@@ -596,4 +596,38 @@ test('templates.update: concurrent updates cannot lose each other', async (t) =>
   const stored = JSON.parse(await readFile(path.join(home, 'acc', 'templates', 'race-doc.json'), 'utf8'))
   assert.equal(stored.createdAt, created.template.createdAt, 'createdAt survives both writers')
   assert.match(read.content, /# [ab]\n/, 'one of the two writes is the final document')
+})
+
+test('templates: preview accepts a custom instructionFileCandidates name', async (t) => {
+  const { home, module } = await setup(t, {
+    services: {
+      configEditor: {
+        configuration: () => [{
+          entry: { options: { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: {} } },
+          inherited: { instructionFileCandidates: ['CUSTOM.md'], localInstructionFileCandidates: ['CUSTOM.local.md'] },
+          override: {},
+        }],
+      },
+    },
+  })
+  const target = path.join(home, 'CUSTOM.md')
+  await writeFile(target, '# Old\n', 'utf8')
+  const preview = await module.methods['templates.preview']({
+    id: 'agents-md-minimal',
+    path: target,
+    variables: { projectName: 'demo' },
+  })
+  assert.equal(preview.path, target)
+  assert.equal(preview.exists, true)
+  assert.match(preview.diff, /^\+# demo/m)
+
+  await writeFile(path.join(home, 'EVIL.md'), '# Evil\n', 'utf8')
+  await assert.rejects(
+    () => module.methods['templates.preview']({ id: 'agents-md-minimal', path: path.join(home, 'EVIL.md'), variables: { projectName: 'demo' } }),
+    (error) => error.code === 'forbidden',
+  )
+  await assert.rejects(
+    () => module.methods['templates.preview']({ id: 'agents-md-minimal', path: path.join(home, '..', 'CUSTOM.md'), variables: { projectName: 'demo' } }),
+    (error) => error.code === 'forbidden' || error.code === 'bad_request',
+  )
 })

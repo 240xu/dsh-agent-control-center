@@ -580,9 +580,12 @@
   }
 
   /**
-   * Built-in templates modal: lists only built-in templates, renders the picked
-   * one through `templates.preview` (default/auto values applied by the host),
-   * and inserts the rendered text into the editor buffer without writing disk.
+   * Built-in templates modal: lists only built-in templates, reads the picked
+   * template's declared variables through `templates.get`, renders it through
+   * `templates.preview` with the current variable values, and inserts the
+   * rendered text into the editor buffer without writing disk. Required
+   * variables without a value are listed by the host as `missing`; insert stays
+   * disabled until none remain.
    * @param {{ t: Function, docPath: string, onClose: Function, onInsert: Function }} props
    */
   function TemplatesModal(props) {
@@ -590,8 +593,11 @@
     const [reloadTick, setReloadTick] = ACC.useState(0)
     const [listState, setListState] = ACC.useState({ status: 'loading' })
     const [selectedId, setSelectedId] = ACC.useState('')
+    const [detailState, setDetailState] = ACC.useState({ status: 'idle', variables: [] })
+    const [values, setValues] = ACC.useState({})
     const [preview, setPreview] = ACC.useState({ status: 'idle' })
     const language = ACC.l10n.lang()
+    const valuesKey = JSON.stringify(values)
 
     ACC.useEffect(() => {
       let alive = true
@@ -615,12 +621,52 @@
 
     ACC.useEffect(() => {
       if (selectedId === '' || typeof docPath !== 'string' || docPath.length === 0) {
+        setDetailState({ status: 'idle', variables: [] })
+        return undefined
+      }
+      let alive = true
+      setDetailState({ status: 'loading', variables: [] })
+      ACC.api('templates.get', { id: selectedId, path: docPath, variables: {} }).then(
+        (result) => {
+          if (!alive) return
+          const declared = result && Array.isArray(result.variables) ? result.variables : []
+          setDetailState({ status: 'ready', variables: declared })
+          setValues((previous) => {
+            const next = {}
+            for (const variable of declared) {
+              if (variable === null || typeof variable !== 'object' || typeof variable.name !== 'string') continue
+              next[variable.name] = typeof previous[variable.name] === 'string' ? previous[variable.name] : ''
+            }
+            return next
+          })
+        },
+        (error) => {
+          if (alive) setDetailState({ status: 'error', error, variables: [] })
+        },
+      )
+      return () => {
+        alive = false
+      }
+    }, [selectedId, docPath, reloadTick])
+
+    ACC.useEffect(() => {
+      if (selectedId === '' || typeof docPath !== 'string' || docPath.length === 0) {
         setPreview({ status: 'idle' })
         return undefined
       }
       let alive = true
       setPreview({ status: 'loading' })
-      ACC.api('templates.preview', { id: selectedId, path: docPath, variables: {} }).then(
+      const provided = {}
+      let parsed = {}
+      try {
+        parsed = JSON.parse(valuesKey)
+      } catch {
+        parsed = {}
+      }
+      for (const [name, value] of Object.entries(parsed)) {
+        if (typeof value === 'string' && value.length > 0) provided[name] = value
+      }
+      ACC.api('templates.preview', { id: selectedId, path: docPath, variables: provided }).then(
         (result) => {
           if (!alive) return
           const variables = result && result.variables ? result.variables : {}
@@ -637,7 +683,7 @@
       return () => {
         alive = false
       }
-    }, [selectedId, docPath, reloadTick])
+    }, [selectedId, docPath, reloadTick, valuesKey])
 
     let body
     if (listState.status === 'loading') {
@@ -649,6 +695,7 @@
     } else {
       const selected = listState.items.find((item) => item.id === selectedId) || null
       const description = selected ? localized(selected.description, language) : ''
+      const declared = detailState.variables
       body = [
         h(
           'div',
@@ -669,6 +716,37 @@
           ),
         ),
         description ? h('div', { key: 'desc', style: { fontSize: 12, color: V.secondary } }, description) : null,
+        language === 'en'
+          ? h(C.Notice, { key: 'lang', tone: 'info' }, t('agents.templateBodyLanguageNote'))
+          : null,
+        declared.length > 0
+          ? h(
+              'div',
+              { key: 'vars', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              declared.map((variable) => {
+                const name = String(variable.name)
+                const label = localized(variable.label, language) || name
+                const inputId = `acc-agents-template-var-${name}`
+                return h(
+                  'div',
+                  { key: name, className: 'acc-field' },
+                  h('label', { className: 'acc-label', htmlFor: inputId }, variable.required === true ? `${label} *` : label),
+                  h('input', {
+                    id: inputId,
+                    type: 'text',
+                    className: 'acc-input',
+                    value: values[name] ?? '',
+                    placeholder: String(variable.example || variable.default || ''),
+                    'aria-label': label,
+                    spellCheck: 'false',
+                    onChange: (event) => setValues((previous) => ({ ...previous, [name]: event.target.value })),
+                  }),
+                )
+              }),
+            )
+          : detailState.status === 'error'
+            ? h(C.Notice, { key: 'vars', tone: 'danger' }, t('agents.templatesFailed'))
+            : null,
         h(
           'div',
           { key: 'preview', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -686,6 +764,7 @@
       ]
     }
 
+    const insertReady = preview.status === 'ready' && preview.missing.length === 0
     return h(
       C.Modal,
       {
@@ -697,7 +776,14 @@
           h(C.Btn, { onClick: props.onClose }, t('common.cancel')),
           h(
             C.Btn,
-            { tone: 'primary', disabled: preview.status !== 'ready', onClick: () => props.onInsert(preview.text) },
+            {
+              tone: 'primary',
+              disabled: !insertReady,
+              title: insertReady ? undefined : t('agents.templateMissingRule'),
+              onClick: () => {
+                if (insertReady) props.onInsert(preview.text)
+              },
+            },
             t('agents.templateInsert'),
           ),
         ),
