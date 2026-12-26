@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import vm from 'node:vm'
+import { RULES } from '../lib/core/markdown-checks.js'
 
 const SRC = path.resolve(import.meta.dirname, '..', 'src', 'client')
 
@@ -63,13 +64,7 @@ function makeReact() {
  * @param {{ cells: any[], effects: Array<Function> }} store
  * @returns {Promise<string>}
  */
-async function renderToText(component, props, store, seed = {}) {
-  // Hooks in a page are called in a fixed order, so a test can pre-seed one cell
-  // to exercise a branch that only shows after a click (a collapsed disclosure,
-  // a flipped switch) without a DOM event dispatcher.
-  for (const [index, value] of Object.entries(seed)) {
-    if (store.cells[index] === undefined) store.cells[index] = value
-  }
+async function renderToText(component, props, store) {
   let text = ''
   for (let pass = 0; pass < 20; pass += 1) {
     store.index = 0
@@ -138,10 +133,7 @@ function plainText(node) {
  * Render a page and return its final text plus its current host elements, so a
  * test can invoke a real onClick/onChange handler and render again.
  */
-async function renderInteractive(component, props, store, seed = {}) {
-  for (const [index, value] of Object.entries(seed)) {
-    if (store.cells[index] === undefined) store.cells[index] = value
-  }
+async function renderInteractive(component, props, store) {
   let hostList = []
   let lastText = null
   let stable = 0
@@ -1102,4 +1094,29 @@ test('diagnostics: fix confirmation cannot submit twice while a fix is running',
   confirm.props.onClick()
   confirm.props.onClick()
   assert.equal(fixCalls, 1, 'a double submit must reach diagnostics.fix once')
+})
+
+test('i18n: every diagnostic check/group and agent rule has zh/en copy', async () => {
+  const client = await loadClient({})
+  const diagnostics = await readFile(path.join(SRC, '..', '..', 'lib', 'modules', 'f-diagnostics.js'), 'utf8')
+  const checkIds = new Set()
+  const groupIds = new Set()
+  for (const match of diagnostics.matchAll(/\bid:\s*'([a-z]+\.[a-zA-Z]+)',\s*group:\s*'([a-z]+)'/g)) {
+    checkIds.add(match[1])
+    groupIds.add(match[2])
+  }
+  assert.ok(checkIds.size >= 20, 'check ids must be extracted from the backend manifest')
+  for (const locale of ['zh', 'en']) {
+    const dict = client.ACC.i18n[locale]
+    for (const id of checkIds) {
+      for (const prefix of ['diagnostics.check', 'diagnostics.impact', 'diagnostics.action']) {
+        assert.equal(typeof dict[`${prefix}.${id}`], 'string', `${locale} missing ${prefix}.${id}`)
+      }
+    }
+    for (const group of groupIds) assert.equal(typeof dict[`diagnostics.group.${group}`], 'string', `${locale} missing diagnostics.group.${group}`)
+    for (const rule of [...Object.values(RULES), 'generic']) {
+      assert.equal(typeof dict[`agents.rule.${rule}.reason`], 'string', `${locale} missing agents.rule.${rule}.reason`)
+      assert.equal(typeof dict[`agents.rule.${rule}.fix`], 'string', `${locale} missing agents.rule.${rule}.fix`)
+    }
+  }
 })

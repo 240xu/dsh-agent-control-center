@@ -7,6 +7,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { RULES } from '../lib/core/markdown-checks.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const problems = []
@@ -201,6 +202,31 @@ for (const [id, host, page, i18n, test] of MODULES) {
       const key = match[1]
       if (!known.has(key)) problems.push(`${file}: translated key "${key}" is missing from the dictionaries`)
     }
+  }
+  // Dynamic template keys cannot be found by the literal scan above: the
+  // diagnostics page builds check/impact/action/group keys from the backend
+  // manifest, and the AGENTS page builds rule keys from the check registry.
+  // Every id the backend can emit must have copy in both languages.
+  const requireBoth = (key, label) => {
+    for (const locale of ['zh', 'en']) {
+      if (!locales[locale].has(key)) problems.push(`${label}: dynamic i18n key "${key}" is missing from the ${locale} dictionary`)
+    }
+  }
+  const diagnosticsCode = await text('lib/modules/f-diagnostics.js')
+  const checkIds = new Set()
+  const groupIds = new Set()
+  for (const match of diagnosticsCode.matchAll(/\bid:\s*'([a-z]+\.[a-zA-Z]+)',\s*group:\s*'([a-z]+)'/g)) {
+    checkIds.add(match[1])
+    groupIds.add(match[2])
+  }
+  if (checkIds.size === 0) problems.push('diagnostics dynamic i18n gate: no check ids extracted from lib/modules/f-diagnostics.js')
+  for (const id of checkIds) {
+    for (const prefix of ['diagnostics.check', 'diagnostics.impact', 'diagnostics.action']) requireBoth(`${prefix}.${id}`, 'diagnostics')
+  }
+  for (const group of groupIds) requireBoth(`diagnostics.group.${group}`, 'diagnostics')
+  for (const rule of [...Object.values(RULES), 'generic']) {
+    requireBoth(`agents.rule.${rule}.reason`, 'agents')
+    requireBoth(`agents.rule.${rule}.fix`, 'agents')
   }
 }
 

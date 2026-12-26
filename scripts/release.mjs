@@ -13,7 +13,7 @@
  * @module dsh-agent-control-center/scripts/release
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -68,6 +68,15 @@ if (dryRun) {
 
 const nextVersion = run('npm', ['version', bump, '--no-git-tag-version']).replace(/^v/, '')
 process.stdout.write(`release: version ${nextVersion}\n`)
+
+// index.js carries its own VERSION literal for /health; keep it in lockstep.
+const indexPath = path.join(ROOT, 'index.js')
+const indexSource = readFileSync(indexPath, 'utf8')
+const nextIndex = indexSource.replace(/export const VERSION = '[^']+'/, `export const VERSION = '${nextVersion}'`)
+if (nextIndex === indexSource) fail('index.js VERSION literal not found; bump it by hand')
+writeFileSync(indexPath, nextIndex, 'utf8')
+gate('rebuild client after version bump', process.execPath, ['scripts/build-client.mjs'])
+gate('version-sync verify', process.execPath, ['scripts/verify.mjs'])
 
 const packed = run('npm', ['pack', '--silent'])
 const tarball = packed.split('\n').filter(Boolean).pop()
