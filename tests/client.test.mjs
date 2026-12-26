@@ -549,3 +549,24 @@ test('overview: real problems replace the calm line and point at the owning page
   assert.match(text, /指令文件：0 个错误、3 个警告/)
   assert.doesNotMatch(text, /运行正常/)
 })
+
+test('kernel: ACC.fmt.money renders negative amounts with the sign before the symbol', async () => {
+  const client = await loadClient({})
+  assert.equal(client.ACC.fmt.money(-0.043, 'USD'), '-$0.043')
+  assert.equal(client.ACC.fmt.money(-12, 'CNY'), '-¥12.00')
+})
+
+test('kernel: ACC.fmt.bytes localizes its unavailable fallback and kernel owns ACC.l10n', async () => {
+  const client = await loadClient({})
+  assert.equal(client.ACC.fmt.bytes(NaN), 'Unknown')
+  assert.equal(client.ACC.l10n.hasCjk('中文'), true)
+  const kernel = await readFile(path.join(SRC, 'kernel.js'), 'utf8')
+  const agents = await readFile(path.join(SRC, 'pages', 'agents.js'), 'utf8')
+  assert.match(kernel, /ACC\.l10n = \(function createL10n\(\)/)
+  assert.equal(agents.includes('ACC.l10n = (function createL10n()'), false, 'pages must not define the shared l10n helper')
+})
+
+test('i18n: only the five active fragments exist', async () => {
+  const files = (await readdir(path.join(SRC, 'i18n'))).filter((name) => name.endsWith('.js')).sort()
+  assert.deepEqual(files, ['agents.js', 'common.js', 'diagnostics.js', 'overview.js', 'usage.js'])
+})

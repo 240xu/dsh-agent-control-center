@@ -114,7 +114,7 @@ const MODULES = [
   ['tools', 'lib/modules/b-tools.js', null, null, 'tests/tools.test.mjs'],
   ['sessions', 'lib/modules/c-sessions.js', null, null, 'tests/sessions.test.mjs'],
   ['meta', 'lib/modules/e-meta.js', null, null, 'tests/meta.test.mjs'],
-  ['templates', 'lib/modules/g-templates.js', null, 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
+  ['templates', 'lib/modules/g-templates.js', null, null, 'tests/templates.test.mjs'],
   ['instruction', 'lib/modules/j-instruction.js', null, null, 'tests/instruction.test.mjs'],
   ['workspace', 'lib/modules/k-workspace.js', null, null, 'tests/workspace.test.mjs'],
   ['health', 'lib/modules/l-health.js', null, null, 'tests/health-check.test.mjs'],
@@ -143,7 +143,9 @@ for (const [id, host, page, i18n, test] of MODULES) {
     ...MODULES.map(([, , page]) => page).filter((page) => page !== null),
     'src/client/app.js',
   ]
-  const i18nFiles = ['src/client/i18n/common.js', ...MODULES.map(([, , , i18n]) => i18n).filter((file) => file !== null)]
+  // Scan the directory, not the module table: a fragment bundled by build-client
+  // must be checked for zh/en parity even before it is wired into a module row.
+  const i18nFiles = (await readdir(path.join(ROOT, 'src/client/i18n'))).filter((name) => name.endsWith('.js')).sort().map((name) => `src/client/i18n/${name}`)
   const known = new Set()
   // Per-locale dictionaries: a key present in only one language renders as its
   // raw name for the other audience, which no amount of "exists somewhere"

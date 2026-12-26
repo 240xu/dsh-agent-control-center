@@ -762,9 +762,15 @@ C.Truncated = function Truncated(props) {
 /* -------------------------------------------------------------------------- */
 
 ACC.fmt = {
-  /** @param {number} bytes @returns {string} */
-  bytes(bytes) {
-    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '未知'
+  /**
+   * @param {number} bytes
+   * @param {string} [unknownText] localized fallback for invalid input
+   * @returns {string}
+   */
+  bytes(bytes, unknownText) {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
+      return unknownText !== undefined ? unknownText : ACC.t('common.unknown')
+    }
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
     return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
@@ -798,14 +804,16 @@ ACC.fmt = {
     const amount = Number(value)
     if (!Number.isFinite(amount)) return '—'
     const code = String(currency || 'USD').toUpperCase()
-    // Keep two decimals for ordinary amounts and show up to six when the value is
-    // small, so a fraction of a cent never renders as zero.
-    const digits = Math.abs(amount) > 0 && Math.abs(amount) < 0.01 ? 6 : Math.max(2, minDigits)
-    const text = amount.toFixed(Math.min(6, digits))
-    if (code === 'USD') return `$${text}`
-    if (code === 'CNY') return `\u00a5${text}`
-    if (code === 'EUR') return `\u20ac${text}`
-    return `${code} ${text}`
+    const sign = amount < 0 ? '-' : ''
+    const magnitude = Math.abs(amount)
+    // Keep two decimals for ordinary amounts and show enough precision for small
+    // amounts, so a fraction of a cent never renders as zero.
+    const digits = magnitude > 0 && magnitude < 0.01 ? 6 : magnitude > 0 && magnitude < 0.1 ? 3 : Math.max(2, minDigits)
+    const text = magnitude.toFixed(Math.min(6, digits))
+    if (code === 'USD') return `${sign}$${text}`
+    if (code === 'CNY') return `${sign}\u00a5${text}`
+    if (code === 'EUR') return `${sign}\u20ac${text}`
+    return `${sign}${code} ${text}`
   },
   /** @param {number} value @returns {string} */
   num(value) {
@@ -877,6 +885,169 @@ ACC.annotateTruncation = function annotateTruncation(container) {
 
 ACC.components = C
 ACC.icons = ACC_ICONS
+/* --------------------------------------------------------------------------
+ * Shared page-side formatting attached to the kernel object.
+ *
+ * Shared by every page; lives in the kernel so no page depends on another
+ * page loading first. Cross-file symbols belong on `ACC` per the client contract
+ * (docs/01-CONTRACT.md §4.1); nothing here touches the host or the document
+ * tree beyond reading the declared UI language.
+ * ------------------------------------------------------------------------ */
+ACC.l10n = (function createL10n() {
+  /* CJK ideographs plus CJK/full-width punctuation: what the English UI must
+   * never render as its own copy. Data the user authored (file bodies, session
+   * titles, tool output) is exempt and stays visible. */
+  const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/
+
+  function lang() {
+    try {
+      if (typeof ACC.lang === 'function') {
+        const value = ACC.lang()
+        if (value === 'en' || value === 'zh') return value
+      }
+    } catch {
+      // fall through to the document language
+    }
+    let declared = 'zh'
+    try {
+      declared = String(document.documentElement.lang || 'zh')
+    } catch {
+      declared = 'zh'
+    }
+    return declared.toLowerCase().indexOf('en') === 0 ? 'en' : 'zh'
+  }
+
+  function locale() {
+    return lang() === 'en' ? 'en-US' : 'zh-CN'
+  }
+
+  function hasCjk(text) {
+    return CJK.test(String(text === null || text === undefined ? '' : text))
+  }
+
+  function lookup(key) {
+    const dictionary = ACC.i18n && ACC.i18n[lang()]
+    return dictionary && typeof dictionary[key] === 'string' ? dictionary[key] : undefined
+  }
+
+  /** Dictionary value for the current language, or `fallback`. */
+  function map(key, fallback) {
+    const value = lookup(key)
+    if (value !== undefined) return value
+    return fallback === undefined || fallback === null ? '' : String(fallback)
+  }
+
+  /**
+   * Host-provided free text. In Chinese it is shown as-is; in English a mapped
+   * translation wins, then ASCII-only host text is shown verbatim, and text
+   * that would leak CJK into the English UI is replaced by '' (the caller
+   * offers the original through `raw()`).
+   */
+  function host(key, hostText) {
+    const original = hostText === null || hostText === undefined ? '' : String(hostText)
+    if (original.length === 0) return ''
+    if (lang() !== 'en') return original
+    const mapped = lookup(key)
+    if (mapped !== undefined) return mapped
+    /* ASCII-only host text (evidence, codes, paths) is safe to show verbatim. */
+    if (hasCjk(original)) return ''
+    return original
+  }
+
+  /** Same as `host()` but never returns an empty string. */
+  function hostOr(key, hostText, fallback) {
+    const value = host(key, hostText)
+    return value.length > 0 ? value : String(fallback === undefined ? '' : fallback)
+  }
+
+  function toTime(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN
+    const parsed = Date.parse(String(value))
+    return Number.isFinite(parsed) ? parsed : NaN
+  }
+
+  /** Locale-aware relative time ("4 minutes ago" / "4 分钟前"); '' when unknown. */
+  function relTime(value, t) {
+    const time = toTime(value)
+    if (!Number.isFinite(time)) return t ? t('common.unknown') : ''
+    const delta = time - Date.now()
+    const abs = Math.abs(delta)
+    const minute = 60_000
+    const hour = 60 * minute
+    const day = 24 * hour
+    const month = 30 * day
+    const year = 365 * day
+    let unit = 'second'
+    let amount = Math.round(delta / 1000)
+    if (abs >= year) {
+      unit = 'year'
+      amount = Math.round(delta / year)
+    } else if (abs >= month) {
+      unit = 'month'
+      amount = Math.round(delta / month)
+    } else if (abs >= day) {
+      unit = 'day'
+      amount = Math.round(delta / day)
+    } else if (abs >= hour) {
+      unit = 'hour'
+      amount = Math.round(delta / hour)
+    } else if (abs >= minute) {
+      unit = 'minute'
+      amount = Math.round(delta / minute)
+    }
+    try {
+      return new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' }).format(amount, unit)
+    } catch {
+      return t ? t('common.unknown') : ''
+    }
+  }
+
+  /** Absolute local date-time; `t('common.unknown')` when the value is invalid. */
+  function dateTime(value, t) {
+    const text = ACC.fmt.dateTime(value)
+    if (text !== '未知') return text
+    return t ? t('common.unknown') : ''
+  }
+
+  /** Byte size; `unknownText` (or the localized unknown label) when invalid, never a fake 0. */
+  function bytes(value, t) {
+    const fallback = t ? t('common.unknown') : ACC.t('common.unknown')
+    return ACC.fmt.bytes(value, fallback)
+  }
+
+  function rawBlock(label, text) {
+    const value = text === null || text === undefined ? '' : String(text)
+    if (value.length === 0) return null
+    if (!(lang() === 'en' && hasCjk(value))) return null
+    return h(
+      'details',
+      { style: { marginTop: '2px' } },
+      h('summary', { style: { cursor: 'pointer', fontSize: '11px', color: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))' } }, label),
+      h(
+        'pre',
+        {
+          style: {
+            margin: '4px 0 0',
+            padding: '6px 8px',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+            fontSize: '11px',
+            lineHeight: '16px',
+            border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
+            borderRadius: '6px',
+            color: 'var(--dsw-alias-label-secondary, #61666b)',
+          },
+          lang: 'zh',
+        },
+        value,
+      ),
+    )
+  }
+
+  return { lang, locale, hasCjk, map, host, hostOr, relTime, dateTime, bytes, raw: rawBlock }
+})();
+
 ACC.useState = useState
 ACC.useEffect = useEffect
 ACC.useMemo = useMemo
