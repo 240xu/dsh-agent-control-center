@@ -1265,7 +1265,6 @@
     reloadRef.current = state.reload
     const overviewStamp = data !== null && typeof data.generatedAt === 'string' ? data.generatedAt : null
     const refreshOverview = useCallback(() => {
-      setTablesNonce((value) => value + 1)
       state.reload(true)
     }, [state.reload])
     // The folded model/records tables stay mounted when open; bump their read

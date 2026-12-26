@@ -101,7 +101,12 @@
             h(
               'div',
               { key: entry.key, className: 'acc-row' },
-              h('span', null, t('overview.sourceUnavailable', { source: entry.source, reason: entry.reason || t('common.unknown') })),
+              h('span', null, t('overview.sourceUnavailable', {
+                source: entry.source,
+                reason: entry.reason.length > 0 && !(ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(entry.reason))
+                  ? entry.reason
+                  : t('overview.sourceReasonUnavailable'),
+              })),
               h(C.Btn, { tone: 'ghost', onClick: () => navigate(entry.page), ariaLabel: entry.ariaLabel }, entry.action),
             ),
           ),

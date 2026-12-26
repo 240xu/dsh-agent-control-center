@@ -1120,3 +1120,20 @@ test('i18n: every diagnostic check/group and agent rule has zh/en copy', async (
     }
   }
 })
+
+test('overview: English UI does not leak a Chinese backend reason', async () => {
+  const client = await loadClient({})
+  client.document.documentElement.lang = 'en'
+  const t = englishTranslator(client)
+  client.answers['overview.summary'] = {
+    environment: {},
+    modules: [],
+    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
+    diagnostics: { available: false, reason: '模块仍在初始化' },
+    agents: { available: true, issues: { error: 0, warn: 0 } },
+  }
+  const view = await renderInteractive(client.pages.get('overview').render, { t, navigate() {} }, client.react.store)
+  assert.doesNotMatch(view.text, /模块仍在初始化/)
+  assert.match(view.text, /Some status unavailable/)
+  assert.match(view.text, /temporarily unavailable/)
+})

@@ -1879,6 +1879,7 @@ ACC.addI18n({
     'overview.sourceDiagnostics': '诊断',
     'overview.sourceAgents': '指令文件',
     'overview.sourceUnavailable': '{source}暂不可用：{reason}',
+    'overview.sourceReasonUnavailable': '原因暂不可用',
     'overview.refreshing': '刷新中…',
     'overview.attentionDiagnostics': '诊断：{errors} 个错误、{warnings} 个警告',
     'overview.attentionAgents': '指令文件：{errors} 个错误、{warnings} 个警告',
@@ -1915,6 +1916,7 @@ ACC.addI18n({
     'overview.sourceDiagnostics': 'Diagnostics',
     'overview.sourceAgents': 'Instruction files',
     'overview.sourceUnavailable': '{source} unavailable: {reason}',
+    'overview.sourceReasonUnavailable': 'temporarily unavailable',
     'overview.refreshing': 'Refreshing…',
     'overview.attentionDiagnostics': 'Diagnostics: {errors} errors, {warnings} warnings',
     'overview.attentionAgents': 'Instruction files: {errors} errors, {warnings} warnings',
@@ -4792,7 +4794,12 @@ ACC.addI18n({
             h(
               'div',
               { key: entry.key, className: 'acc-row' },
-              h('span', null, t('overview.sourceUnavailable', { source: entry.source, reason: entry.reason || t('common.unknown') })),
+              h('span', null, t('overview.sourceUnavailable', {
+                source: entry.source,
+                reason: entry.reason.length > 0 && !(ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(entry.reason))
+                  ? entry.reason
+                  : t('overview.sourceReasonUnavailable'),
+              })),
               h(C.Btn, { tone: 'ghost', onClick: () => navigate(entry.page), ariaLabel: entry.ariaLabel }, entry.action),
             ),
           ),
@@ -6212,7 +6219,6 @@ ACC.addI18n({
     reloadRef.current = state.reload
     const overviewStamp = data !== null && typeof data.generatedAt === 'string' ? data.generatedAt : null
     const refreshOverview = useCallback(() => {
-      setTablesNonce((value) => value + 1)
       state.reload(true)
     }, [state.reload])
     // The folded model/records tables stay mounted when open; bump their read
