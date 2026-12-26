@@ -589,6 +589,7 @@ function DailyUsageChip(props) {
   ACC.useEffect(() => {
     let alive = true
     const load = () => {
+      if (typeof document !== 'undefined' && document.hidden === true) return
       ACC.api('usage.today', {}, {})
         .then(
           (data) => {
@@ -613,21 +614,28 @@ function DailyUsageChip(props) {
   const tokens = Number(totals.totalTokens ?? 0)
   if (tokens <= 0) return null
   const compactTokens = ACC.fmt.tokens ? ACC.fmt.tokens(tokens) : String(tokens)
-  const currency = String(data.currency || 'USD')
+  const rawCurrency = typeof data.currency === 'string' && data.currency.length > 0 ? data.currency : null
+  const currencies = Array.isArray(data.currencies) ? data.currencies : []
   const amount = data.cost === null || data.cost === undefined ? null : Number(data.cost)
-  const costText = amount === null ? null : ACC.fmt.money(amount, currency)
+  const multiCurrency = currencies.length > 1 || (amount !== null && rawCurrency === null && currencies.length !== 1)
+  const costText = amount === null || rawCurrency === null || multiCurrency ? null : ACC.fmt.money(amount, rawCurrency)
+  const unpricedCount = Number(data.unpricedCount ?? 0)
+  const unpriced = Number.isFinite(unpricedCount) && unpricedCount > 0
   // The rail is 56px wide: a sentence cannot fit there, so it shows the one
   // number that matters. With no price it shows the token count instead — the
   // count is measured, the cost is the part that is unknown.
   const narrow = props.wide === false
   const peak = data.peak?.state === 'peak' ? t('usage.chipPeak') : t('usage.chipOffPeak')
-  const source = data.prices?.source === 'builtin'
-    ? t('usage.chipSourceBuiltin')
+  const sourceKey = data.prices?.source === 'builtin'
+    ? 'usage.chipSourceBuiltin'
     : data.prices?.source === 'table'
-      ? t('usage.chipSourceTable')
+      ? 'usage.chipSourceTable'
       : data.prices?.source === 'config'
-        ? t('usage.chipSourceConfig')
-        : t('usage.chipSourceNone')
+        ? 'usage.chipSourceConfig'
+        : data.prices?.source === 'mixed'
+          ? 'usage.chipSourceMixed'
+          : 'usage.chipSourceUnknown'
+  const source = t(sourceKey)
   const offPeakPercent = Math.round(Number(data.offPeakShare ?? 0) * 100)
   const classified = Math.round(Number(data.classifiedShare ?? 0) * 100)
   const exact = data.costMethod === 'partial'
@@ -635,34 +643,47 @@ function DailyUsageChip(props) {
     : data.costMethod === 'split' && offPeakPercent > 0
       ? t('usage.chipSplitNote', { percent: String(offPeakPercent) })
       : ''
-  const title = costText === null
-    ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
-    : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source }) + (exact.length > 0 ? ` · ${exact}` : '')
+  const unpricedSuffix = unpriced ? ` · ${t('usage.chipUnpricedSuffix', { count: String(unpricedCount) })}` : ''
+  const title = multiCurrency
+    ? t('usage.chipTitleMultiCurrency', { tokens: compactTokens, peak }) + unpricedSuffix
+    : costText === null
+      ? t('usage.chipTitleUnpriced', { tokens: compactTokens, peak })
+      : t('usage.chipTitle', { tokens: compactTokens, cost: costText, peak, source })
+        + (exact.length > 0 ? ` · ${exact}` : '')
+        + unpricedSuffix
+  const ariaLabel = title
   if (narrow) {
     // The rail leaves 32px of usable width; cents are dropped once the amount
     // needs the room, and the tooltip keeps the exact figure. Unpriced days fall
     // back to the token count rather than hiding the chip.
-    const railText = costText === null
-      ? compactTokens
-      : amount !== null && Math.abs(amount) >= 100 ? ACC.fmt.money(Math.round(amount), currency) : costText
+    const railText = multiCurrency
+      ? t('usage.chipMultiCurrencyShort')
+      : costText === null
+        ? compactTokens
+        : (amount !== null && Math.abs(amount) >= 100 ? ACC.fmt.money(Math.round(amount), rawCurrency) : costText) + (unpriced ? '+' : '')
     return h(
       'div',
       {
         className: 'acc-daily-chip',
         role: 'status',
-        'aria-label': t('usage.chipLabel'),
+        'aria-label': ariaLabel,
         title,
         style: { display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 0, width: '100%', padding: 0, fontSize: '10px', letterSpacing: '-0.2px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, inherit)' },
       },
       h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, railText),
     )
   }
+  const displayText = multiCurrency
+    ? t('usage.chipMultiCurrencyShort')
+    : costText === null
+      ? t('usage.chipUnpricedShort')
+      : costText + (unpriced ? '+' : '')
   return h(
     'div',
     {
       className: 'acc-daily-chip',
       role: 'status',
-      'aria-label': t('usage.chipLabel'),
+      'aria-label': ariaLabel,
       title,
       style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', height: '28px', minWidth: 0, maxWidth: '100%', overflow: 'hidden', fontSize: '11px', color: 'var(--dsw-alias-label-secondary, inherit)' },
     },
@@ -670,7 +691,7 @@ function DailyUsageChip(props) {
     h(
       'strong',
       { style: { flex: 'none', fontWeight: 500, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
-      costText === null ? t('usage.chipUnpricedShort') : costText,
+      displayText,
     ),
   )
 }

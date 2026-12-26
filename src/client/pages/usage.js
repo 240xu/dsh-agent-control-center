@@ -164,7 +164,9 @@
           className: 'acc-stat-value',
           style: props.hero === true ? { fontSize: 20, lineHeight: '28px' } : { fontSize: 14, lineHeight: '22px' },
         },
-        props.value,
+        props.extra === undefined || props.extra === null
+          ? props.value
+          : h('span', { className: 'acc-row', style: { gap: '6px', alignItems: 'baseline' } }, props.value, props.extra),
       ),
       typeof props.bar === 'number'
         ? h(
@@ -283,23 +285,30 @@
     const amount = typeof balance?.amount === 'number' && Number.isFinite(balance.amount) ? balance.amount : null
     if (amount === null) return t('usage.quotaBalanceUnknown')
     if (balance.currency === 'credits') return `${num(amount)} ${t('usage.quotaCredits')}`
-    const symbol = balance.currency === 'CNY' ? '¥' : balance.currency === 'USD' ? '$' : `${String(balance.currency || '')} `
+    const currency = typeof balance.currency === 'string' && balance.currency.length > 0 ? balance.currency : 'USD'
     const used = typeof balance.used === 'number' && typeof balance.limit === 'number'
       ? ` · ${t('usage.quotaBalanceUsed', { used: num(balance.used), limit: num(balance.limit) })}`
       : ''
-    return `${symbol}${num(amount)}${used}`
+    return `${ACC.fmt.money(amount, currency)}${used}`
   }
 
-  /** Window name: known keys are localized, anything else falls back to the server label. */
+  /** Window name: known keys are localized, dynamic keys get a localized shape, and a CJK server label never leaks into English. */
   function windowLabel(window, t) {
     const known = [
       'five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet',
       'primary', 'secondary', 'weekly', 'rolling', 'monthly', 'plan',
       'premium_interactions', 'chat', 'code', 'key_limit', 'free_daily',
+      'budget', 'key_quota', 'daily',
     ]
     const key = String(window?.key || '')
     if (known.includes(key)) return t(`usage.quotaWindow.${key}`)
-    return String(window?.label || '')
+    if (key.startsWith('model:')) return t('usage.quotaWindowModel', { name: key.slice(6) })
+    if (key.startsWith('gemini:')) return t('usage.quotaWindowGemini', { name: key.slice(7) })
+    if (key.startsWith('window:')) return t('usage.quotaWindowNamed', { name: key.slice(7) })
+    if (key.startsWith('rate:')) return t('usage.quotaWindowNamed', { name: key.slice(5) })
+    const label = String(window?.label || '')
+    if (ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(label)) return t('usage.quotaWindowGeneric')
+    return label
   }
 
   /** @param {{ key?: string }} window @returns {number | null} remaining share, 0..100 */
@@ -400,12 +409,16 @@
    */
   function useOpenDesignSession(props) {
     const t = props.t
+    const enabled = props.enabled !== false
     const [nonce, setNonce] = ACC.useState(0)
     const [ticket, setTicket] = ACC.useState(null)
     const [busy, setBusy] = ACC.useState(false)
     const [error, setError] = ACC.useState(null)
     const [left, setLeft] = ACC.useState(0)
-    const status = ACC.useAsync((context) => ACC.api('quota.opendesign.status', {}, context), [nonce])
+    const status = ACC.useAsync((context) => {
+      if (!enabled) return null
+      return ACC.api('quota.opendesign.status', {}, context)
+    }, [nonce, enabled])
 
     // Poll only while a ticket is open and the code still has time on it.
     ACC.useEffect(() => {
@@ -475,7 +488,7 @@
         .finally(() => setBusy(false))
     }, [])
 
-    const state = status.status === 'ready' && status.data !== null && typeof status.data === 'object' ? status.data : {}
+    const state = enabled && status.status === 'ready' && status.data !== null && typeof status.data === 'object' ? status.data : {}
     return {
       status,
       state,
@@ -613,9 +626,9 @@
   /** Expanded quota details: full windows, balance, detection, sign-in and refresh. */
   function QuotaDetails(props) {
     const { data, t, onRefresh, openDesignRelevant } = props
-    const od = useOpenDesignSession({ t, onDone: onRefresh })
+    const od = useOpenDesignSession({ t, onDone: onRefresh, enabled: openDesignRelevant === true })
     const providers = Array.isArray(data.providers) ? data.providers : []
-    const showOpenDesign = od.status.status === 'ready' && (od.signedIn || openDesignRelevant)
+    const showOpenDesign = openDesignRelevant === true && od.status.status === 'ready'
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
@@ -700,7 +713,7 @@
 
   /** Compact quota card: one row per source, details folded underneath. */
   function QuotaCard(props) {
-    const { data, t, onRefresh } = props
+    const { data, t, onRefresh, refreshing, error } = props
     const [detailsOpen, setDetailsOpen] = useState(false)
     const providers = Array.isArray(data.providers) ? data.providers : []
     const openDesignRelevant = openDesignRelevantOf(data)
@@ -710,6 +723,10 @@
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+        refreshing === true ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, t('usage.quotaRefreshing')) : null,
+        error !== null && error !== undefined
+          ? h(C.ErrorBox, { error, label: t('usage.quotaFailed'), onRetry: onRefresh })
+          : null,
         ...providers.map((provider, index) =>
           h(
             'div',
@@ -806,7 +823,8 @@
    */
   function ModelTable(props) {
     const t = props.t
-    const state = ACC.useAsync((context) => ACC.api('usage.byModel', { days: TREND_DAYS }, context), [])
+    const nonce = Number(props.nonce ?? 0)
+    const state = ACC.useAsync((context) => ACC.api('usage.byModel', { days: TREND_DAYS }, context), [nonce])
     if (state.status === 'loading') return h(C.Loading, { label: t('usage.modelsLoading'), list: true })
     if (state.status === 'error') {
       const error = state.error || {}
@@ -890,12 +908,12 @@
           ? h(DailyStrip, { series, t })
           : h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.noTrend')),
       ),
-      h(ModelTable, { t }),
+      h(ModelTable, { t, nonce: props.nonce }),
     )
   }
 
   function TrendModelsSection(props) {
-    const { trend, tz, t } = props
+    const { trend, tz, t, nonce } = props
     const [open, setOpen] = useState(false)
     const days = Number(trend?.days)
     return h(C.Disclosure, {
@@ -903,7 +921,7 @@
       label: t('usage.trendModelsTitle'),
       hint: t('usage.trendModelsHint', { days: String(days > 0 ? days : TREND_DAYS) }),
       onToggle: () => setOpen((value) => !value),
-      children: h(TrendModelsBody, { trend: trend && typeof trend === 'object' ? trend : {}, tz, t }),
+      children: h(TrendModelsBody, { trend: trend && typeof trend === 'object' ? trend : {}, tz, t, nonce }),
     })
   }
 
@@ -914,8 +932,9 @@
   /** Recent-call table, loaded only when the section opens. */
   function RecordsBody(props) {
     const t = props.t
+    const nonce = Number(props.nonce ?? 0)
     const [limit, setLimit] = ACC.useState(50)
-    const state = ACC.useAsync((context) => ACC.api('usage.records', { days: TREND_DAYS, limit }, context), [limit])
+    const state = ACC.useAsync((context) => ACC.api('usage.records', { days: TREND_DAYS, limit }, context), [limit, nonce])
     const unknownMethod = state.status === 'error' && (state.error?.code === 'not_found' || /未知方法|unknown method/i.test(String(state.error?.message ?? '')))
     if (unknownMethod) return null
     if (state.status === 'loading') return h(C.Loading, { label: t('usage.recordsLoading'), list: true })
@@ -971,7 +990,7 @@
       label: t('usage.recordsTitle'),
       hint: t('usage.recordsHint'),
       onToggle: () => setOpen((value) => !value),
-      children: h(RecordsBody, { t }),
+      children: h(RecordsBody, { t, nonce: props.nonce }),
     })
   }
 
@@ -1065,15 +1084,15 @@
   /** Quota line when no usable source exists, plus OpenDesign sign-in when relevant. */
   function QuotaOffDetails(props) {
     const { data, t, onRefreshQuota } = props
-    const od = useOpenDesignSession({ t, onDone: onRefreshQuota })
     const relevant = openDesignRelevantOf(data)
+    const od = useOpenDesignSession({ t, onDone: onRefreshQuota, enabled: relevant })
     const detection = data !== null && data !== undefined && data.detection && typeof data.detection === 'object' ? data.detection : null
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: `0.5px solid ${TOKENS.border}` } },
       h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.quotaOff')),
       detection !== null ? h(DetectionSummary, { detection, t }) : null,
-      od.signedIn
+      relevant && od.signedIn
         ? h(
             'div',
             { className: 'acc-row', style: { gap: '8px' } },
@@ -1092,7 +1111,7 @@
   /** Lazy quota status for the Advanced area; silent when the quota card renders. */
   function QuotaOffNote(props) {
     const { quotaState, t, onRefreshQuota } = props
-    if (quotaState.status === 'loading') return null
+    if (quotaState.status === 'loading' && (quotaState.data === null || quotaState.data === undefined)) return null
     if (quotaState.status === 'error') {
       return h(
         'div',
@@ -1198,7 +1217,7 @@
         },
         (error) => {
           if (!alive || (error && error.name === 'AbortError')) return
-          setState({ status: 'error', error })
+          setState((previous) => ({ status: 'error', error, data: previous.data, refreshing: false }))
         },
       )
       return () => {
@@ -1231,17 +1250,36 @@
     const [switching, setSwitching] = useState(false)
     const [toggleError, setToggleError] = useState(null)
     const [quotaNonce, setQuotaNonce] = useState(0)
+    const [tablesNonce, setTablesNonce] = useState(0)
     const quotaForceRef = useRef(false)
+    const generatedAtRef = useRef(null)
     const quotaState = ACC.useAsync((context) => {
       const force = quotaForceRef.current
       quotaForceRef.current = false
       return ACC.api('quota.list', force ? { force: true } : {}, context)
     }, [quotaNonce])
     const state = useOverview({ date, enabled: true })
-    const data = state.status === 'ready' ? state.data : null
+    const data = state.data !== undefined && state.data !== null ? state.data : null
     const enabled = data === null ? true : data.enabled !== false
     const reloadRef = useRef(state.reload)
     reloadRef.current = state.reload
+    const overviewStamp = data !== null && typeof data.generatedAt === 'string' ? data.generatedAt : null
+    const refreshOverview = useCallback(() => {
+      setTablesNonce((value) => value + 1)
+      state.reload(true)
+    }, [state.reload])
+    // The folded model/records tables stay mounted when open; bump their read
+    // nonce whenever a fresh overview arrives so they follow the main card.
+    useEffect(() => {
+      if (overviewStamp === null) return
+      if (generatedAtRef.current === null) {
+        generatedAtRef.current = overviewStamp
+        return
+      }
+      if (generatedAtRef.current === overviewStamp) return
+      generatedAtRef.current = overviewStamp
+      setTablesNonce((value) => value + 1)
+    }, [overviewStamp])
 
     const refreshQuota = useCallback(() => {
       quotaForceRef.current = true
@@ -1261,8 +1299,8 @@
       return () => clearInterval(timer)
     }, [enabled, data === null ? false : data.pending === true])
 
-    if (state.status === 'loading') return h(C.Loading, { label: t('usage.loading') })
-    if (state.status === 'error') {
+    if (state.status === 'loading' && data === null) return h(C.Loading, { label: t('usage.loading') })
+    if (state.status === 'error' && data === null) {
       const error = state.error || {}
       const missing = ['not_found', 'not_supported', 'not_ready', 'protocol'].includes(String(error.code ?? ''))
       return pageRoot([
@@ -1270,8 +1308,9 @@
         h(C.Notice, { tone: missing ? 'info' : 'warn' }, missing ? t('usage.hostMissingHint') : t('usage.failedHint')),
       ])
     }
+    const staleError = state.status === 'error' ? state.error || {} : null
 
-    const overview = state.data || {}
+    const overview = data || {}
     const day = overview.day && typeof overview.day === 'object' ? overview.day : {}
     const totals = day.totals && typeof day.totals === 'object' ? day.totals : {}
     const source = overview.source && typeof overview.source === 'object' ? overview.source : {}
@@ -1295,8 +1334,10 @@
       : t('usage.pendingProgressUnknown')
     const trend = overview.trend && typeof overview.trend === 'object' ? overview.trend : {}
     const tz = String(overview.calibration?.timezone || 'local')
-    const quotas = quotaState.status === 'ready' && quotaState.data && typeof quotaState.data === 'object' ? quotaState.data : null
+    const quotas = quotaState.data !== null && typeof quotaState.data === 'object' ? quotaState.data : null
     const quotaUsable = quotas !== null && quotas.available === true && Array.isArray(quotas.providers) && quotas.providers.length > 0
+    const quotaRefreshing = quotaState.status === 'loading' && quotas !== null
+    const quotaError = quotaState.status === 'error' ? quotaState.error : null
 
     const toggle = async () => {
       setSwitching(true)
@@ -1339,10 +1380,18 @@
     const dayCurrency = typeof day.currency === 'string' && day.currency.length > 0
       ? day.currency
       : Array.isArray(day.currencies) && day.currencies.length === 1 ? String(day.currencies[0]) : null
-    const costText = hasDayData && pending !== true && rawCost !== null && pricedKnown
-      ? (dayCurrency ? ACC.fmt.money(rawCost, dayCurrency) : ACC.fmt.money(rawCost, 'USD'))
+    const costText = hasDayData && pending !== true && rawCost !== null && pricedKnown && dayCurrency !== null
+      ? ACC.fmt.money(rawCost, dayCurrency)
       : '—'
     const unpricedCount = Number(day.unpricedCount)
+    const unpricedKnown = Number.isFinite(unpricedCount) && unpricedCount > 0
+    const unpricedBadge = hasDayData && pending !== true && unpricedKnown
+      ? h(
+          C.Badge,
+          { tone: 'warn', title: t('usage.unpricedCountNote', { count: num(unpricedCount) }) },
+          t('usage.costPartialBadge', { count: num(unpricedCount) }),
+        )
+      : undefined
     const multiCurrency = Array.isArray(day.currencies) && day.currencies.length > 1
     const pricesKnown = overview.prices !== undefined && overview.prices !== null && typeof overview.prices === 'object'
     const pricesConfigured = Number(overview.prices?.counts?.configured ?? 0) + Number(overview.prices?.counts?.table ?? 0)
@@ -1366,6 +1415,9 @@
       )
 
     return pageRoot([
+      staleError !== null
+        ? h(C.ErrorBox, { error: staleError, onRetry: refreshOverview, label: t('usage.failed') })
+        : null,
       h(
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: '8px 12px' } },
@@ -1380,7 +1432,7 @@
             {
               tone: 'ghost',
               icon: 'retry',
-              onClick: () => state.reload(true),
+              onClick: refreshOverview,
               disabled: state.refreshing === true || switching,
               title: t('usage.updatedAt', { time: updatedAt }),
               ariaLabel: t('usage.refreshUsage'),
@@ -1418,6 +1470,7 @@
             value: costText,
             hero: true,
             title: t('usage.costEstimate'),
+            extra: unpricedBadge,
           }),
           h(Metric, { label: t('usage.statTotal'), value: cellValue(totals.totalTokens) }),
           h(Metric, { label: t('usage.statCalls'), value: cellValue(totals.calls) }),
@@ -1441,15 +1494,17 @@
               'p',
               {
                 title: peakLabel(overview.peak, t),
-                style: { margin: 0, fontSize: 11, lineHeight: '16px', color: TOKENS.faint },
+                style: { margin: 0, fontSize: 11, lineHeight: '16px', color: TOKENS.weak },
               },
               footParts.join(' · '),
             )
           : null,
       ),
-      quotaUsable ? h(QuotaCard, { data: quotas, t, onRefresh: refreshQuota }) : null,
-      h(TrendModelsSection, { trend, tz, t }),
-      h(RecordsSection, { t }),
+      quotaUsable
+        ? h(QuotaCard, { data: quotas, t, onRefresh: refreshQuota, refreshing: quotaRefreshing, error: quotaError })
+        : null,
+      h(TrendModelsSection, { trend, tz, t, nonce: tablesNonce }),
+      h(RecordsSection, { t, nonce: tablesNonce }),
       h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota }),
     ])
   }

@@ -1117,12 +1117,16 @@ test('usage: usage.today reports only today with cost and peak state', async (t)
 test('usage: overview selected day carries the same cost figures as usage.today', async (t) => {
   const home = await makeTempHome(t)
   const today = localDayKey()
+  const yesterday = localDayKey(new Date(Date.now() - 24 * 60 * 60 * 1000))
   const env = buildUsage({ home, services: {} })
   await env.module.init()
   await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
     [today]: {
       deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
       relay: { 'unpriced-model': { inputTokens: 500, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+    [yesterday]: {
+      deepseek: { 'deepseek-flash': { inputTokens: 2_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
     },
   }))}\n`)
 
@@ -1138,6 +1142,14 @@ test('usage: overview selected day carries the same cost figures as usage.today'
   assert.equal(overview.day.unpricedCount, 1)
   assert.equal(overview.day.unpricedCount, todayView.unpricedCount)
 
+  const earlier = await env.module.methods['usage.overview']({ date: yesterday })
+  assert.equal(earlier.day.date, yesterday)
+  assert.equal(earlier.day.hasData, true)
+  assert.equal(earlier.day.cost, 1.8)
+  assert.equal(earlier.day.currency, 'USD')
+  assert.equal(earlier.day.unpricedCount, 0)
+  assert.equal(overview.calibration.cost, 'estimated')
+
   // Without any price list the selected day reports no amount, never a fake zero.
   const home2 = await makeTempHome(t)
   const unpriced = buildUsage({ home: home2, config: { usageBuiltinPrices: false }, services: {} })
@@ -1151,6 +1163,12 @@ test('usage: overview selected day carries the same cost figures as usage.today'
   assert.deepEqual(noPrices.day.currencies, [])
   assert.equal(noPrices.day.priced, false)
   assert.equal(noPrices.day.unpricedCount, 1)
+  const noPriceToday = await unpriced.module.methods['usage.today']({})
+  assert.equal(noPriceToday.cost, null)
+  assert.equal(noPriceToday.currency, null)
+  assert.equal(noPriceToday.priced, false)
+  assert.equal(noPriceToday.unpricedCount, 1)
+  assert.equal(noPriceToday.cost, noPrices.day.cost)
 })
 
 test('usage: a restart keeps attribution through the route the ledger remembers', async (t) => {

@@ -175,6 +175,10 @@ function findButton(view, label) {
   return findButtons(view, label)[0]
 }
 
+function findCollapsedDisclosure(view, label) {
+  return view.hosts.find((node) => node.type === 'button' && node.props['aria-expanded'] === false && plainText(node.children).includes(label))
+}
+
 function textOf(node) {
   if (node === null || node === undefined || node === false || node === true) return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -289,7 +293,7 @@ async function loadApp(answers = {}) {
   // Every source is a plain script sharing one closure; the trailing `;` keeps
   // two adjacent IIFEs from parsing as one call expression.
   const factory = new Function(
-    'React', 'h', 'require', 'window', 'document', 'localStorage', 'console',
+    'React', 'h', 'require', 'window', 'document', 'localStorage', 'console', 'setInterval', 'clearInterval',
     `${parts.join('\n;\n')}\n`,
   )
   let acc
@@ -303,7 +307,7 @@ async function loadApp(answers = {}) {
     createElement: () => ({ setAttribute() {}, textContent: '', remove() {} }),
     head: { appendChild() {} },
   }
-  const exported = factory(react.React, react.h, () => undefined, {}, document, { getItem: () => null, setItem: () => {} }, console)
+  const exported = factory(react.React, react.h, () => undefined, {}, document, { getItem: () => null, setItem: () => {} }, console, () => 0, () => {})
   const slots = []
   const ctx = {
     locale: {
@@ -388,11 +392,13 @@ test('usage page: quota and log-limit details live in Advanced when no quota is 
   }
   client.answers['quota.opendesign.status'] = { signedIn: false }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
-  // With no usable quota source, cells 13/14/15 are the trend, records and
-  // advanced disclosure flags; open Advanced.
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 15: true })
-  assert.match(text, /订阅额度未配置/, 'the reason must be printed in Advanced')
-  assert.match(text, /日志上限/, 'the limit setting must stay reachable')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const advanced = findCollapsedDisclosure(view, client.translate('usage.advancedTitle'))
+  assert.ok(advanced, 'Advanced must start collapsed')
+  advanced.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /订阅额度未配置/, 'the reason must be printed in Advanced')
+  assert.match(view.text, /日志上限/, 'the limit setting must stay reachable')
 })
 
 test('usage page: the account action sits next to the plan badge, not in a second block', async () => {
@@ -416,11 +422,14 @@ test('usage page: the account action sits next to the plan badge, not in a secon
   }
   client.answers['quota.opendesign.status'] = { signedIn: true }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
-  // With a usable quota card, cell 13 is its details-disclosure flag.
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 13: true })
-  assert.match(text, /OpenDesigngo/, 'the plan badge stays on the provider row')
-  assert.match(text, /退出/, `the sign-out action lives in the quota details, got: ${text.slice(0, 500)}`)
-  assert.doesNotMatch(text, /OpenDesign 账户/, 'no second account block repeating the same state')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /OpenDesigngo/, 'the plan badge stays on the provider row')
+  const details = findCollapsedDisclosure(view, client.translate('usage.quotaDetails'))
+  assert.ok(details, 'quota details must start collapsed')
+  details.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /退出/, `the sign-out action lives in the quota details, got: ${view.text.slice(0, 500)}`)
+  assert.doesNotMatch(view.text, /OpenDesign 账户/, 'no second account block repeating the same state')
 })
 
 test('usage page: the oversized-log notice names the setting that fixes it', async () => {
@@ -468,12 +477,16 @@ test('usage page: the records table renders one row per call', async () => {
     currency: 'USD',
     currencies: ['USD'],
   }
-  // Without a usable quota card, cell 14 is the records disclosure flag: the
-  // records table is collapsed and loaded lazily until the user opens it.
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 14: true })
-  assert.match(text, /用量记录/, 'the records card must appear in the records section')
-  assert.match(text, /deepseek · m/, 'a row names its route')
-  assert.match(text, /$0.0012|0.0012/, 'a row shows its cost')
+  // The records table is collapsed and loaded lazily until the user opens it.
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.doesNotMatch(view.text, /deepseek · m/, 'collapsed records must not render rows')
+  const records = findCollapsedDisclosure(view, client.translate('usage.recordsTitle'))
+  assert.ok(records, 'records disclosure must start collapsed')
+  records.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /用量记录/, 'the records card must appear in the records section')
+  assert.match(view.text, /deepseek · m/, 'a row names its route')
+  assert.match(view.text, /$0.0012|0.0012/, 'a row shows its cost')
 })
 
 test('usage page: a host that predates usage.records renders no broken card', async () => {
@@ -493,11 +506,15 @@ test('usage page: a host that predates usage.records renders no broken card', as
   // The host answers an unknown method with a not_found ApiError; the page must
   // treat that as "this card does not exist yet", not as a failure.
   client.answers['usage.records'] = () => { throw Object.assign(new Error('未知方法：usage.records'), { code: 'not_found' }) }
-  const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store, { 14: true })
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const records = findCollapsedDisclosure(view, client.translate('usage.recordsTitle'))
+  assert.ok(records, 'records disclosure must start collapsed')
+  records.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
   // "没有用量记录" is the chart's own empty text, so the card is identified by its
   // subtitle rather than by the word alone.
-  assert.doesNotMatch(text, /次模型调用/, 'no card when the host cannot answer')
-  assert.doesNotMatch(text, /无法读取会话日志/, 'and no error box either')
+  assert.doesNotMatch(view.text, /次模型调用/, 'no card when the host cannot answer')
+  assert.doesNotMatch(view.text, /无法读取会话日志/, 'and no error box either')
 })
 
 test('usage page: the headline hit rate uses the cache-capable scope', async () => {
@@ -931,4 +948,132 @@ test('templates modal: English UI notes that built-in template bodies are Chines
   findButton(view, t('agents.templates')).props.onClick()
   view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
   assert.match(view.text, /provided in Chinese/)
+})
+
+test('usage chip: mixed price source, multi-currency and unpriced counts are labeled honestly', async () => {
+  const app = await loadApp({
+    'usage.today': {
+      available: true,
+      totals: { totalTokens: 1234 },
+      cost: 1.5,
+      currency: 'USD',
+      prices: { source: 'mixed' },
+      peak: { state: 'peak' },
+      unpricedCount: 3,
+      costMethod: 'flat',
+    },
+  })
+  const slot = app.slots.find((entry) => entry.descriptor.name === 'sidebar.footer.action' && entry.descriptor.id === 'acc-daily-usage')
+  assert.ok(slot, 'the daily usage chip slot must be registered')
+  let view = await renderInteractive(slot.component, { wide: true }, app.react.store)
+  let chip = view.hosts.find((node) => node.type === 'div' && String(node.props.className || '').includes('acc-daily-chip'))
+  assert.ok(chip, 'chip must render')
+  assert.match(String(chip.props.title), /混合价格源/)
+  assert.doesNotMatch(String(chip.props.title), /未配置价格/)
+  assert.match(String(chip.props.title), /3/)
+  assert.match(String(chip.props['aria-label']), /1\.2K/)
+  assert.match(String(chip.props['aria-label']), /\$1\.50/)
+  for (const cleanup of app.react.store.cleanups.splice(0)) cleanup()
+
+  const multi = await loadApp({
+    'usage.today': {
+      available: true,
+      totals: { totalTokens: 1234 },
+      cost: null,
+      currency: null,
+      currencies: ['USD', 'CNY'],
+      priced: true,
+      unpricedCount: 0,
+      prices: { source: 'builtin' },
+      peak: { state: 'off-peak' },
+      costMethod: 'flat',
+    },
+  })
+  const multiSlot = multi.slots.find((entry) => entry.descriptor.name === 'sidebar.footer.action' && entry.descriptor.id === 'acc-daily-usage')
+  view = await renderInteractive(multiSlot.component, { wide: true }, multi.react.store)
+  chip = view.hosts.find((node) => node.type === 'div' && String(node.props.className || '').includes('acc-daily-chip'))
+  assert.match(String(chip.props.title), /多币种/)
+  assert.doesNotMatch(String(chip.props.title), /没有价格/)
+  for (const cleanup of multi.react.store.cleanups.splice(0)) cleanup()
+})
+
+test('usage page: an unpriced day shows a badge beside spend and never falls back to USD', async () => {
+  const client = await loadClient({})
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: { ...zero, totalTokens: 100, calls: 1 }, cost: 1.5, currency: 'USD', currencies: ['USD'], priced: true, unpricedCount: 3 },
+    today: { date: '2026-12-06' },
+    availableDays: ['2026-12-06'],
+    trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /\+3 未定价/, 'the incomplete spend must be visible beside the amount')
+
+  const other = await loadClient({})
+  other.answers['usage.overview'] = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: { ...zero, totalTokens: 100, calls: 1 }, cost: 1.5, currency: null, currencies: [], priced: true, unpricedCount: 0 },
+    today: { date: '2026-12-06' },
+    availableDays: ['2026-12-06'],
+    trend: { providers: [], days: [] },
+  }
+  other.answers['quota.list'] = { available: false, reason: 'none' }
+  other.answers['quota.opendesign.status'] = { signedIn: false }
+  other.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  view = await renderInteractive(other.pages.get('usage').render, { t: other.translate }, other.react.store)
+  assert.match(view.text, /花费—/, 'a missing currency must render a dash, not a USD guess')
+  assert.doesNotMatch(view.text, /\$1\.50/)
+})
+
+test('usage page: refreshing quota keeps the card and its expanded details mounted', async () => {
+  const client = await loadClient({})
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' },
+    availableDays: [],
+    trend: { providers: [], days: [] },
+  }
+  client.answers['quota.list'] = {
+    available: true,
+    detection: { enabled: false, detected: 1, skipped: [], notes: [] },
+    providers: [{
+      id: 'p1',
+      label: 'Promo',
+      flavor: 'balance',
+      kind: 'balance',
+      status: 'ok',
+      plan: 'go',
+      windows: [],
+      balance: { currency: 'USD', amount: -0.043, used: 0, limit: 0 },
+    }],
+  }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.pages.get('usage')
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /订阅额度/)
+  const details = view.hosts.find((node) => node.type === 'button' && node.props['aria-expanded'] === false && plainText(node.children).includes(client.translate('usage.quotaDetails')))
+  assert.ok(details, 'quota details disclosure must render')
+  details.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /-\$0\.043/, 'negative balances keep the sign before the symbol')
+  const refresh = findButton(view, client.translate('usage.quotaRefresh'))
+  assert.ok(refresh, 'quota refresh must be available inside details')
+  refresh.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /订阅额度/, 'the quota card must stay mounted during refresh')
+  assert.match(view.text, /刷新额度/, 'expanded details must survive the refresh')
 })
