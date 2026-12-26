@@ -570,3 +570,31 @@ test('i18n: only the five active fragments exist', async () => {
   const files = (await readdir(path.join(SRC, 'i18n'))).filter((name) => name.endsWith('.js')).sort()
   assert.deepEqual(files, ['agents.js', 'common.js', 'diagnostics.js', 'overview.js', 'usage.js'])
 })
+
+test('overview: unavailable sources render unknown state, never the green all-good line', async () => {
+  const client = await loadClient({})
+  client.answers['overview.summary'] = {
+    pluginVersion: '0.0.0-test',
+    environment: {},
+    modules: [],
+    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
+    diagnostics: { available: false, reason: '模块仍在初始化' },
+    agents: { available: true, issues: { error: 0, warn: 0 } },
+  }
+  const page = client.pages.get('overview')
+  const unknownText = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.doesNotMatch(unknownText, /运行正常/, 'an unavailable source must not read as all good')
+  assert.match(unknownText, /部分状态未知/, 'the unknown state must be named')
+  assert.match(unknownText, /模块仍在初始化/, 'the unavailable reason must stay visible')
+
+  client.answers['overview.summary'] = {
+    pluginVersion: '0.0.0-test',
+    environment: {},
+    modules: [],
+    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
+    diagnostics: { available: true, error: 0, warn: 0 },
+    agents: { available: true, issues: { error: 0, warn: 0 } },
+  }
+  const goodText = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(goodText, /运行正常/)
+})

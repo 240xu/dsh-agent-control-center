@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import createOverviewModule from '../lib/modules/h-overview.js'
@@ -44,8 +45,8 @@ test('overview: real counts from host services', async (t) => {
     ],
     siblings: {
       'usage.summary': () => ({ available: true, date: '2026-11-28', calls: 12, totalTokens: 3456 }),
-      'agents.summary': () => ({ available: true, files: 2, issues: 1 }),
-      'diagnostics.summary': () => ({ available: true, errors: 0, warnings: 2 }),
+      'agents.summary': () => ({ available: true, issues: { error: 0, warn: 1, info: 0 } }),
+      'diagnostics.summary': () => ({ available: true, error: 0, warn: 2 }),
     },
   })
   const summary = await createOverviewModule(core).methods['overview.summary']()
@@ -54,8 +55,8 @@ test('overview: real counts from host services', async (t) => {
   assert.equal(summary.counts.presets.value, 2)
   assert.equal(summary.counts.tools.value, 2)
   assert.equal(summary.usageToday.calls, 12)
-  assert.equal(summary.agents.issues, 1)
-  assert.equal(summary.diagnostics.warnings, 2)
+  assert.equal(summary.agents.issues.warn, 1)
+  assert.equal(summary.diagnostics.warn, 2)
   assert.equal(summary.environment.pluginVersion, '0.0.0-test')
   assert.ok(summary.environment.storageRoot.endsWith(path.join('acc')))
   assert.equal(summary.modules[0].id, 'overview')
@@ -118,4 +119,44 @@ test('overview: short summary counts module states', async (t) => {
   })
   const short = await createOverviewModule(core).methods['overview.summary.short']()
   assert.deepEqual(short, { blocked: 1, partial: 1, total: 3 })
+})
+
+test('overview: refresh forwards to diagnostics.summary and profileContext supplies version/profile', async (t) => {
+  const home = await makeTempHome(t)
+  const anchorDir = await makeTempHome(t)
+  const anchor = path.join(anchorDir, 'package.json')
+  await writeFile(anchor, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.3' }), 'utf8')
+  const previousProfile = process.env.DSH_PROFILE
+  const previousInstall = process.env.DSH_INSTALL_DIR
+  delete process.env.DSH_PROFILE
+  delete process.env.DSH_INSTALL_DIR
+  t.after(() => {
+    if (previousProfile === undefined) delete process.env.DSH_PROFILE
+    else process.env.DSH_PROFILE = previousProfile
+    if (previousInstall === undefined) delete process.env.DSH_INSTALL_DIR
+    else process.env.DSH_INSTALL_DIR = previousInstall
+  })
+  let diagnosticsParams = null
+  let agentsParams = null
+  const core = buildCore({
+    home,
+    services: { profileContext: { name: 'web', installAnchor: anchor } },
+    siblings: {
+      'usage.summary': () => ({ available: true, calls: 0, totalTokens: 0 }),
+      'agents.summary': (params) => {
+        agentsParams = params
+        return { available: true, issues: { error: 0, warn: 0 } }
+      },
+      'diagnostics.summary': (params) => {
+        diagnosticsParams = params
+        return { available: true, error: 0, warn: 0 }
+      },
+    },
+  })
+  const summary = await createOverviewModule(core).methods['overview.summary']({ refresh: true })
+  assert.deepEqual(diagnosticsParams, { refresh: true })
+  assert.deepEqual(agentsParams, { refresh: true })
+  assert.equal(summary.environment.profile, 'web')
+  assert.equal(summary.environment.dshVersion, '0.3.0-rc.3')
+  assert.equal(summary.environment.dshVersionReason, null)
 })

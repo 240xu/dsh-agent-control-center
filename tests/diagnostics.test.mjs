@@ -662,3 +662,18 @@ test('diagnostics: a preset whose declared export does not exist says so', async
   assert.match(String(row.hint), /没有导出 \.\/list-agents/)
   assert.match(String(row.hint), /\.\//, 'the hint lists what the version does provide')
 })
+
+test('diagnostics: a forced recheck invalidates the overview summary cache', async (t) => {
+  const services = healthyServices()
+  let plugins = await services.pluginManager.listPlugins()
+  services.pluginManager = { listPlugins: async () => plugins }
+  const { module } = await setup(t, { services, siblings: healthySiblings() })
+  const first = await module.methods['diagnostics.summary']()
+  const warm = await module.methods['diagnostics.summary']()
+  assert.equal(warm.cached, true, 'a second summary inside the TTL is served from cache')
+  plugins = []
+  await module.methods['diagnostics.run']({ refresh: true })
+  const after = await module.methods['diagnostics.summary']()
+  assert.equal(after.cached, false, 'run({refresh:true}) must drop the cached summary')
+  assert.notEqual(after.generatedAt, first.generatedAt)
+})

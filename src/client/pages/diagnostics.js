@@ -747,8 +747,11 @@
       }
     }, [])
 
-    if (state.status === 'loading') return h(C.Loading, { label: t('diagnostics.running') })
-    if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
+    const hasReport = state.data !== undefined && state.data !== null
+    if (state.status === 'loading' && !hasReport) return h(C.Loading, { label: t('diagnostics.running') })
+    if (state.status === 'error' && !hasReport) {
+      return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
+    }
 
     const report = isRecord(state.data) ? state.data : {}
     const items = Array.isArray(report.items) ? report.items : []
@@ -771,6 +774,12 @@
     return h(
       'div',
       { style: PAGE_STYLE },
+      state.status === 'error' && hasReport
+        ? h(C.ErrorBox, { error: state.error, onRetry: rerun, label: t('diagnostics.failed') })
+        : null,
+      state.status === 'loading' && hasReport
+        ? h(C.Notice, { tone: 'info' }, t('diagnostics.running'))
+        : null,
       h(
         C.Card,
         null,
@@ -786,7 +795,7 @@
           h(
             C.Toolbar,
             null,
-            h(C.Btn, { tone: 'primary', onClick: rerun }, t('diagnostics.run')),
+            h(C.Btn, { tone: 'primary', onClick: rerun, disabled: state.status === 'loading' && hasReport }, state.status === 'loading' && hasReport ? t('diagnostics.running') : t('diagnostics.run')),
             h(C.Btn, { disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
             h(
               C.Btn,

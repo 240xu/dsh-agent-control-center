@@ -24,16 +24,21 @@
   }
 
   /**
-   * "Needs attention" strip: diagnostics errors/warnings and instruction-file
-   * issues, each linking to the page that owns the fix.
+   * "Needs attention" strip. Three states:
+   *   - real diagnostics / instruction issues, each linking to its page;
+   *   - a source that could not be read (unavailable) — never rendered as the
+   *     green all-good line;
+   *   - both sources healthy with zero issues.
    * @param {{ summary: any, t: Function, navigate: Function }} props
    */
   function AttentionArea(props) {
     const { summary, t, navigate } = props
-    const diagnostics = summary.diagnostics && summary.diagnostics.available === true ? summary.diagnostics : null
-    const agents = summary.agents && summary.agents.available === true ? summary.agents : null
+    const diagnostics = summary.diagnostics && typeof summary.diagnostics === 'object' ? summary.diagnostics : {}
+    const agents = summary.agents && typeof summary.agents === 'object' ? summary.agents : {}
+    const diagnosticsOk = diagnostics.available === true
+    const agentsOk = agents.available === true
     const problems = []
-    if (diagnostics !== null && (diagnostics.error > 0 || diagnostics.warn > 0)) {
+    if (diagnosticsOk && (diagnostics.error > 0 || diagnostics.warn > 0)) {
       problems.push(
         h(
           'div',
@@ -43,9 +48,9 @@
         ),
       )
     }
-    const issueErrors = agents !== null && agents.issues ? agents.issues.error : 0
-    const issueWarnings = agents !== null && agents.issues ? agents.issues.warn : 0
-    if (issueErrors > 0 || issueWarnings > 0) {
+    const issueErrors = agentsOk && agents.issues ? Number(agents.issues.error ?? 0) : 0
+    const issueWarnings = agentsOk && agents.issues ? Number(agents.issues.warn ?? 0) : 0
+    if (agentsOk && (issueErrors > 0 || issueWarnings > 0)) {
       problems.push(
         h(
           'div',
@@ -55,8 +60,53 @@
         ),
       )
     }
-    if (problems.length > 0) {
-      return h(C.Notice, { tone: 'warn' }, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, problems))
+    const unknown = []
+    if (!diagnosticsOk) {
+      unknown.push({
+        key: 'unknown-diag',
+        source: t('overview.sourceDiagnostics'),
+        reason: typeof diagnostics.reason === 'string' && diagnostics.reason.length > 0 ? diagnostics.reason : '',
+        page: 'diagnostics',
+        action: t('overview.viewDiagnostics'),
+        ariaLabel: t('overview.attentionDiagnosticsCta'),
+      })
+    }
+    if (!agentsOk) {
+      unknown.push({
+        key: 'unknown-agents',
+        source: t('overview.sourceAgents'),
+        reason: typeof agents.reason === 'string' && agents.reason.length > 0 ? agents.reason : '',
+        page: 'agents',
+        action: t('overview.viewAgents'),
+        ariaLabel: t('overview.viewAgents'),
+      })
+    }
+    if (problems.length > 0 || unknown.length > 0) {
+      return h(
+        C.Notice,
+        { tone: problems.length > 0 ? 'warn' : 'info' },
+        h(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+          unknown.length > 0
+            ? h(
+                'div',
+                { className: 'acc-row', role: 'status' },
+                h(C.Badge, { tone: 'neutral' }, t('overview.partialUnknown')),
+                h('span', { className: 'acc-muted' }, t('overview.sourceUnknownHint')),
+              )
+            : null,
+          problems,
+          unknown.map((entry) =>
+            h(
+              'div',
+              { key: entry.key, className: 'acc-row' },
+              h('span', null, t('overview.sourceUnavailable', { source: entry.source, reason: entry.reason || t('common.unknown') })),
+              h(C.Btn, { tone: 'ghost', onClick: () => navigate(entry.page), ariaLabel: entry.ariaLabel }, entry.action),
+            ),
+          ),
+        ),
+      )
     }
     return h(
       'div',
@@ -69,10 +119,10 @@
   /**
    * One line of today's numbers. A pending replay or an unavailable source
    * explains itself instead of showing a fabricated zero.
-   * @param {{ usage: any, t: Function, reload: Function }} props
+   * @param {{ usage: any, t: Function, reload: Function, refreshing?: boolean }} props
    */
   function TodayLine(props) {
-    const { usage, t, reload } = props
+    const { usage, t, reload, refreshing } = props
     const data = usage !== null && typeof usage === 'object' ? usage : {}
     let text
     if (data.available === false) text = t('overview.todayUnavailable')
@@ -87,7 +137,11 @@
       'div',
       { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
       h('span', null, text),
-      h(C.Btn, { tone: 'ghost', onClick: reload, title: t('overview.refreshAll'), ariaLabel: t('overview.refreshAll') }, t('common.refresh')),
+      h(
+        C.Btn,
+        { tone: 'ghost', onClick: reload, disabled: refreshing === true, title: t('overview.refreshAll'), ariaLabel: t('overview.refreshAll') },
+        refreshing === true ? t('overview.refreshing') : t('common.refresh'),
+      ),
     )
   }
 
@@ -123,18 +177,21 @@
     )
   }
 
-  /** @param {{ summary: any, t: Function, navigate: Function, reload: Function }} props */
+  /** @param {{ summary: any, t: Function, navigate: Function, reload: Function, reloading?: boolean, error?: Error | null }} props */
   function OverviewBody(props) {
-    const { summary, t, navigate, reload } = props
+    const { summary, t, navigate, reload, reloading, error } = props
     const pageIds = new Set((Array.isArray(ACC.pages) ? ACC.pages : []).map((page) => page.id))
     return h(
       'div',
       { style: PAGE_STYLE },
+      error !== null && error !== undefined
+        ? h(C.ErrorBox, { error, onRetry: reload, label: t('overview.failed') })
+        : null,
       h(AttentionArea, { summary, t, navigate }),
       h(
         C.Card,
         { title: t('overview.today'), subtitle: t('overview.todayHint') },
-        h(TodayLine, { usage: summary.usageToday, t, reload }),
+        h(TodayLine, { usage: summary.usageToday, t, reload, refreshing: reloading === true }),
         h(
           'div',
           { className: 'acc-row' },
@@ -152,12 +209,38 @@
 
   /** @param {{ t: Function, navigate: Function }} props */
   function OverviewPage(props) {
-    const summary = ACC.useAsync((context) => ACC.api('overview.summary', {}, context), [])
-    if (summary.status === 'loading') return h(C.Loading, { label: props.t('common.loading') })
-    if (summary.status === 'error') {
-      return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: summary.reload, label: props.t('overview.failed') })
+    const t = props.t
+    const forceRefreshRef = useRef(false)
+    const summary = ACC.useAsync((context) => {
+      const refresh = forceRefreshRef.current
+      forceRefreshRef.current = false
+      return ACC.api('overview.summary', refresh ? { refresh: true } : {}, context)
+    }, [])
+    const refresh = useCallback(() => {
+      forceRefreshRef.current = true
+      summary.reload()
+    }, [summary.reload])
+    const pending = summary.data && summary.data.usageToday && summary.data.usageToday.pending === true
+    // Only poll while the usage replay actually reports pending; an idle
+    // Overview must not reload on a timer.
+    useEffect(() => {
+      if (!pending) return undefined
+      const timer = setInterval(() => summary.reload(), 2_000)
+      return () => clearInterval(timer)
+    }, [pending, summary.reload])
+    const data = summary.data !== undefined ? summary.data : null
+    if (summary.status === 'loading' && data === null) return h(C.Loading, { label: t('common.loading') })
+    if (summary.status === 'error' && data === null) {
+      return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: refresh, label: t('overview.failed') })
     }
-    return h(OverviewBody, { summary: summary.data, t: props.t, navigate: props.navigate, reload: summary.reload })
+    return h(OverviewBody, {
+      summary: data || {},
+      t,
+      navigate: props.navigate,
+      reload: refresh,
+      reloading: summary.status === 'loading',
+      error: summary.status === 'error' ? summary.error : null,
+    })
   }
 
   ACC.registerPage({

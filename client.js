@@ -1858,6 +1858,12 @@ ACC.addI18n({
     'overview.modulesReady': '{ready}/{total} 个模块就绪',
     'overview.modulesDegraded': '未就绪：{modules}',
     'overview.failed': '总览加载失败',
+    'overview.partialUnknown': '部分状态未知',
+    'overview.sourceUnknownHint': '无法读取的数据源不会显示为正常',
+    'overview.sourceDiagnostics': '诊断',
+    'overview.sourceAgents': '指令文件',
+    'overview.sourceUnavailable': '{source}暂不可用：{reason}',
+    'overview.refreshing': '刷新中…',
     'overview.attentionDiagnostics': '诊断：{errors} 个错误、{warnings} 个警告',
     'overview.attentionAgents': '指令文件：{errors} 个错误、{warnings} 个警告',
     'overview.attentionDiagnosticsCta': '查看诊断详情',
@@ -1888,6 +1894,12 @@ ACC.addI18n({
     'overview.modulesReady': '{ready}/{total} modules ready',
     'overview.modulesDegraded': 'Not ready: {modules}',
     'overview.failed': 'Failed to load the overview',
+    'overview.partialUnknown': 'Some status unavailable',
+    'overview.sourceUnknownHint': 'Unavailable checks are never shown as all good',
+    'overview.sourceDiagnostics': 'Diagnostics',
+    'overview.sourceAgents': 'Instruction files',
+    'overview.sourceUnavailable': '{source} unavailable: {reason}',
+    'overview.refreshing': 'Refreshing…',
     'overview.attentionDiagnostics': 'Diagnostics: {errors} errors, {warnings} warnings',
     'overview.attentionAgents': 'Instruction files: {errors} errors, {warnings} warnings',
     'overview.attentionDiagnosticsCta': 'Open the diagnostics details',
@@ -4237,8 +4249,11 @@ ACC.addI18n({
       }
     }, [])
 
-    if (state.status === 'loading') return h(C.Loading, { label: t('diagnostics.running') })
-    if (state.status === 'error') return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
+    const hasReport = state.data !== undefined && state.data !== null
+    if (state.status === 'loading' && !hasReport) return h(C.Loading, { label: t('diagnostics.running') })
+    if (state.status === 'error' && !hasReport) {
+      return h(C.ErrorBox, { error: state.error, onRetry: state.reload, label: t('diagnostics.failed') })
+    }
 
     const report = isRecord(state.data) ? state.data : {}
     const items = Array.isArray(report.items) ? report.items : []
@@ -4261,6 +4276,12 @@ ACC.addI18n({
     return h(
       'div',
       { style: PAGE_STYLE },
+      state.status === 'error' && hasReport
+        ? h(C.ErrorBox, { error: state.error, onRetry: rerun, label: t('diagnostics.failed') })
+        : null,
+      state.status === 'loading' && hasReport
+        ? h(C.Notice, { tone: 'info' }, t('diagnostics.running'))
+        : null,
       h(
         C.Card,
         null,
@@ -4276,7 +4297,7 @@ ACC.addI18n({
           h(
             C.Toolbar,
             null,
-            h(C.Btn, { tone: 'primary', onClick: rerun }, t('diagnostics.run')),
+            h(C.Btn, { tone: 'primary', onClick: rerun, disabled: state.status === 'loading' && hasReport }, state.status === 'loading' && hasReport ? t('diagnostics.running') : t('diagnostics.run')),
             h(C.Btn, { disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
             h(
               C.Btn,
@@ -4380,16 +4401,21 @@ ACC.addI18n({
   }
 
   /**
-   * "Needs attention" strip: diagnostics errors/warnings and instruction-file
-   * issues, each linking to the page that owns the fix.
+   * "Needs attention" strip. Three states:
+   *   - real diagnostics / instruction issues, each linking to its page;
+   *   - a source that could not be read (unavailable) — never rendered as the
+   *     green all-good line;
+   *   - both sources healthy with zero issues.
    * @param {{ summary: any, t: Function, navigate: Function }} props
    */
   function AttentionArea(props) {
     const { summary, t, navigate } = props
-    const diagnostics = summary.diagnostics && summary.diagnostics.available === true ? summary.diagnostics : null
-    const agents = summary.agents && summary.agents.available === true ? summary.agents : null
+    const diagnostics = summary.diagnostics && typeof summary.diagnostics === 'object' ? summary.diagnostics : {}
+    const agents = summary.agents && typeof summary.agents === 'object' ? summary.agents : {}
+    const diagnosticsOk = diagnostics.available === true
+    const agentsOk = agents.available === true
     const problems = []
-    if (diagnostics !== null && (diagnostics.error > 0 || diagnostics.warn > 0)) {
+    if (diagnosticsOk && (diagnostics.error > 0 || diagnostics.warn > 0)) {
       problems.push(
         h(
           'div',
@@ -4399,9 +4425,9 @@ ACC.addI18n({
         ),
       )
     }
-    const issueErrors = agents !== null && agents.issues ? agents.issues.error : 0
-    const issueWarnings = agents !== null && agents.issues ? agents.issues.warn : 0
-    if (issueErrors > 0 || issueWarnings > 0) {
+    const issueErrors = agentsOk && agents.issues ? Number(agents.issues.error ?? 0) : 0
+    const issueWarnings = agentsOk && agents.issues ? Number(agents.issues.warn ?? 0) : 0
+    if (agentsOk && (issueErrors > 0 || issueWarnings > 0)) {
       problems.push(
         h(
           'div',
@@ -4411,8 +4437,53 @@ ACC.addI18n({
         ),
       )
     }
-    if (problems.length > 0) {
-      return h(C.Notice, { tone: 'warn' }, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, problems))
+    const unknown = []
+    if (!diagnosticsOk) {
+      unknown.push({
+        key: 'unknown-diag',
+        source: t('overview.sourceDiagnostics'),
+        reason: typeof diagnostics.reason === 'string' && diagnostics.reason.length > 0 ? diagnostics.reason : '',
+        page: 'diagnostics',
+        action: t('overview.viewDiagnostics'),
+        ariaLabel: t('overview.attentionDiagnosticsCta'),
+      })
+    }
+    if (!agentsOk) {
+      unknown.push({
+        key: 'unknown-agents',
+        source: t('overview.sourceAgents'),
+        reason: typeof agents.reason === 'string' && agents.reason.length > 0 ? agents.reason : '',
+        page: 'agents',
+        action: t('overview.viewAgents'),
+        ariaLabel: t('overview.viewAgents'),
+      })
+    }
+    if (problems.length > 0 || unknown.length > 0) {
+      return h(
+        C.Notice,
+        { tone: problems.length > 0 ? 'warn' : 'info' },
+        h(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+          unknown.length > 0
+            ? h(
+                'div',
+                { className: 'acc-row', role: 'status' },
+                h(C.Badge, { tone: 'neutral' }, t('overview.partialUnknown')),
+                h('span', { className: 'acc-muted' }, t('overview.sourceUnknownHint')),
+              )
+            : null,
+          problems,
+          unknown.map((entry) =>
+            h(
+              'div',
+              { key: entry.key, className: 'acc-row' },
+              h('span', null, t('overview.sourceUnavailable', { source: entry.source, reason: entry.reason || t('common.unknown') })),
+              h(C.Btn, { tone: 'ghost', onClick: () => navigate(entry.page), ariaLabel: entry.ariaLabel }, entry.action),
+            ),
+          ),
+        ),
+      )
     }
     return h(
       'div',
@@ -4425,10 +4496,10 @@ ACC.addI18n({
   /**
    * One line of today's numbers. A pending replay or an unavailable source
    * explains itself instead of showing a fabricated zero.
-   * @param {{ usage: any, t: Function, reload: Function }} props
+   * @param {{ usage: any, t: Function, reload: Function, refreshing?: boolean }} props
    */
   function TodayLine(props) {
-    const { usage, t, reload } = props
+    const { usage, t, reload, refreshing } = props
     const data = usage !== null && typeof usage === 'object' ? usage : {}
     let text
     if (data.available === false) text = t('overview.todayUnavailable')
@@ -4443,7 +4514,11 @@ ACC.addI18n({
       'div',
       { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
       h('span', null, text),
-      h(C.Btn, { tone: 'ghost', onClick: reload, title: t('overview.refreshAll'), ariaLabel: t('overview.refreshAll') }, t('common.refresh')),
+      h(
+        C.Btn,
+        { tone: 'ghost', onClick: reload, disabled: refreshing === true, title: t('overview.refreshAll'), ariaLabel: t('overview.refreshAll') },
+        refreshing === true ? t('overview.refreshing') : t('common.refresh'),
+      ),
     )
   }
 
@@ -4479,18 +4554,21 @@ ACC.addI18n({
     )
   }
 
-  /** @param {{ summary: any, t: Function, navigate: Function, reload: Function }} props */
+  /** @param {{ summary: any, t: Function, navigate: Function, reload: Function, reloading?: boolean, error?: Error | null }} props */
   function OverviewBody(props) {
-    const { summary, t, navigate, reload } = props
+    const { summary, t, navigate, reload, reloading, error } = props
     const pageIds = new Set((Array.isArray(ACC.pages) ? ACC.pages : []).map((page) => page.id))
     return h(
       'div',
       { style: PAGE_STYLE },
+      error !== null && error !== undefined
+        ? h(C.ErrorBox, { error, onRetry: reload, label: t('overview.failed') })
+        : null,
       h(AttentionArea, { summary, t, navigate }),
       h(
         C.Card,
         { title: t('overview.today'), subtitle: t('overview.todayHint') },
-        h(TodayLine, { usage: summary.usageToday, t, reload }),
+        h(TodayLine, { usage: summary.usageToday, t, reload, refreshing: reloading === true }),
         h(
           'div',
           { className: 'acc-row' },
@@ -4508,12 +4586,38 @@ ACC.addI18n({
 
   /** @param {{ t: Function, navigate: Function }} props */
   function OverviewPage(props) {
-    const summary = ACC.useAsync((context) => ACC.api('overview.summary', {}, context), [])
-    if (summary.status === 'loading') return h(C.Loading, { label: props.t('common.loading') })
-    if (summary.status === 'error') {
-      return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: summary.reload, label: props.t('overview.failed') })
+    const t = props.t
+    const forceRefreshRef = useRef(false)
+    const summary = ACC.useAsync((context) => {
+      const refresh = forceRefreshRef.current
+      forceRefreshRef.current = false
+      return ACC.api('overview.summary', refresh ? { refresh: true } : {}, context)
+    }, [])
+    const refresh = useCallback(() => {
+      forceRefreshRef.current = true
+      summary.reload()
+    }, [summary.reload])
+    const pending = summary.data && summary.data.usageToday && summary.data.usageToday.pending === true
+    // Only poll while the usage replay actually reports pending; an idle
+    // Overview must not reload on a timer.
+    useEffect(() => {
+      if (!pending) return undefined
+      const timer = setInterval(() => summary.reload(), 2_000)
+      return () => clearInterval(timer)
+    }, [pending, summary.reload])
+    const data = summary.data !== undefined ? summary.data : null
+    if (summary.status === 'loading' && data === null) return h(C.Loading, { label: t('common.loading') })
+    if (summary.status === 'error' && data === null) {
+      return h(C.ErrorBox, { error: /** @type {Error} */ (summary.error), onRetry: refresh, label: t('overview.failed') })
     }
-    return h(OverviewBody, { summary: summary.data, t: props.t, navigate: props.navigate, reload: summary.reload })
+    return h(OverviewBody, {
+      summary: data || {},
+      t,
+      navigate: props.navigate,
+      reload: refresh,
+      reloading: summary.status === 'loading',
+      error: summary.status === 'error' ? summary.error : null,
+    })
   }
 
   ACC.registerPage({
