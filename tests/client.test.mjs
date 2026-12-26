@@ -90,6 +90,91 @@ async function renderToText(component, props, store, seed = {}) {
 /** Render depth guard: a component that renders itself would otherwise loop. */
 let renderDepth = 0
 
+/** Like textOf, but also collects every host element (with its live props). */
+function walkHosts(node, hosts) {
+  if (node === null || node === undefined || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map((child) => walkHosts(child, hosts)).join('')
+  if (typeof node !== 'object') return ''
+  if (typeof node.type === 'function') {
+    if (renderDepth > 40) throw new Error('render recursion: a component rendered itself')
+    renderDepth += 1
+    try {
+      const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
+      return walkHosts(node.type(props), hosts)
+    } finally {
+      renderDepth -= 1
+    }
+  }
+  if (typeof node.type === 'string') {
+    hosts.push(node)
+    // Minimal DOM ref: pages read textarea values through ref.current.
+    if (node.type === 'textarea' && node.props.ref !== null && typeof node.props.ref === 'object' && !node.props.ref.current) {
+      node.props.ref.current = {
+        value: node.props.defaultValue === undefined ? '' : String(node.props.defaultValue),
+        focus() {},
+        setSelectionRange() {},
+        scrollTop: 0,
+      }
+    }
+  }
+  return walkHosts(node.children, hosts)
+}
+
+/** Plain text of a host element's children (labels only; no hook re-entry expected). */
+function plainText(node) {
+  if (node === null || node === undefined || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(plainText).join('')
+  if (typeof node !== 'object') return ''
+  if (typeof node.type === 'function') {
+    const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
+    return plainText(node.type(props))
+  }
+  return plainText(node.children)
+}
+
+/**
+ * Render a page and return its final text plus its current host elements, so a
+ * test can invoke a real onClick/onChange handler and render again.
+ */
+async function renderInteractive(component, props, store, seed = {}) {
+  for (const [index, value] of Object.entries(seed)) {
+    if (store.cells[index] === undefined) store.cells[index] = value
+  }
+  let hostList = []
+  let lastText = null
+  let stable = 0
+  for (let pass = 0; pass < 30; pass += 1) {
+    store.index = 0
+    store.effects = []
+    renderDepth = 0
+    hostList = []
+    const nextText = walkHosts(component(props), hostList)
+    if (nextText === lastText) stable += 1
+    else stable = 0
+    lastText = nextText
+    // A state update caused by an effect may not change the text yet (for
+    // example selecting a file before its read starts), so keep flushing
+    // effects for a couple of stable draws before declaring the view settled.
+    for (const effect of store.effects) {
+      const cleanup = effect()
+      if (typeof cleanup === 'function') store.cleanups.push(cleanup)
+    }
+    if (stable >= 2) return { text: nextText, hosts: hostList }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  return { text: lastText ?? '', hosts: hostList }
+}
+
+function findButtons(view, label) {
+  return view.hosts.filter((node) => node.type === 'button' && plainText(node.children).includes(label))
+}
+
+function findButton(view, label) {
+  return findButtons(view, label)[0]
+}
+
 function textOf(node) {
   if (node === null || node === undefined || node === false || node === true) return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -124,8 +209,17 @@ async function loadClient(answers) {
   // One context for every fragment: the bundle is a single closure, so `const ACC`
   // in the kernel is a lexical binding the pages must see. `runInNewContext` per
   // file would create a separate global scope each time and lose it.
+  const document = {
+    baseURI: 'http://127.0.0.1/',
+    documentElement: { lang: 'zh-CN' },
+    addEventListener() {},
+    removeEventListener() {},
+    execCommand: () => false,
+    createElement: () => ({ setAttribute() {}, textContent: '', remove() {} }),
+  }
   const context = vm.createContext({
     C, React: react.React, h: react.h, console, AbortController, Promise, Math, Number, String, Date, JSON, Object, Array, Set, Map,
+    document,
     // A long-lived interval would keep the test process alive forever; the page
     // only uses one to refresh a badge, which no assertion here depends on.
     setTimeout, clearTimeout,
@@ -167,7 +261,7 @@ async function loadClient(answers) {
     const value = ACC.i18n.zh[key] ?? ACC.i18n.en[key] ?? String(key)
     return String(value).replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (params !== undefined && name in params ? String(params[name]) : whole))
   }
-  return { pages, ACC, C, react, apiCalls, answers, translate }
+  return { pages, ACC, C, react, apiCalls, answers, translate, document }
 }
 
 /**
@@ -558,6 +652,7 @@ test('kernel: ACC.fmt.money renders negative amounts with the sign before the sy
 
 test('kernel: ACC.fmt.bytes localizes its unavailable fallback and kernel owns ACC.l10n', async () => {
   const client = await loadClient({})
+  client.document.documentElement.lang = 'en'
   assert.equal(client.ACC.fmt.bytes(NaN), 'Unknown')
   assert.equal(client.ACC.l10n.hasCjk('中文'), true)
   const kernel = await readFile(path.join(SRC, 'kernel.js'), 'utf8')
@@ -597,4 +692,163 @@ test('overview: unavailable sources render unknown state, never the green all-go
   }
   const goodText = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.match(goodText, /运行正常/)
+})
+
+/** Prime an agents page API stub with one readable project file. */
+function primeAgentsClient(client, options = {}) {
+  const text = options.text ?? '# A\n'
+  const hash = options.hash ?? 'h1'
+  const bytes = Buffer.byteLength(text, 'utf8')
+  const file = {
+    path: '/tmp/proj/AGENTS.md',
+    displayPath: 'AGENTS.md',
+    source: 'project',
+    available: true,
+    readable: true,
+    hash,
+    bytes,
+    deduped: false,
+    editable: true,
+  }
+  client.answers['agents.files'] = {
+    items: [file],
+    cwd: '/tmp/proj',
+    projectRoot: '/tmp/proj',
+    cwdSource: 'session',
+    budget: { maxBytes: 65536, source: 'config-editor' },
+    chains: { userGlobal: { bytes: 0 }, project: { bytes } },
+    warnings: [],
+  }
+  client.answers['agents.read'] = { available: true, path: file.path, displayPath: file.displayPath, text, hash, bytes }
+  client.answers['agents.validate'] = { available: true, counts: { error: 0, warn: 0, info: 0 }, items: [] }
+  client.answers['agents.backups'] = {
+    items: [{ name: 'b1', bytes, createdAt: '2026-12-01T00:00:00.000Z', note: '' }],
+    total: 1,
+  }
+  if (options.diff !== undefined) client.answers['agents.diff'] = options.diff
+  return file
+}
+
+/** Render the agents page with the zh translator. */
+async function renderAgents(client) {
+  const page = client.pages.get('agents')
+  return renderInteractive(page.render, { t: client.translate }, client.react.store)
+}
+
+function englishTranslator(client) {
+  return (key, params) => {
+    const value = client.ACC.i18n.en[key] ?? key
+    return String(value).replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (params !== undefined && name in params ? String(params[name]) : whole))
+  }
+}
+
+test('agents: restore confirmation warns when the editor has unsaved changes', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  let view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  assert.ok(textarea, `editor must render; got: ${view.text.slice(0, 200)} calls: ${client.apiCalls.join(',')}`)
+  textarea.props.ref.current.value = '# Edited\n'
+  textarea.props.onChange({ target: { value: '# Edited\n' } })
+  view = await renderAgents(client)
+  const backups = findButton(view, client.translate('agents.backups'))
+  assert.ok(backups, 'backups button must render')
+  backups.props.onClick()
+  view = await renderAgents(client)
+  const restore = findButton(view, client.translate('agents.restore'))
+  assert.ok(restore, 'restore button must render in the backups list')
+  restore.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /未保存的修改/, 'the restore confirmation must warn about unsaved drafts')
+})
+
+test('agents: a late save diff response does not reopen the closed confirmation', async () => {
+  const client = await loadClient({})
+  let resolveDiff
+  primeAgentsClient(client, { diff: () => new Promise((resolve) => { resolveDiff = resolve }) })
+  let view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  assert.ok(textarea, `editor must render; got: ${view.text.slice(0, 200)} calls: ${client.apiCalls.join(',')}`)
+  textarea.props.ref.current.value = '# Edited\n'
+  textarea.props.onChange({ target: { value: '# Edited\n' } })
+  view = await renderAgents(client)
+  const save = findButton(view, client.translate('agents.save'))
+  assert.ok(save, `save button must render; got: ${view.text.slice(0, 400)}`)
+  save.props.onClick()
+  view = await renderAgents(client)
+  assert.ok(view.text.includes(client.translate('agents.saveConfirmTitle')), 'save confirmation opens')
+  const cancel = findButton(view, client.translate('common.cancel'))
+  assert.ok(cancel, 'cancel must be available while the diff is loading')
+  cancel.props.onClick()
+  view = await renderAgents(client)
+  assert.equal(view.text.includes(client.translate('agents.saveConfirmTitle')), false, 'closing dismisses the confirmation')
+  resolveDiff({ diff: '--- disk\n+++ editor\n', stats: { added: 1, removed: 0 }, nextBytes: 9 })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  view = await renderAgents(client)
+  assert.equal(view.text.includes(client.translate('agents.saveConfirmTitle')), false, 'a late response must not reopen it')
+})
+
+test('agents: English diff headers and markers are localized', async () => {
+  const client = await loadClient({})
+  client.document.documentElement.lang = 'en'
+  const t = englishTranslator(client)
+  primeAgentsClient(client, {
+    diff: () => ({
+      diff: '--- 备份 b1\n+++ 磁盘当前内容\n@@ -1 +1 @@\n-old\n+new\n(无差异)\n\\ 末尾换行不同：before=有 after=无',
+      stats: { added: 1, removed: 1 },
+      nextBytes: 4,
+    }),
+  })
+  let view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
+  const backups = findButton(view, t('agents.backups'))
+  assert.ok(backups)
+  backups.props.onClick()
+  view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
+  const diffButton = findButton(view, t('agents.backupDiff'))
+  assert.ok(diffButton, 'backup diff button must render')
+  diffButton.props.onClick()
+  view = await renderInteractive(client.pages.get('agents').render, { t }, client.react.store)
+  assert.match(view.text, /backup b1/)
+  assert.match(view.text, /No differences/)
+  assert.match(view.text, /EOF newline differs/)
+  assert.equal(view.text.includes('磁盘当前内容'), false)
+  assert.equal(view.text.includes('末尾换行不同'), false)
+  assert.equal(view.text.includes('(无差异)'), false)
+})
+
+test('agents: saving keeps the saved buffer while the stale read is still pending', async () => {
+  const client = await loadClient({})
+  const initial = primeAgentsClient(client, {
+    diff: () => ({ diff: '--- disk\n+++ editor\n-old\n+new\n', stats: { added: 1, removed: 1 }, nextBytes: 9 }),
+  })
+  let readCalls = 0
+  let resolveReload
+  client.answers['agents.read'] = () => {
+    readCalls += 1
+    if (readCalls === 1) return initial
+    return new Promise((resolve) => { resolveReload = resolve })
+  }
+  client.answers['agents.save'] = () => ({ hash: 'h2', bytes: 9, backup: { name: 'b2' } })
+  let view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  textarea.props.ref.current.value = '# Edited\n'
+  textarea.props.onChange({ target: { value: '# Edited\n' } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('agents.save')).props.onClick()
+  view = await renderAgents(client)
+  const confirms = findButtons(view, client.translate('agents.saveConfirmCta'))
+  const confirm = confirms[confirms.length - 1]
+  assert.ok(confirm && confirm.props.disabled !== true, 'the confirmation must be enabled once the diff is ready')
+  confirm.props.onClick()
+  view = await renderAgents(client)
+  const editorAfterSave = view.hosts.find((node) => node.type === 'textarea')
+  assert.ok(editorAfterSave, `the editor stays mounted while the read is pending; text=${view.text.slice(0, 300)}`)
+  assert.equal(editorAfterSave.props.ref.current.value, '# Edited\n')
+  assert.match(view.text, /已保存/)
+  assert.ok(typeof resolveReload === 'function', 'the reload read was requested')
+  resolveReload({ ...initial, hash: 'h1', text: '# A\n' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  view = await renderAgents(client)
+  const editorAfterStale = view.hosts.find((node) => node.type === 'textarea')
+  assert.equal(editorAfterStale.props.ref.current.value, '# Edited\n', 'a stale read must not undo the saved buffer')
 })

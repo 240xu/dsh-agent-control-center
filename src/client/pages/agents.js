@@ -137,7 +137,7 @@
    */
   function EditorToolbar(props) {
     const { t } = props
-    const readable = props.items.filter((item) => item.available === true)
+    const readable = props.items.filter((item) => item.available === true && item.deduped !== true && item.editable !== false)
     const selected = readable.some((item) => item.path === props.selectedPath)
       ? props.selectedPath
       : (readable.length > 0 ? readable[0].path : '')
@@ -150,21 +150,29 @@
           className: 'acc-select',
           'aria-label': t('agents.fileSelectLabel'),
           value: selected,
-          disabled: props.busy === 'save',
+          disabled: props.busy !== '',
           onChange: (event) => props.onSelectFile(event.target.value),
           style: { flex: '1 1 180px', minWidth: 0, maxWidth: 300, height: 28, minHeight: 28, padding: '2px 8px', fontSize: 12 },
         },
         props.items.map((item) =>
-          h('option', { key: item.path, value: item.path, disabled: item.available !== true }, String(item.displayPath || item.path || '')),
+          h(
+            'option',
+            {
+              key: item.path,
+              value: item.path,
+              disabled: item.available !== true || item.deduped === true || item.editable === false,
+            },
+            String(item.displayPath || item.path || ''),
+          ),
         ),
       ),
       h(
         C.Btn,
-        { tone: 'primary', onClick: props.onSave, disabled: props.busy === 'save' || !props.dirty, icon: 'check' },
+        { tone: 'primary', onClick: props.onSave, disabled: props.busy !== '' || !props.dirty, icon: 'check' },
         props.busy === 'save' ? t('agents.saving') : t('agents.save'),
       ),
-      h(C.Btn, { onClick: props.onOpenTemplates, disabled: props.busy === 'save' }, t('agents.templates')),
-      h(C.Btn, { onClick: props.onOpenBackups }, t('agents.backups')),
+      h(C.Btn, { onClick: props.onOpenTemplates, disabled: props.busy !== '' }, t('agents.templates')),
+      h(C.Btn, { onClick: props.onOpenBackups, disabled: props.busy === 'save' || props.busy === 'restore' }, t('agents.backups')),
       h(
         'span',
         { style: { marginLeft: 'auto', fontSize: 12, color: props.dirty ? V.warn : V.secondary }, role: 'status' },
@@ -177,7 +185,7 @@
    * @param {{ doc: any, t: Function, dirty: boolean, busy: string, conflict: boolean,
    *   notice: string | null, error: string | null, onSave: Function, onForce: Function,
    *   onReloadDisk: Function, onViewDiff: Function, onClearConflict: Function,
-   *   editorRef: any, editorEpoch: number, onEditorChange: Function, onTabKey: Function }} props
+   *   editorRef: any, onEditorChange: Function, onTabKey: Function }} props
    */
   function EditorPane(props) {
     const doc = props.doc
@@ -205,9 +213,10 @@
       props.error !== null ? h(C.Notice, { tone: 'danger' }, props.error) : null,
       props.notice !== null ? h(C.Notice, { tone: 'success' }, props.notice) : null,
       h('textarea', {
-        key: `${doc.path}:${doc.hash}:${props.editorEpoch}`,
+        key: doc.path,
         ref: props.editorRef,
         defaultValue: doc.text,
+        readOnly: props.busy === 'save' || props.busy === 'restore',
         onChange: props.onEditorChange,
         onKeyDown: props.onTabKey,
         spellCheck: false,
@@ -356,6 +365,15 @@
       .map((line) => {
         if (/^---\s*磁盘当前内容/.test(line)) return line.replace('磁盘当前内容', t('agents.diffFrom'))
         if (/^\+\+\+\s*编辑器内容/.test(line)) return line.replace('编辑器内容', t('agents.diffTo'))
+        const backupHeader = /^---\s*备份\s+(.+)$/.exec(line)
+        if (backupHeader !== null) return `--- ${t('agents.diffFromBackup', { name: backupHeader[1] })}`
+        if (/^\+\+\+\s*磁盘当前内容/.test(line)) return `+++ ${t('agents.diffFrom')}`
+        if (line === '(无差异)') return t('agents.diffEmpty')
+        const eol = /^\\ 末尾换行不同：before=(有|无) after=(有|无)$/.exec(line)
+        if (eol !== null) {
+          const yesNo = (value) => (value === '有' ? t('agents.yes') : t('agents.no'))
+          return `\\ ${t('agents.diffEolLine', { before: yesNo(eol[1]), after: yesNo(eol[2]) })}`
+        }
         return line
       })
       .join('\n')
@@ -385,7 +403,7 @@
     )
   }
 
-  /** @param {{ title: string, text: string, onClose: Function, t: Function }} props */
+  /** @param {{ title: string, text?: string, error?: boolean, onClose: Function, t: Function }} props */
   function DiffModal(props) {
     return h(
       C.Modal,
@@ -398,7 +416,9 @@
           h(C.Btn, { onClick: props.onClose }, props.t('common.close')),
         ),
       },
-      h(DiffView, { text: props.text, t: props.t }),
+      props.error === true
+        ? h(C.Notice, { tone: 'danger' }, props.t('agents.diffUnavailable'))
+        : h(DiffView, { text: props.text ?? '', t: props.t }),
     )
   }
 
@@ -409,17 +429,23 @@
    */
   function SaveConfirm(props) {
     const { t, metadata, diff } = props
+    const close = () => { if (!props.busy) props.onClose() }
+    const diffReady = diff !== null && diff !== undefined && diff.status === 'ready'
     return h(
       C.Modal,
       {
         title: t('agents.saveConfirmTitle'),
         tone: 'warning',
-        onClose: props.onClose,
+        onClose: close,
         footer: h(
           'div',
           { className: 'acc-row', style: { justifyContent: 'flex-end' } },
-          h(C.Btn, { tone: 'ghost', onClick: props.onClose, disabled: props.busy }, t('common.cancel')),
-          h(C.Btn, { tone: 'primary', onClick: props.onConfirm, disabled: props.busy, icon: 'check' }, props.busy ? t('agents.saving') : t('agents.saveConfirmCta')),
+          h(C.Btn, { tone: 'ghost', onClick: close, disabled: props.busy }, t('common.cancel')),
+          h(
+            C.Btn,
+            { tone: 'primary', onClick: props.onConfirm, disabled: props.busy || !diffReady, icon: 'check' },
+            props.busy ? t('agents.saving') : t('agents.saveConfirmCta'),
+          ),
         ),
       },
       h(C.KeyValues, {
@@ -466,6 +492,7 @@
         h('div', { key: 'body' }, t('agents.restoreConfirmBody', { name: String(view.backup.name) })),
         h(C.Notice, { key: 'danger', tone: 'warn' }, t('agents.restoreConfirmDanger')),
         h(C.Notice, { key: 'scope', tone: 'info' }, t('agents.restoreScope')),
+        props.dirty === true ? h(C.Notice, { key: 'draft', tone: 'warn' }, t('agents.restoreDirtyWarning')) : null,
       ]
       footer = h(
         'div',
@@ -696,14 +723,19 @@
     const [backupsOpen, setBackupsOpen] = ACC.useState(false)
     const [backupsView, setBackupsView] = ACC.useState(null)
     const [backupsDiff, setBackupsDiff] = ACC.useState(null)
-    const [editorEpoch, setEditorEpoch] = ACC.useState(0)
     const [validationKey, setValidationKey] = ACC.useState(0)
     const editorRef = ACC.useRef(null)
+    /** Text/hash of the content currently confirmed on disk for the editor. */
+    const baselineRef = ACC.useRef({ path: '', text: '', hash: '' })
+    const ownWriteRef = ACC.useRef(null)
+    const saveRequestRef = ACC.useRef(0)
+    const backupDiffSeqRef = ACC.useRef(0)
+    const conflictDiffSeqRef = ACC.useRef(0)
 
     const chain = ACC.useAsync((context) => ACC.api('agents.files', { limit: 200 }, context), [reloadKey])
     const chainData = chain.data === undefined ? null : chain.data
     const items = chainData && Array.isArray(chainData.items) ? chainData.items : []
-    const readable = items.filter((item) => item.available === true)
+    const readable = items.filter((item) => item.available === true && item.deduped !== true && item.editable !== false)
 
     ACC.useEffect(() => {
       if (readable.length === 0) {
@@ -757,29 +789,58 @@
     )
     const backupsData = backups.data && backups.data.path === selectedPath ? backups.data.data : null
 
+    // Keep the editor's confirmed baseline in step with the read document. A
+    // save/restore already updated the baseline itself, so a read that arrived
+    // for that same hash must not overwrite newer typing or remount the editor.
+    ACC.useEffect(() => {
+      if (docData === null) return
+      if (busy === 'save' || busy === 'restore') return
+      const baseline = baselineRef.current
+      if (baseline.path === docData.path && baseline.hash === docData.hash) {
+        ownWriteRef.current = null
+        return
+      }
+      const own = ownWriteRef.current
+      // A read that was already in flight before our own save/restore landed
+      // still carries the previous hash; it must not undo the confirmed buffer.
+      if (own !== null && own.path === docData.path && own.hash === baseline.hash) return
+      baselineRef.current = { path: docData.path, text: docData.text, hash: docData.hash }
+      if (editorRef.current !== null) editorRef.current.value = docData.text
+      setDirty(false)
+    }, [docData, busy])
+
     const reloadAll = ACC.useCallback(() => {
       setReloadKey((value) => value + 1)
       setValidationKey((value) => value + 1)
     }, [])
 
     const reloadDocument = ACC.useCallback(() => {
+      saveRequestRef.current += 1
+      conflictDiffSeqRef.current += 1
+      setSaveConfirm(null)
+      setEditDiff(null)
       setConflict(false)
       setError(null)
       setNotice(null)
       setDirty(false)
-      setEditorEpoch((value) => value + 1)
       setReloadKey((value) => value + 1)
       setValidationKey((value) => value + 1)
     }, [])
 
+    function baselineText() {
+      const baseline = baselineRef.current
+      if (baseline.path === selectedPath) return baseline.text
+      return docData === null ? '' : docData.text
+    }
+
     function updateDirtyFromElement() {
-      if (docData === null || editorRef.current === null) return
-      setDirty(editorRef.current.value !== docData.text)
+      if (editorRef.current === null) return
+      setDirty(editorRef.current.value !== baselineText())
     }
 
     function onEditorChange(event) {
       if (docData === null) return
-      setDirty(event.target.value !== docData.text)
+      setDirty(event.target.value !== baselineText())
     }
 
     function onTabKey(event) {
@@ -802,16 +863,22 @@
         element.value = next
         element.setSelectionRange(start + 2, start + 2)
       }
-      if (docData !== null) setDirty(element.value !== docData.text)
+      if (docData !== null) setDirty(element.value !== baselineText())
     }
 
     function applySwitch(path) {
+      saveRequestRef.current += 1
+      backupDiffSeqRef.current += 1
+      conflictDiffSeqRef.current += 1
       setSelectedPath(path)
+      baselineRef.current = { path: '', text: '', hash: '' }
+      ownWriteRef.current = null
       setDirty(false)
       setConflict(false)
       setNotice(null)
       setError(null)
       setSaveConfirm(null)
+      setEditDiff(null)
       setPendingSwitch(null)
     }
 
@@ -829,44 +896,85 @@
       applySwitch(pendingSwitch)
     }
 
-    /** Open the save confirmation and compute the on-disk diff first. */
+    /** Open the save confirmation and compute the on-disk diff for a snapshot. */
     async function requestSave() {
-      if (docData === null || editorRef.current === null) return
+      if (docData === null || editorRef.current === null || busy === 'save' || busy === 'restore') return
       const content = editorRef.current.value
-      setSaveConfirm({ metadata: docData, status: 'loading', text: '', added: undefined, removed: undefined })
+      const requestId = saveRequestRef.current + 1
+      saveRequestRef.current = requestId
+      const snapshot = {
+        requestId,
+        metadata: docData,
+        path: docData.path,
+        hash: docData.hash,
+        content,
+        status: 'loading',
+        text: '',
+        added: undefined,
+        removed: undefined,
+      }
+      setSaveConfirm(snapshot)
       try {
-        const result = await ACC.api('agents.diff', { path: docData.path, content })
+        const result = await ACC.api('agents.diff', { path: snapshot.path, content: snapshot.content })
+        if (requestId !== saveRequestRef.current) return
+        const stats = result && result.stats && typeof result.stats === 'object' ? result.stats : {}
         setSaveConfirm({
-          metadata: docData,
+          ...snapshot,
           status: 'ready',
           text: String(result.diff || ''),
-          added: result.added,
-          removed: result.removed,
-          nextBytes: result.nextBytes,
+          added: result.added !== undefined ? result.added : stats.added,
+          removed: result.removed !== undefined ? result.removed : stats.removed,
+          nextBytes: typeof result.nextBytes === 'number' ? result.nextBytes : undefined,
         })
       } catch (failure) {
-        setSaveConfirm({ metadata: docData, status: 'error', error: failure, text: '' })
+        if (requestId !== saveRequestRef.current) return
+        setSaveConfirm({ ...snapshot, status: 'error', error: failure, text: '' })
       }
     }
 
-    async function doSave(force) {
+    function closeSaveConfirm() {
+      if (busy === 'save') return
+      saveRequestRef.current += 1
+      setSaveConfirm(null)
+    }
+
+    async function doSave(force, snapshot) {
       if (docData === null || editorRef.current === null) return
-      const content = editorRef.current.value
+      if (busy === 'save' || busy === 'restore') return
+      const target = snapshot !== null && snapshot !== undefined && snapshot.path === docData.path ? snapshot : null
+      const path = target !== null ? target.path : docData.path
+      const content = target !== null ? target.content : editorRef.current.value
+      const expectedHash = target !== null ? target.hash : docData.hash
+      if (force !== true) {
+        if (target === null || path !== selectedPath) {
+          setSaveConfirm(null)
+          return
+        }
+        if (editorRef.current.value !== content) {
+          // The buffer changed after the diff was shown: never write content
+          // the operator did not confirm. Recompute the diff instead.
+          setSaveConfirm(null)
+          await requestSave()
+          return
+        }
+      }
       setBusy('save')
       setConflict(false)
       setError(null)
       setNotice(null)
       try {
         const saved = await ACC.api('agents.save', {
-          path: docData.path,
+          path,
           content,
-          expectedHash: docData.hash,
+          expectedHash,
           ...(force ? { force: true } : {}),
         })
-        setDirty(false)
+        baselineRef.current = { path, text: content, hash: String(saved.hash ?? '') }
+        ownWriteRef.current = { path, hash: String(saved.hash ?? '') }
+        const editorValue = editorRef.current !== null ? editorRef.current.value : content
+        setDirty(editorValue !== content)
         setSaveConfirm(null)
         setNotice(force ? t('agents.forceSavedOk', { name: String(saved.backup.name) }) : t('agents.savedOk', { name: String(saved.backup.name) }))
-        setEditorEpoch((value) => value + 1)
         reloadAll()
       } catch (failure) {
         if (failure && failure.code === 'conflict') {
@@ -883,18 +991,25 @@
 
     async function showConflictDiff() {
       if (docData === null || editorRef.current === null) return
+      const seq = conflictDiffSeqRef.current + 1
+      conflictDiffSeqRef.current = seq
+      const path = docData.path
+      const content = editorRef.current.value
       setBusy('diff')
       try {
-        const result = await ACC.api('agents.diff', { path: docData.path, content: editorRef.current.value })
-        setEditDiff({ title: t('agents.diffTitle'), text: String(result.diff || '') })
-      } catch {
-        setEditDiff({ title: t('agents.diffTitle'), text: '' })
+        const result = await ACC.api('agents.diff', { path, content })
+        if (seq !== conflictDiffSeqRef.current || path !== selectedPath) return
+        setEditDiff({ title: t('agents.diffTitle'), text: String(result.diff || ''), error: false })
+      } catch (failure) {
+        if (seq !== conflictDiffSeqRef.current || path !== selectedPath) return
+        setEditDiff({ title: t('agents.diffTitle'), error: true })
       } finally {
-        setBusy('')
+        if (seq === conflictDiffSeqRef.current) setBusy('')
       }
     }
 
     function openBackups() {
+      backupDiffSeqRef.current += 1
       setBackupsOpen(true)
       setBackupsView(null)
       setBackupsDiff(null)
@@ -902,6 +1017,7 @@
     }
 
     function closeBackups() {
+      backupDiffSeqRef.current += 1
       setBackupsOpen(false)
       setBackupsView(null)
       setBackupsDiff(null)
@@ -909,28 +1025,50 @@
 
     async function showBackupDiff(backup) {
       if (docData === null) return
+      const seq = backupDiffSeqRef.current + 1
+      backupDiffSeqRef.current = seq
+      const path = docData.path
       setBackupsView({ kind: 'diff', name: String(backup.name) })
       setBackupsDiff({ status: 'loading' })
       try {
-        const result = await ACC.api('agents.diff', { path: docData.path, from: String(backup.name) })
-        setBackupsDiff({ status: 'ready', text: String(result.diff || ''), added: result.added, removed: result.removed })
+        const result = await ACC.api('agents.diff', { path, from: String(backup.name) })
+        if (seq !== backupDiffSeqRef.current) return
+        const stats = result && result.stats && typeof result.stats === 'object' ? result.stats : {}
+        setBackupsDiff({
+          status: 'ready',
+          text: String(result.diff || ''),
+          added: result.added !== undefined ? result.added : stats.added,
+          removed: result.removed !== undefined ? result.removed : stats.removed,
+        })
       } catch (failure) {
+        if (seq !== backupDiffSeqRef.current) return
         setBackupsDiff({ status: 'error', error: failure })
       }
     }
 
     async function confirmRestore() {
-      if (docData === null || backupsView === null || backupsView.kind !== 'restore') return
+      if (docData === null || backupsView === null || backupsView.kind !== 'restore' || busy === 'restore') return
       const target = backupsView.backup
+      const path = docData.path
       setBusy('restore')
       setError(null)
       setNotice(null)
       try {
-        const result = await ACC.api('agents.restore', { path: docData.path, name: String(target.name) })
+        const result = await ACC.api('agents.restore', { path, name: String(target.name) })
+        let latest = null
+        try {
+          latest = await ACC.api('agents.read', { path })
+        } catch {
+          latest = null
+        }
+        if (latest !== null && latest !== undefined && latest.path === path) {
+          baselineRef.current = { path, text: String(latest.text ?? ''), hash: String(latest.hash ?? '') }
+          ownWriteRef.current = { path, hash: String(latest.hash ?? '') }
+          if (editorRef.current !== null) editorRef.current.value = String(latest.text ?? '')
+        }
         setNotice(t('agents.restoredOk', { name: String(target.name), backup: String(result.backup.name) }))
         closeBackups()
         setDirty(false)
-        setEditorEpoch((value) => value + 1)
         reloadAll()
       } catch (failure) {
         closeBackups()
@@ -1037,7 +1175,6 @@
                 onViewDiff: showConflictDiff,
                 onClearConflict: () => setConflict(false),
                 editorRef,
-                editorEpoch,
                 onEditorChange,
                 onTabKey,
               }),
@@ -1066,11 +1203,19 @@
                 : { status: 'ready', text: saveConfirm.text, added: saveConfirm.added, removed: saveConfirm.removed, nextBytes: saveConfirm.nextBytes },
             t,
             busy: busy === 'save',
-            onClose: () => setSaveConfirm(null),
-            onConfirm: () => doSave(false),
+            onClose: closeSaveConfirm,
+            onConfirm: () => doSave(false, saveConfirm),
           })
         : null,
-      editDiff !== null ? h(DiffModal, { title: editDiff.title, text: editDiff.text, onClose: () => setEditDiff(null), t }) : null,
+      editDiff !== null
+        ? h(DiffModal, {
+            title: editDiff.title,
+            text: editDiff.text,
+            error: editDiff.error === true,
+            onClose: () => setEditDiff(null),
+            t,
+          })
+        : null,
       templatesOpen && docData !== null
         ? h(TemplatesModal, {
             t,
@@ -1086,14 +1231,21 @@
             error: backups.error,
             list: backupsData,
             busy: busy === 'restore',
+            dirty,
             view: backupsView,
             diff: backupsDiff,
-            onClose: closeBackups,
+            onClose: () => {
+              if (busy !== 'restore') closeBackups()
+            },
             onBackToList: () => {
+              backupDiffSeqRef.current += 1
               setBackupsView(null)
               setBackupsDiff(null)
             },
-            onRestore: (backup) => setBackupsView({ kind: 'restore', backup }),
+            onRestore: (backup) => {
+              backupDiffSeqRef.current += 1
+              setBackupsView({ kind: 'restore', backup })
+            },
             onConfirmRestore: confirmRestore,
             onCancelRestore: () => setBackupsView(null),
             onDiff: showBackupDiff,

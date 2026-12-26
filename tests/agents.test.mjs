@@ -886,3 +886,49 @@ test('agents.summary: a settings page targets the workspace updated most recentl
   const chain = await env.module.methods['agents.files']({ cwd: env.cwd })
   assert.equal(chain.cwd, env.cwd)
 })
+
+test('agents.diff returns top-level added/removed/nextBytes alongside stats', async (t) => {
+  const env = await setup(t)
+  const target = path.join(env.project, 'AGENTS.md')
+  const doc = await env.module.methods['agents.read']({ path: target })
+  const content = `${doc.text}extra line\n`
+  const diff = await env.module.methods['agents.diff']({ path: doc.path, content })
+  assert.equal(diff.stats.added, diff.added)
+  assert.equal(diff.stats.removed, diff.removed)
+  assert.equal(typeof diff.nextBytes, 'number')
+  assert.equal(diff.nextBytes, Buffer.byteLength(content, 'utf8'))
+})
+
+test('agents: authorizePath works when the session cwd contains a symlinked ancestor', async (t) => {
+  let sessionCwd = ''
+  const env = await setup(t, {
+    services: {
+      sessionQuery: {
+        listSessions: async () => (sessionCwd === '' ? [] : [{ header: { id: 'session-link', cwd: sessionCwd, createdAt: 1 } }]),
+      },
+    },
+  })
+  const link = path.join(env.home, 'link-proj')
+  await symlink(env.project, link)
+  sessionCwd = path.join(link, 'sub')
+  const files = await env.module.methods['agents.files']({})
+  const item = files.items.find((entry) => entry.path === path.join(sessionCwd, 'AGENTS.md'))
+  assert.ok(item, `expected the symlinked cwd file in ${JSON.stringify(files.items.map((entry) => entry.path))}`)
+  const doc = await env.module.methods['agents.read']({ path: item.path })
+  assert.equal(doc.available, true)
+})
+
+test('agents.files marks an alias symlink candidate as not editable', async (t) => {
+  const env = await setup(t, {
+    files: (targets) => ({
+      [path.join(targets.dshHome, 'AGENTS.md')]: '# Global\n\n- global rule\n',
+      [path.join(targets.project, 'AGENTS.md')]: '# Project\n\n- project rule\n',
+    }),
+  })
+  await symlink(path.join(env.project, 'AGENTS.md'), path.join(env.project, 'CLAUDE.md'))
+  const files = await env.module.methods['agents.files']({})
+  const claude = files.items.find((item) => item.fileName === 'CLAUDE.md')
+  assert.ok(claude, 'the alias candidate is still listed')
+  assert.equal(claude.deduped, true)
+  assert.equal(claude.editable, false)
+})
