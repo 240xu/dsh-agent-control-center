@@ -1112,6 +1112,10 @@
   function QuotaOffNote(props) {
     const { quotaState, t, onRefreshQuota } = props
     if (quotaState.status === 'loading' && (quotaState.data === null || quotaState.data === undefined)) return null
+    const data = quotaState.data !== null && typeof quotaState.data === 'object' ? quotaState.data : null
+    const providers = data !== null && Array.isArray(data.providers) ? data.providers : []
+    const usable = data !== null && data.available === true && providers.length > 0
+    if (usable) return null
     if (quotaState.status === 'error') {
       return h(
         'div',
@@ -1120,9 +1124,6 @@
         h(C.ErrorBox, { error: quotaState.error, label: t('usage.quotaFailed'), onRetry: onRefreshQuota }),
       )
     }
-    const data = quotaState.data !== null && typeof quotaState.data === 'object' ? quotaState.data : null
-    const providers = data !== null && Array.isArray(data.providers) ? data.providers : []
-    if (data !== null && data.available === true && providers.length > 0) return null
     return h(QuotaOffDetails, { data, t, onRefreshQuota })
   }
 
@@ -1200,13 +1201,19 @@
     const [nonce, setNonce] = useState(0)
     const forceRef = useRef(false)
     const queryRef = useRef(query)
+    const lastDateRef = useRef(query.date)
     queryRef.current = query
     useEffect(() => {
       const controller = new AbortController()
       let alive = true
       const force = forceRef.current
       forceRef.current = false
-      setState((previous) => (previous.status === 'ready' ? { ...previous, refreshing: true } : { status: 'loading' }))
+      const dateChanged = lastDateRef.current !== queryRef.current.date
+      lastDateRef.current = queryRef.current.date
+      setState((previous) => {
+        if (dateChanged || previous.data === undefined || previous.data === null) return { status: 'loading' }
+        return { ...previous, status: 'loading', refreshing: true, error: undefined }
+      })
       const current = queryRef.current
       const params = { days: TREND_DAYS }
       if (current.date.length > 0) params.date = current.date

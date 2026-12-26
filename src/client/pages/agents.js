@@ -595,9 +595,10 @@
     const [selectedId, setSelectedId] = ACC.useState('')
     const [detailState, setDetailState] = ACC.useState({ status: 'idle', variables: [] })
     const [values, setValues] = ACC.useState({})
-    const [preview, setPreview] = ACC.useState({ status: 'idle' })
+    const [preview, setPreview] = ACC.useState({ status: 'idle', id: '' })
     const language = ACC.l10n.lang()
     const valuesKey = JSON.stringify(values)
+    const loadedTemplateRef = ACC.useRef('')
 
     ACC.useEffect(() => {
       let alive = true
@@ -631,11 +632,13 @@
           if (!alive) return
           const declared = result && Array.isArray(result.variables) ? result.variables : []
           setDetailState({ status: 'ready', variables: declared })
+          const switched = loadedTemplateRef.current !== selectedId
+          loadedTemplateRef.current = selectedId
           setValues((previous) => {
             const next = {}
             for (const variable of declared) {
               if (variable === null || typeof variable !== 'object' || typeof variable.name !== 'string') continue
-              next[variable.name] = typeof previous[variable.name] === 'string' ? previous[variable.name] : ''
+              next[variable.name] = switched ? '' : (typeof previous[variable.name] === 'string' ? previous[variable.name] : '')
             }
             return next
           })
@@ -651,11 +654,11 @@
 
     ACC.useEffect(() => {
       if (selectedId === '' || typeof docPath !== 'string' || docPath.length === 0) {
-        setPreview({ status: 'idle' })
+        setPreview({ status: 'idle', id: '' })
         return undefined
       }
       let alive = true
-      setPreview({ status: 'loading' })
+      setPreview({ status: 'loading', id: selectedId })
       const provided = {}
       let parsed = {}
       try {
@@ -672,12 +675,13 @@
           const variables = result && result.variables ? result.variables : {}
           setPreview({
             status: 'ready',
+            id: selectedId,
             text: String(result && result.text !== undefined ? result.text : ''),
             missing: Array.isArray(variables.missing) ? variables.missing : [],
           })
         },
         (error) => {
-          if (alive) setPreview({ status: 'error', error })
+          if (alive) setPreview({ status: 'error', id: selectedId, error })
         },
       )
       return () => {
@@ -685,6 +689,19 @@
       }
     }, [selectedId, docPath, reloadTick, valuesKey])
 
+    const activePreview = preview.id === selectedId && selectedId !== ''
+      ? preview
+      : { status: 'loading', id: selectedId, text: '', missing: [] }
+    const declaredByName = new Map()
+    for (const variable of detailState.variables) {
+      if (variable !== null && typeof variable === 'object' && typeof variable.name === 'string') declaredByName.set(variable.name, variable)
+    }
+    const blockingMissing = activePreview.status === 'ready'
+      ? activePreview.missing.filter((name) => {
+        const variable = declaredByName.get(name)
+        return variable === undefined || variable.required === true
+      })
+      : []
     let body
     if (listState.status === 'loading') {
       body = h(C.Loading, { label: t('agents.templatesLoading') })
@@ -750,21 +767,21 @@
         h(
           'div',
           { key: 'preview', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          preview.status === 'loading'
+          activePreview.status === 'loading'
             ? h('div', { style: { fontSize: 12, color: V.secondary } }, t('agents.templatePreviewing'))
-            : preview.status === 'error'
+            : activePreview.status === 'error'
               ? h(C.Notice, { tone: 'danger' }, t('agents.templatePreviewFailed'))
-              : preview.status === 'ready'
-                ? h(C.Code, { text: preview.text })
+              : activePreview.status === 'ready'
+                ? h(C.Code, { text: activePreview.text })
                 : null,
-          preview.status === 'ready' && preview.missing.length > 0
-            ? h(C.Notice, { tone: 'warn' }, t('agents.templateMissing', { names: preview.missing.join(', ') }))
+          activePreview.status === 'ready' && activePreview.missing.length > 0
+            ? h(C.Notice, { tone: 'warn' }, t('agents.templateMissing', { names: activePreview.missing.join(', ') }))
             : null,
         ),
       ]
     }
 
-    const insertReady = preview.status === 'ready' && preview.missing.length === 0
+    const insertReady = activePreview.status === 'ready' && blockingMissing.length === 0
     return h(
       C.Modal,
       {
@@ -781,7 +798,7 @@
               disabled: !insertReady,
               title: insertReady ? undefined : t('agents.templateMissingRule'),
               onClick: () => {
-                if (insertReady) props.onInsert(preview.text)
+                if (insertReady) props.onInsert(activePreview.text)
               },
             },
             t('agents.templateInsert'),
@@ -889,7 +906,12 @@
       const own = ownWriteRef.current
       // A read that was already in flight before our own save/restore landed
       // still carries the previous hash; it must not undo the confirmed buffer.
-      if (own !== null && own.path === docData.path && own.hash === baseline.hash) return
+      // Any other hash is genuinely newer (for example an external edit after
+      // the save) and must be adopted.
+      if (own !== null && own.path === docData.path && own.hash === baseline.hash) {
+        if (own.previousHash !== undefined && docData.hash === own.previousHash) return
+        ownWriteRef.current = null
+      }
       baselineRef.current = { path: docData.path, text: docData.text, hash: docData.hash }
       if (editorRef.current !== null) editorRef.current.value = docData.text
       setDirty(false)
@@ -903,6 +925,7 @@
     const reloadDocument = ACC.useCallback(() => {
       saveRequestRef.current += 1
       conflictDiffSeqRef.current += 1
+      ownWriteRef.current = null
       setSaveConfirm(null)
       setEditDiff(null)
       setConflict(false)
@@ -1056,7 +1079,7 @@
           ...(force ? { force: true } : {}),
         })
         baselineRef.current = { path, text: content, hash: String(saved.hash ?? '') }
-        ownWriteRef.current = { path, hash: String(saved.hash ?? '') }
+        ownWriteRef.current = { path, hash: String(saved.hash ?? ''), previousHash: docData.hash }
         const editorValue = editorRef.current !== null ? editorRef.current.value : content
         setDirty(editorValue !== content)
         setSaveConfirm(null)
@@ -1149,7 +1172,7 @@
         }
         if (latest !== null && latest !== undefined && latest.path === path) {
           baselineRef.current = { path, text: String(latest.text ?? ''), hash: String(latest.hash ?? '') }
-          ownWriteRef.current = { path, hash: String(latest.hash ?? '') }
+          ownWriteRef.current = { path, hash: String(latest.hash ?? ''), previousHash: docData.hash }
           if (editorRef.current !== null) editorRef.current.value = String(latest.text ?? '')
         }
         setNotice(t('agents.restoredOk', { name: String(target.name), backup: String(result.backup.name) }))

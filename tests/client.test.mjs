@@ -1038,22 +1038,25 @@ test('usage page: refreshing quota keeps the card and its expanded details mount
     availableDays: [],
     trend: { providers: [], days: [] },
   }
-  client.answers['quota.list'] = {
-    available: true,
-    detection: { enabled: false, detected: 1, skipped: [], notes: [] },
-    providers: [{
-      id: 'p1',
-      label: 'Promo',
-      flavor: 'balance',
-      kind: 'balance',
-      status: 'ok',
-      plan: 'go',
-      windows: [],
-      balance: { currency: 'USD', amount: -0.043, used: 0, limit: 0 },
-    }],
+  let failQuota = false
+  client.answers['quota.list'] = () => {
+    if (failQuota) throw new Error('quota refresh failed')
+    return {
+      available: true,
+      detection: { enabled: false, detected: 1, skipped: [], notes: [] },
+      providers: [{
+        id: 'p1',
+        label: 'Promo',
+        flavor: 'balance',
+        kind: 'balance',
+        status: 'ok',
+        plan: 'go',
+        windows: [],
+        balance: { currency: 'USD', amount: -0.043, used: 0, limit: 0 },
+      }],
+    }
   }
   client.answers['quota.opendesign.status'] = { signedIn: false }
-  client.pages.get('usage')
   const page = client.pages.get('usage')
   let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
   assert.match(view.text, /订阅额度/)
@@ -1064,10 +1067,18 @@ test('usage page: refreshing quota keeps the card and its expanded details mount
   assert.match(view.text, /-\$0\.043/, 'negative balances keep the sign before the symbol')
   const refresh = findButton(view, client.translate('usage.quotaRefresh'))
   assert.ok(refresh, 'quota refresh must be available inside details')
+  failQuota = true
   refresh.props.onClick()
   view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
   assert.match(view.text, /订阅额度/, 'the quota card must stay mounted during refresh')
   assert.match(view.text, /刷新额度/, 'expanded details must survive the refresh')
+  assert.match(view.text, /quota refresh failed/, 'the refresh failure is shown inside the card')
+  const advanced = findCollapsedDisclosure(view, client.translate('usage.advancedTitle'))
+  if (advanced) {
+    advanced.props.onClick()
+    view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  }
+  assert.doesNotMatch(view.text, /订阅额度未配置/, 'a failed refresh with usable old data is not reported as unconfigured')
 })
 
 test('diagnostics: fix confirmation cannot submit twice while a fix is running', async () => {
@@ -1136,4 +1147,126 @@ test('overview: English UI does not leak a Chinese backend reason', async () => 
   assert.doesNotMatch(view.text, /模块仍在初始化/)
   assert.match(view.text, /Some status unavailable/)
   assert.match(view.text, /temporarily unavailable/)
+})
+
+test('agents: a newer read after save is adopted instead of ignored', async () => {
+  const client = await loadClient({})
+  const initial = primeAgentsClient(client, {
+    diff: () => ({ diff: '--- disk\n+++ editor\n-old\n+new\n', stats: { added: 1, removed: 1 }, nextBytes: 9 }),
+  })
+  let readCalls = 0
+  let resolveReload
+  client.answers['agents.read'] = () => {
+    readCalls += 1
+    if (readCalls === 1) return initial
+    return new Promise((resolve) => { resolveReload = resolve })
+  }
+  client.answers['agents.save'] = () => ({ hash: 'h2', bytes: 9, backup: { name: 'b2' } })
+  let view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  textarea.props.ref.current.value = '# Edited\n'
+  textarea.props.onChange({ target: { value: '# Edited\n' } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('agents.save')).props.onClick()
+  view = await renderAgents(client)
+  const confirms = findButtons(view, client.translate('agents.saveConfirmCta'))
+  confirms[confirms.length - 1].props.onClick()
+  view = await renderAgents(client)
+  assert.ok(typeof resolveReload === 'function')
+  resolveReload({ ...initial, hash: 'h3', text: '# Newer on disk\n' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  view = await renderAgents(client)
+  const editor = view.hosts.find((node) => node.type === 'textarea')
+  assert.equal(editor.props.ref.current.value, '# Newer on disk\n', 'a genuinely newer read must be adopted')
+})
+
+test('templates modal: an optional placeholder does not block insert', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{ id: 'shell', source: 'builtin', title: { zh: '命令安全边界', en: 'Shell safety' }, description: { zh: '', en: '' } }],
+    total: 1,
+    truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 'shell',
+    source: 'builtin',
+    variables: [{ name: 'workdir', label: { zh: '工作目录', en: 'Workdir' } }],
+    preview: { text: '# {{workdir}}', missing: ['workdir'] },
+  }
+  client.answers['templates.preview'] = { text: '# {{workdir}}', diff: '', added: 0, removed: 0, nextBytes: 12, variables: { provided: [], missing: ['workdir'] } }
+  let view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  const inserts = findButtons(view, client.translate('agents.templateInsert'))
+  const insert = inserts[inserts.length - 1]
+  assert.ok(insert, 'insert action must render')
+  assert.equal(insert.props.disabled, false, 'an optional placeholder must not block insert')
+})
+
+test('usage page: a failed refresh retry keeps the previous day visible', async () => {
+  const client = await loadClient({})
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  const ready = {
+    available: true,
+    enabled: true,
+    pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: { ...zero, totalTokens: 100, calls: 1 }, cost: 1.5, currency: 'USD', currencies: ['USD'], priced: true, unpricedCount: 0 },
+    today: { date: '2026-12-06' },
+    availableDays: ['2026-12-06'],
+    trend: { providers: [], days: [] },
+  }
+  let fail = false
+  client.answers['usage.overview'] = () => {
+    if (fail) throw new Error('boom')
+    return ready
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /\$1\.50/)
+  fail = true
+  const refresh = findButton(view, client.translate('usage.refresh'))
+  assert.ok(refresh)
+  refresh.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /\$1\.50/, 'a failed reload keeps the previous answer')
+  const retry = findButton(view, client.translate('common.retry'))
+  assert.ok(retry, 'the error offers a retry')
+  retry.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /\$1\.50/, 'a failed retry still keeps the previous answer')
+})
+
+test('templates modal: the freshly selected template resets previous variable values', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [
+      { id: 't1', source: 'builtin', title: { zh: '模板一', en: 'Template one' }, description: { zh: '', en: '' } },
+      { id: 't2', source: 'builtin', title: { zh: '模板二', en: 'Template two' }, description: { zh: '', en: '' } },
+    ],
+    total: 2,
+    truncated: false,
+  }
+  client.answers['templates.get'] = (params) => ({
+    id: params.id,
+    source: 'builtin',
+    variables: [{ name: 'projectName', label: { zh: '项目名', en: 'Project name' }, required: true, example: 'demo' }],
+    preview: { text: '# {{projectName}}', missing: ['projectName'] },
+  })
+  client.answers['templates.preview'] = () => ({ text: '# {{projectName}}', diff: '', added: 0, removed: 0, nextBytes: 18, variables: { provided: [], missing: ['projectName'] } })
+  let view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  const input = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === '项目名')
+  input.props.onChange({ target: { value: 'demo' } })
+  view = await renderAgents(client)
+  const select = view.hosts.find((node) => node.type === 'select' && node.props.id === 'acc-agents-template-select')
+  select.props.onChange({ target: { value: 't2' } })
+  view = await renderAgents(client)
+  const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === '项目名')
+  assert.equal(inputAfter.props.value, '', 'switching templates resets the variable input')
 })

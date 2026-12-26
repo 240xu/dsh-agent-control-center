@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import createOverviewModule from '../lib/modules/h-overview.js'
@@ -158,5 +158,34 @@ test('overview: refresh forwards to diagnostics.summary and profileContext suppl
   assert.deepEqual(agentsParams, { refresh: true })
   assert.equal(summary.environment.profile, 'web')
   assert.equal(summary.environment.dshVersion, '0.3.0-rc.3')
+  assert.equal(summary.environment.dshVersionReason, null)
+})
+
+test('overview: a private install-root manifest falls back to the bundled DSH manifest', async (t) => {
+  const home = await makeTempHome(t)
+  const installRoot = await makeTempHome(t)
+  await mkdir(path.join(installRoot, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
+  await writeFile(path.join(installRoot, 'package.json'), JSON.stringify({ name: 'dsh-install', private: true }), 'utf8')
+  await writeFile(
+    path.join(installRoot, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
+    JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.9' }),
+    'utf8',
+  )
+  const previousInstall = process.env.DSH_INSTALL_DIR
+  process.env.DSH_INSTALL_DIR = installRoot
+  t.after(() => {
+    if (previousInstall === undefined) delete process.env.DSH_INSTALL_DIR
+    else process.env.DSH_INSTALL_DIR = previousInstall
+  })
+  const core = buildCore({
+    home,
+    siblings: {
+      'usage.summary': () => ({ available: true, calls: 0, totalTokens: 0 }),
+      'agents.summary': () => ({ available: true, issues: { error: 0, warn: 0 } }),
+      'diagnostics.summary': () => ({ available: true, error: 0, warn: 0 }),
+    },
+  })
+  const summary = await createOverviewModule(core).methods['overview.summary']()
+  assert.equal(summary.environment.dshVersion, '0.3.0-rc.9')
   assert.equal(summary.environment.dshVersionReason, null)
 })

@@ -91,7 +91,7 @@
 
 优先级 1 与 2 都在本机可用；任一条成功即返回，`attempts[]` 记录每次探测的 `{source, path, version, error}`（供诊断页展示“为什么不认识这个版本”）。
 
-> **对现有模块的影响**：`f-diagnostics.js` 与 `h-overview.js` 目前只读 `DSH_INSTALL_DIR`，在本机部署下会显示“版本未知”。接线建议见交付报告；兼容层本身不读写宿主数据。
+> **对现有模块的影响**：`f-diagnostics.js` 与 `h-overview.js` 先读 `DSH_INSTALL_DIR`，读取不到版本时已回退到共享的 `detectVersion()`（`profileContext`、内置 DSH 包清单、进程入口、模块解析），因此本机部署能显示真实版本；兼容层本身不读写宿主数据。
 
 ---
 
@@ -199,7 +199,7 @@
 | 矩阵与模块文件 `requires` 双份声明 | 测试保证“模块 requires ⊆ 矩阵 required” | 模块新增能力时必须同步矩阵；若不一致测试失败 |
 | `0.3.0` 只读策略可能过于保守 | 跨代默认只读 | 实测 0.3.x 后按 §7.4 抬 `MAX_TESTED`/`DECLARED_MAX`，只读自动解除 |
 | 版本来源依赖 `profileContext` 形状 | 宿主改字段名→退回 `argv`；两者皆失→只读 | 新增来源只需在 `detectVersion` 候选中加一项并补测试 |
-| `DSH_INSTALL_DIR` 在本机不存在 | 现有 `f-diagnostics`/`h-overview` 显示版本未知 | 接线时优先用 `createCompatibility`（内部首选 `profileContext`），并考虑把两个模块改为读兼容层结论 |
+| `DSH_INSTALL_DIR` 在本机不存在 | 0.38.1 起 `f-diagnostics`/`h-overview` 已回退到 `detectVersion()`（优先 `profileContext`），能显示真实版本 | 更高版本可考虑直接读 `core.compatibility` 结论，统一版本来源 |
 
 ---
 
