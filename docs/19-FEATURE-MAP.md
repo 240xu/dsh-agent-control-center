@@ -1,9 +1,9 @@
-# 功能全景（v0.39.0）
+# 功能全景（v0.39.1）
 
-> 当前状态：14 个后端模块；客户端是 4 个控制台入口（总览 / AGENTS.md / 诊断 / 更多，其中「更多」含 6 个按需加载分类面板）+ 使用统计一级分区 + 模型页温度小条。5 个页面文件、7 个 i18n 片段、1684 个键。
+> 当前状态：14 个后端模块；客户端是 4 个控制台入口（总览 / AGENTS.md / 诊断 / 更多，其中「更多」含 6 个按需加载分类面板）+ 使用统计一级分区 + 模型页温度小条。5 个页面文件、7 个 i18n 片段、1775 个键。
 > 复核方式：`node scripts/verify.mjs`（模块/页面/文案完整性）+ `/__agent-control-center/health`（真机状态）。
 
-## 一、界面（0.39.0）
+## 一、界面（0.39.1）
 
 ### 设置 → Agent 控制台（一层导航：总览 ｜ AGENTS.md ｜ 诊断 ｜ 更多）
 
@@ -83,7 +83,7 @@ HTTP 入口：`GET /__agent-control-center/health`（无鉴权只读状态，含
 
 ## 六、测试与门禁
 
-- `node scripts/build-client.mjs`：扫描 `src/client/` 拼接 `kernel.js → i18n/*.js → pages/*.js → app.js`，当前打包 5 个页面（overview/agents/diagnostics/usage/more）+ 7 个 i18n 片段（agents/common/diagnostics/more/overview/templates/usage，1684 个键）；构建期校验语法、factory 自检、zh/en key 对齐与 1.5 MiB 上限（当前产物约 865 KB）。
+- `node scripts/build-client.mjs`：扫描 `src/client/` 拼接 `kernel.js → i18n/*.js → pages/*.js → app.js`，当前打包 5 个页面（overview/agents/diagnostics/usage/more）+ 7 个 i18n 片段（agents/common/diagnostics/more/overview/templates/usage，1775 个键）；构建期校验语法、factory 自检、zh/en key 对齐与 1.5 MiB 上限（当前产物约 914 KB）。
 - `node scripts/verify.mjs`：14 个模块均登记 Host/页面/i18n/测试；tools/sessions/meta/instruction/workspace/remote 对应 `pages/more.js` + `i18n/more.js`，templates 对应 `pages/agents.js` + `i18n/templates.js`，health 对应 `pages/diagnostics.js`，temperature 对应 `app.js` + `i18n/common.js`；`REQUIRED` 含 `pages/more.js`、`i18n/more.js`、`i18n/templates.js`；同时校验 client 禁用模式、包元数据、动态 i18n key（诊断检查/分组/三条 impact-action + AGENTS 规则）和设计规则（字重 ≤500、字号尺度、页面根 gap、无 dimmed tertiary 文本色）。
 - `node --test tests/*.test.mjs`：后端 + 客户端渲染/契约测试。
-- `scripts/interaction-regression.py`：真实浏览器交互回归；视觉截图在 0.39.0 真机验收后更新。
+- `scripts/interaction-regression.py`：真实浏览器交互回归；视觉截图在 0.39.1 真机验收后更新。

@@ -2558,3 +2558,150 @@ test('usage page: pending replay polls do not restart an open records request', 
   assert.match(view.text, /正在回放历史用量/, 'the pending state remains visible')
   assert.match(view.text, /deepseek · m/, 'the already-loaded records stay on screen')
 })
+
+test('usage page: calendar heatmap renders, switches metric and selects a day', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [], series: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.byModel'] = { available: true, models: [], pricesConfigured: 0 }
+  client.answers['usage.byProvider'] = { available: true, providers: [], pricesConfigured: 0 }
+  client.answers['usage.calendar'] = {
+    available: true,
+    today: '2026-12-06',
+    from: '2026-06-08',
+    to: '2026-12-06',
+    retentionDays: 180,
+    daysWithData: 2,
+    days: [
+      { date: '2026-12-04', hasData: false, totals: { totalTokens: 0, calls: 0 }, cost: null, currency: null, currencies: [], priced: false, unpricedCount: 0 },
+      { date: '2026-12-05', hasData: true, totals: { totalTokens: 3000, calls: 1 }, cost: 1.5, currency: 'USD', currencies: ['USD'], priced: true, unpricedCount: 0 },
+      { date: '2026-12-06', hasData: true, totals: { totalTokens: 1000, calls: 2 }, cost: 0.5, currency: 'USD', currencies: ['USD'], priced: true, unpricedCount: 0 },
+    ],
+  }
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const trend = findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle'))
+  assert.ok(trend, 'trend section must start collapsed')
+  trend.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /用量日历/)
+  assert.match(view.text, /峰值日/)
+  assert.match(view.text, /3,000|3000/, 'the peak day appears in the stats row')
+  const svg = view.hosts.find((node) => node.type === 'svg' && String(node.props.className || '').includes('acc-heatmap'))
+  assert.ok(svg, 'the heatmap SVG renders')
+  assert.equal(svg.props.role, 'img')
+  assert.match(String(svg.props['aria-label']), /用量日历/)
+  const rects = view.hosts.filter((node) => node.type === 'rect')
+  assert.equal(rects.length, 26 * 7, '26 weeks of cells render')
+  assert.equal(rects.filter((node) => node.props['data-selected'] === 'true').length, 1)
+  assert.match(view.text, /2026-12-06/)
+  assert.match(view.text, /1,000 tokens|1000 tokens/)
+
+  // Switch to cost: the selected day readout shows the estimated cost, and the
+  // aria-pressed toggle reflects the active metric.
+  const costButton = view.hosts.find((node) => node.type === 'button' && plainText(node.children).trim() === client.translate('usage.heatmapCost'))
+  assert.ok(costButton, 'cost metric toggle renders')
+  costButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const activeCost = view.hosts.find((node) => node.type === 'button' && plainText(node.children).trim() === client.translate('usage.heatmapCost'))
+  assert.equal(activeCost.props['aria-pressed'], true)
+  assert.match(view.text, /2026-12-06 · \$0\.50/)
+  const svgAfter = view.hosts.find((node) => node.type === 'svg' && String(node.props.className || '').includes('acc-heatmap'))
+  assert.match(String(svgAfter.props['aria-label']), /成本|Cost/)
+
+  // The range slider is the keyboard path: selecting index 180 picks 2026-12-05.
+  const range = view.hosts.find((node) => node.type === 'input' && node.props.type === 'range')
+  assert.ok(range, 'the day-range slider renders')
+  range.props.onChange({ target: { value: '180' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /2026-12-05 · \$1\.50/)
+  const selected = view.hosts.find((node) => node.type === 'rect' && node.props['data-selected'] === 'true')
+  assert.ok(selected)
+})
+
+test('usage page: pricing panel surfaces unpriced models and saves a price override', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [], series: [] },
+    prices: { source: 'builtin', builtinAsOf: '2026-12-02', counts: { configured: 0, overrides: 0, table: 0, builtin: 2 } },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.prices'] = {
+    available: true,
+    generatedAt: '2026-12-06T10:00:00.000Z',
+    source: 'builtin',
+    builtinAsOf: '2026-12-02',
+    tablePath: null,
+    tableReason: null,
+    counts: { configured: 0, overrides: 0, table: 0, builtin: 2 },
+    totalEntries: 2,
+    entries: [
+      { model: 'deepseek-flash', currency: 'USD', input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.006, offPeakRatio: 0.5, origin: 'builtin' },
+    ],
+    overrides: [],
+    unpriced: [{ provider: 'relay', model: 'mystery', tokens: 1000, calls: 2 }],
+    peak: { state: 'peak', offPeakRatio: 0.5, nextChangeAt: '2026-12-06T18:00:00.000Z', holidaysConfigured: false },
+    retentionDays: 180,
+  }
+  const saved = []
+  client.answers['usage.prices.set'] = (params) => {
+    saved.push(params)
+    return { available: true, overrides: [params.entry] }
+  }
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const advanced = findCollapsedDisclosure(view, client.translate('usage.advancedTitle'))
+  assert.ok(advanced)
+  advanced.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /价格与峰谷/)
+  assert.match(view.text, /未定价模型/)
+  assert.match(view.text, /relay · mystery/)
+  assert.match(view.text, /2026-12-02/)
+  assert.match(view.text, /周末规则/)
+  const addButton = findButton(view, client.translate('usage.pricingAddPrice'))
+  assert.ok(addButton, 'an unpriced model offers a prefill action')
+  addButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const modelInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormModel'))
+  const providerInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormProvider'))
+  assert.equal(modelInput.props.value, 'mystery')
+  assert.equal(providerInput.props.value, 'relay')
+
+  // Missing required amounts fail client-side with a visible error and no RPC.
+  const outputInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormOutput'))
+  outputInput.props.onChange({ target: { value: '20' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const saveButton = findButton(view, client.translate('usage.pricingFormSave'))
+  saveButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /请输入 0 以上的数字/)
+  assert.equal(saved.length, 0)
+
+  const inputInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormInput'))
+  inputInput.props.onChange({ target: { value: '10' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const saveAgain = findButton(view, client.translate('usage.pricingFormSave'))
+  saveAgain.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.equal(saved.length, 1)
+  const savedCall = JSON.parse(JSON.stringify(saved[0]))
+  assert.deepEqual(savedCall, {
+    action: 'upsert',
+    entry: { model: 'mystery', currency: 'USD', input: 10, output: 20, provider: 'relay' },
+  })
+  assert.match(view.text, /价格已保存/)
+})

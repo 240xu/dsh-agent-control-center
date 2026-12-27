@@ -414,6 +414,16 @@ body, .acc-root {
 .acc-daily-chip .acc-daily-chip-main { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
+/* ---- usage calendar heatmap ------------------------------------------- */
+.acc-heatmap { display: block; width: 100%; max-width: 560px; height: auto; margin: 2px 0; }
+.acc-heatmap rect { fill: color-mix(in srgb, var(--acc-fg) 8%, var(--acc-card)); }
+.acc-heatmap rect[data-level="1"] { fill: color-mix(in srgb, var(--acc-accent) 26%, var(--acc-card)); }
+.acc-heatmap rect[data-level="2"] { fill: color-mix(in srgb, var(--acc-accent) 46%, var(--acc-card)); }
+.acc-heatmap rect[data-level="3"] { fill: color-mix(in srgb, var(--acc-accent) 68%, var(--acc-card)); }
+.acc-heatmap rect[data-level="4"] { fill: var(--acc-accent); }
+.acc-heatmap rect[data-unknown="true"] { opacity: .28; }
+.acc-heatmap rect[data-selected="true"] { stroke: var(--acc-fg); stroke-width: 1.5; }
+
 /* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
 .acc-temp-box {
@@ -640,11 +650,13 @@ function DailyUsageChip(props) {
       ? 'usage.chipSourceTable'
       : data.prices?.source === 'config'
         ? 'usage.chipSourceConfig'
-        : data.prices?.source === 'mixed'
-          ? 'usage.chipSourceMixed'
-          : data.prices?.source === 'none'
-            ? 'usage.chipSourceNone'
-            : 'usage.chipSourceUnknown'
+        : data.prices?.source === 'override'
+          ? 'usage.chipSourceOverride'
+          : data.prices?.source === 'mixed'
+            ? 'usage.chipSourceMixed'
+            : data.prices?.source === 'none'
+              ? 'usage.chipSourceNone'
+              : 'usage.chipSourceUnknown'
   const source = t(sourceKey)
   const offPeakPercent = Math.round(Number(data.offPeakShare ?? 0) * 100)
   const classified = Math.round(Number(data.classifiedShare ?? 0) * 100)

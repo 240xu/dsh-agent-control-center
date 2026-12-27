@@ -33,6 +33,8 @@
 - 唯一主卡采用四指标网格：**花费**、总 tokens、调用次数、缓存命中率，卡头有峰谷 Badge；下方四桶为四个小格（输入、缓存读、缓存写、输出），并显示更新时间与一行价格/峰谷脚注。部分模型未定价时花费旁有 `+N 未定价` 徽标；缺少币种或多币种不可合并时显示 `—`，不会猜成美元。
 - 只有存在可用额度来源时才出现紧凑的「订阅额度」卡；卡头显示来源数与「刷新额度」按钮，每个来源两行布局（来源/套餐/状态 + 紧凑窗口摘要）。完整窗口名、进度条、检测详情与 OpenDesign 登录收进「额度详情」。
 - 同一个容器里的三个默认收起区域，首次展开才加载：*趋势与模型*（单焦点每日图表带 `role=img` 与汇总 `aria-label`；**模型 / Provider** 切换，Provider 首次切换才懒加载 `usage.byProvider({days:30})`，有独立错误重试并跟随刷新）、*用量记录*（时间、模型/路由、分桶明细、tokens、费用，支持 50/200 条切换并保留所选条数）、*高级*（日志上限、按钮触发的台账自检 `usage.diagnose`、展开时懒加载额度来源指南 `quota.catalog`、统计范围/价格来源/一致性/回放信息，以及增量 `window` / 完整 `full` 的台账重算——必须先确认才调用 `usage.recompute`，成功后刷新总览/自检/上限，错误如实显示）。
+- *趋势与模型* 内新增 **用量日历**（`usage.calendar`）：4/13/26/52 周热力图、Tokens / 成本切换、选中日期读数与 range 滑块链盘选日，并展示近 N 天汇总、峰值日、连续使用天数与未定价天数。
+- *高级* 内新增 **价格与峰谷** 面板（`usage.prices`）：查看价格来源、已解析单价、峰谷/节假日配置与近期未定价模型；可为未定价模型一键补价，新增/编辑/删除插件内价格覆盖（`usage.prices.set`，写入插件自有 state，受只读闸限制，确认后保存并重新计算成本）。价格优先级：配置 `usagePrices` > 插件内覆盖 > 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率。
 - 侧栏左下角 chip 显示今日 tokens 与估算花费，悬停可看峰谷与价格来源。
 
 ### 设置 → 模型
@@ -56,11 +58,11 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 
 ```bash
 # 从 npm（推荐）
-dsh plugin --profile web add dsh-agent-control-center@0.39.0
+dsh plugin --profile web add dsh-agent-control-center@0.39.1
 
 # 或从打包文件
-npm pack                       # → dsh-agent-control-center-0.39.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.0.tgz
+npm pack                       # → dsh-agent-control-center-0.39.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.39.1.tgz
 
 # 或从本地源码（绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -72,7 +74,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.0","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.39.1","modules":[ … 14 项 … ], …}}
 ```
 
 ### 升级
@@ -104,7 +106,7 @@ dsh plugin --profile web why dsh-agent-control-center
 2. **AGENTS.md** —— 选一个文件，编辑并保存；**模板** 用来填入内置或用户模板（也可预览并写入），「范围与预算」里的 **查看生效指令** 查看重组后的指令文本，**备份** 用来查看或恢复旧版本。
 3. **更多** —— 只打开需要的分类：工具 / 运行时 / 指令预览 / 会话 / 工作区 / 远程；全部先读后写、按需加载，写操作需确认。
 4. **诊断** —— 有问题时按 **重新检查**；需要完整情况就展开「全部检查」或「技术详情」（含子视图），或者用 **生成 AI 追问** 获取第二意见。
-5. **使用统计** —— 插件启用后台账才开始记录；没有记录的日期显示破折号，不伪造 0。需要金额时配置 `usagePrices` 或 `usagePriceTablePath`，否则使用内置 DeepSeek 日期化费率。*高级* 里可做台账自检/重算与查看额度来源指南。
+5. **使用统计** —— 插件启用后台账才开始记录；没有记录的日期显示破折号，不伪造 0。需要金额时可在高级区补价或配置 `usagePrices` / `usagePriceTablePath`，否则使用内置 DeepSeek 日期化费率。*高级* 里可做台账自检/重算、价格管理、峰谷规则查看与额度来源指南。
 
 ---
 
@@ -126,7 +128,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | 数字从哪来？ | 插件运行期间的 `session/event`，加上启动时对会话日志的有界回放；不估算，也不调用远端 API。 |
 | 为什么是四个桶？ | 宿主的 `TokenUsageProjection` 把未缓存输入、输出、缓存读、缓存写定义为互斥；推理已包含在输出里，不会重复相加。 |
 | 如何避免重复计数？ | 每个会话的 `seq` 游标、跳过 fork 继承的前缀，以及幂等回放。 |
-| 用哪个价格？ | `usagePrices` > 本地 LiteLLM 表 > 日期化的内置 DeepSeek 家族费率；内置表按模型家族匹配，`deepseek/…`、`~deepseek/…` 与 `-1017`、`-eco`、`-latest` 等后缀都按公开费率计价。供应商级条目优先于仅模型级条目。 |
+| 用哪个价格？ | `usagePrices` > 插件内价格覆盖（使用统计高级区维护）> 本地 LiteLLM 表 > 日期化的内置 DeepSeek 家族费率；内置表按模型家族匹配，`deepseek/…`、`~deepseek/…` 与 `-1017`、`-eco`、`-latest` 等后缀都按公开费率计价。供应商级条目优先于仅模型级条目。 |
 | 为什么 token 很多却很便宜？ | 缓存读按输入费率的一小部分计价；主卡展示缓存命中率（只统计上报缓存的路由）。 |
 | 峰谷？ | 按 DeepSeek 公布的 UTC 窗口、按事件时间分峰谷计价，不是整天一个价。 |
 | 未定价？ | 以未定价计数提示；没有价格的条目不会显示为 `0`。 |
@@ -149,6 +151,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | `usageOffPeakRatio` | `0.5` | 谷时比例，只对声明了谷时价的价格生效 |
 | `quotaProviders` | `[]` | 显式额度来源；为空即无显式来源 |
 | `quotaAutoDetect` | `true` | 自动采纳这个 profile 真正在用的供应商 |
+| `STATE pricing.overrides` | `[]` | 使用统计高级区维护的插件内价格覆盖（`usage.prices.set`）；优先级在配置之后、价格表/内置之前 |
 | `STATE settings.endpoints` | `{}` | 使用统计页里改的端口（`opendesignPortal`） |
 
 完整清单与语义：[docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md)。

@@ -18,7 +18,7 @@ import { installTimeContextOverride } from './lib/core/time-context.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.39.0'
+export const VERSION = '0.39.1'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -43,6 +43,7 @@ const HOST_WRITE_METHODS = Object.freeze([
   'meta.importApply',
   'diagnostics.fix',
   'remote.apply',
+  'usage.prices.set',
   'quota.opendesign.start',
   'quota.opendesign.poll',
   'quota.opendesign.signOut',

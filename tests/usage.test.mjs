@@ -1584,3 +1584,79 @@ test('usage.records: a slow session log is skipped within the scan budget with a
   assert.ok(Date.now() - started < 3500, 'the records view must stay responsive')
   assert.equal(answer.records.length, 1, 'the fast session is scanned; the slow one is skipped, not invented')
 })
+
+test('usage.calendar: dense local days carry tokens and estimated cost', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const { shiftDay } = await import('../lib/core/usage-ledger.js')
+  const yesterday = shiftDay(today, -1)
+  const env = buildUsage({ home, config: { usageBuiltinPrices: true }, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [yesterday]: { deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } } },
+    [today]: { deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 2 } } },
+  }))}\n`)
+  const answer = await env.module.methods['usage.calendar']({ days: 7 })
+  assert.equal(answer.available, true)
+  assert.equal(answer.today, today)
+  assert.equal(answer.days.length, 7)
+  assert.equal(answer.days[answer.days.length - 1].date, today)
+  assert.equal(answer.days[answer.days.length - 2].date, yesterday)
+  assert.equal(answer.daysWithData, 2)
+  const todayRow = answer.days.find((day) => day.date === today)
+  assert.equal(todayRow.hasData, true)
+  assert.equal(todayRow.totals.totalTokens, 2_000_000)
+  assert.equal(todayRow.totals.calls, 2)
+  assert.equal(todayRow.cost, 1.5, '1M input at 0.30 + 1M output at 1.20')
+  assert.equal(todayRow.currency, 'USD')
+  assert.equal(todayRow.priced, true)
+  assert.equal(answer.days[0].hasData, false, 'missing history days are explicit zero rows')
+})
+
+test('usage.prices: overrides persist, price unpriced models, and keep config precedence', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const env = buildUsage({ home, config: { usageBuiltinPrices: true }, services: {} })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: {
+      relay: { mystery: { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 2 } },
+      deepseek: { 'deepseek-flash': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+
+  const before = await env.module.methods['usage.prices']()
+  assert.equal(before.available, true)
+  assert.equal(before.source, 'builtin')
+  assert.equal(before.counts.overrides, 0)
+  assert.equal(before.entries.some((entry) => entry.model === 'deepseek-flash' && entry.origin === 'builtin'), true)
+  assert.deepEqual(before.unpriced.map((row) => `${row.provider}|${row.model}`), ['relay|mystery'])
+  assert.equal(before.unpriced[0].tokens, 2_000_000)
+
+  const saved = await env.module.methods['usage.prices.set']({
+    action: 'upsert',
+    entry: { provider: 'relay', model: 'mystery', currency: 'USD', input: 10, output: 20 },
+  })
+  assert.equal(saved.overrides.length, 1)
+  const after = await env.module.methods['usage.prices']()
+  assert.equal(after.counts.overrides, 1)
+  assert.equal(after.entries.find((entry) => entry.model === 'mystery').origin, 'overrides')
+  assert.equal(after.source, 'mixed')
+  assert.equal(after.unpriced.length, 0, 'the override prices the unpriced route')
+  const priced = await env.module.methods['usage.byProvider']({ days: 7 })
+  const row = priced.providers.find((entry) => entry.provider === 'relay')
+  assert.equal(row.cost, 30, '1M input * 10 + 1M output * 20')
+
+  // Operator configuration still wins over the plugin-owned override.
+  env.core.config.usagePrices = [{ provider: 'relay', model: 'mystery', input: 1, output: 1 }]
+  const configured = await env.module.methods['usage.byProvider']({ days: 7 })
+  assert.equal(configured.providers.find((entry) => entry.provider === 'relay').cost, 2)
+
+  await assert.rejects(
+    env.module.methods['usage.prices.set']({ action: 'upsert', entry: { model: 'bad', input: -1, output: 2 } }),
+    /input/,
+  )
+  const removed = await env.module.methods['usage.prices.set']({ action: 'delete', provider: 'relay', model: 'mystery' })
+  assert.equal(removed.overrides.length, 0)
+  assert.equal((await env.module.methods['usage.prices']()).counts.overrides, 0)
+})

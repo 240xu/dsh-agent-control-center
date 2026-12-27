@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
-import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
+import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, normalizePriceOverrides, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
 import { costBreakdown, costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
 import { normalizeConfig } from '../lib/core/index.js'
 
@@ -119,7 +119,7 @@ test('prices: configuration wins over the table, and the table over the built-in
   const merged = resolvePrices({ configured, table, builtin: true })
   assert.equal(merged.prices.length, 3, 'config + table + one built-in model survived')
   assert.equal(merged.source, 'mixed')
-  assert.deepEqual(merged.counts, { configured: 1, table: 1, builtin: 1 })
+  assert.deepEqual(merged.counts, { configured: 1, overrides: 0, table: 1, builtin: 1 })
   const builtinOnly = resolvePrices({ builtin: true })
   assert.equal(builtinOnly.source, 'builtin')
   assert.equal(builtinOnly.counts.configured, 0)
@@ -207,4 +207,45 @@ test('prices: the built-in table matches every spelling of one model family', ()
   }
   assert.equal(builtinPriceFor('deepseek-v4-pro').output, 3.96, 'the pro family keeps its own rate')
   assert.equal(builtinPriceFor('anthropic/claude-haiku-5.5'), null, 'another vendor is never priced by this table')
+})
+
+test('prices: plugin overrides resolve after config and before the table and built-in list', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-price-'))
+  const file = path.join(dir, 't.json')
+  await writeFile(file, JSON.stringify({
+    'deepseek-flash': { input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
+    'relay-model': { input_cost_per_token: 2e-6, output_cost_per_token: 5e-6 },
+  }))
+  const table = await loadPriceTable(file)
+  const configured = [{ provider: 'relay', model: 'relay-model', input: 1, output: 1 }]
+  const overrides = [
+    { provider: 'relay', model: 'relay-model', currency: 'USD', input: 99, output: 99 },
+    { provider: 'relay', model: 'deepseek-flash', currency: 'USD', input: 3, output: 4 },
+    { provider: 'custom', model: 'mystery', currency: 'USD', input: 5, output: 6 },
+  ]
+  const merged = resolvePrices({ configured, overrides, table, builtin: true })
+  const relay = merged.prices.find((entry) => entry.provider === 'relay' && entry.model === 'relay-model')
+  assert.equal(relay.origin, 'configured', 'configuration keeps precedence over the plugin override')
+  const flash = merged.prices.find((entry) => entry.provider === 'relay' && entry.model === 'deepseek-flash')
+  assert.equal(flash.origin, 'overrides', 'the plugin override beats the price table and built-in rate')
+  assert.equal(merged.prices.some((entry) => entry.model === 'mystery' && entry.origin === 'overrides'), true)
+  assert.deepEqual(merged.counts, { configured: 1, overrides: 2, table: 2, builtin: 1 })
+  assert.equal(merged.source, 'mixed')
+  const overrideOnly = resolvePrices({ overrides: [overrides[2]] })
+  assert.equal(overrideOnly.source, 'override')
+  assert.equal(overrideOnly.counts.overrides, 1)
+})
+
+test('prices: override validation canonicalises cache defaults and rejects bad units', () => {
+  const [entry] = normalizePriceOverrides([{ model: ' m1 ', provider: ' relay ', input: 1, output: 2, offPeak: true, offPeakRatio: 0.5 }])
+  assert.deepEqual(entry, { model: 'm1', provider: 'relay', currency: 'USD', input: 1, output: 2, cacheRead: 1, cacheWrite: 1, offPeak: true, offPeakRatio: 0.5 })
+  assert.deepEqual(normalizePriceOverrides(undefined), [])
+  assert.throws(() => normalizePriceOverrides({}), /数组/)
+  assert.throws(() => normalizePriceOverrides([{ model: '', input: 1, output: 1 }]), /model/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: -1, output: 1 }]), /input/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, cacheRead: 1e9 }]), /cacheRead/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, currency: 'JPY' }]), /currency/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, offPeakRatio: 1.5 }]), /offPeakRatio/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, extra: true }]), /未知字段/)
+  assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1 }, { model: 'm', input: 2, output: 2 }]), /重复/)
 })

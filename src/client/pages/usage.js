@@ -173,6 +173,7 @@
     const source = prices?.source ?? (configured > 0 ? 'config' : 'none')
     if (source === 'none') return t('usage.priceSourceNone')
     if (source === 'config') return t('usage.priceSourceConfig')
+    if (source === 'override') return t('usage.priceSourceOverride')
     if (source === 'table') return t('usage.priceSourceTable')
     if (source === 'builtin') return t('usage.priceSourceBuiltin', { asOf: String(prices?.builtinAsOf || '') })
     return t('usage.priceSourceMixed')
@@ -951,6 +952,355 @@
   /* Trend and model section                                                   */
   /* ------------------------------------------------------------------------ */
 
+  /* ------------------------------------------------------------------------ */
+  /* Usage calendar heatmap                                                   */
+  /* ------------------------------------------------------------------------ */
+
+  /** @param {Date} date @returns {string} local YYYY-MM-DD */
+  function localKeyOfDate(date) {
+    const year = date.getFullYear()
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const day = String(date.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  /** @param {string} key @returns {Date} local noon, avoiding DST edges */
+  function localNoonOfDay(key) {
+    return new Date(`${key}T12:00:00`)
+  }
+
+  /** @param {string} key @param {number} delta @returns {string} */
+  function shiftLocalDay(key, delta) {
+    const date = localNoonOfDay(key)
+    date.setDate(date.getDate() + delta)
+    return localKeyOfDate(date)
+  }
+
+  /** @param {string} key @returns {number} ISO weekday, Monday=1 .. Sunday=7 */
+  function weekdayOfDay(key) {
+    const day = localNoonOfDay(key).getDay()
+    return day === 0 ? 7 : day
+  }
+
+  /**
+   * Build the calendar grid: `weeks` columns of seven days ending on today's
+   * week. Known days come from `usage.calendar`; earlier/future cells stay
+   * unknown so the heatmap never fabricates zero usage for missing history.
+   * @param {Array<Record<string, any>>} days
+   * @param {{ weeks: number, today: string, firstDay?: number }} options
+   */
+  function heatmapCells(days, options) {
+    const byDate = new Map()
+    for (const day of Array.isArray(days) ? days : []) {
+      if (day !== null && typeof day === 'object' && typeof day.date === 'string') byDate.set(day.date, day)
+    }
+    const weeks = options.weeks
+    const today = options.today
+    const firstDay = options.firstDay ?? 1
+    const endDate = localNoonOfDay(today)
+    const endWeekday = weekdayOfDay(today)
+    const offset = (7 - ((endWeekday - firstDay + 7) % 7)) % 7
+    const gridEnd = new Date(endDate)
+    gridEnd.setDate(gridEnd.getDate() + offset)
+    const total = weeks * 7
+    const cells = []
+    for (let index = 0; index < total; index += 1) {
+      const date = new Date(gridEnd)
+      date.setDate(gridEnd.getDate() - (total - 1 - index))
+      const key = localKeyOfDate(date)
+      const day = byDate.get(key) ?? null
+      cells.push({
+        date: key,
+        row: (weekdayOfDay(key) - firstDay + 7) % 7,
+        column: Math.floor(index / 7),
+        future: key > today,
+        known: day !== null,
+        day,
+      })
+    }
+    return cells
+  }
+
+  /** @param {any} cell @param {'tokens' | 'cost'} metric @returns {number | null} */
+  function heatmapValue(cell, metric) {
+    if (cell === null || cell === undefined || cell.known !== true) return null
+    if (metric === 'cost') {
+      const cost = cell.day?.cost
+      return typeof cost === 'number' && Number.isFinite(cost) ? cost : null
+    }
+    const tokens = Number(cell.day?.totals?.totalTokens ?? 0)
+    return Number.isFinite(tokens) ? tokens : 0
+  }
+
+  /** @param {number | null} value @param {number[]} busy @returns {number} */
+  function heatmapLevel(value, busy) {
+    if (value === null || value === undefined || value <= 0 || busy.length === 0) return 0
+    const marks = [0.25, 0.5, 0.75].map((point) => busy[Math.floor((busy.length - 1) * point)])
+    return 1 + marks.filter((mark) => value > mark).length
+  }
+
+  /** @param {any} cell @param {'tokens' | 'cost'} metric @param {Function} t @returns {string} */
+  function describeHeatmapCell(cell, metric, t) {
+    if (cell === null || cell === undefined) return ''
+    if (cell.known !== true) return `${cell.date} · ${t('usage.heatmapNoData')}`
+    const day = cell.day
+    if (metric === 'cost') {
+      if (day?.hasData !== true) return `${cell.date} · ${t('usage.heatmapNoUsage')}`
+      if (typeof day.cost === 'number' && typeof day.currency === 'string' && day.currency.length > 0) {
+        return `${cell.date} · ${ACC.fmt.money(day.cost, day.currency)}`
+      }
+      return `${cell.date} · ${t('usage.heatmapNoCost')}`
+    }
+    const tokens = Number(day?.totals?.totalTokens ?? 0)
+    if (tokens <= 0) return `${cell.date} · ${t('usage.heatmapNoUsage')}`
+    return t('usage.heatmapPoint', {
+      date: cell.date,
+      tokens: num(tokens),
+      calls: num(Number(day?.totals?.calls ?? 0)),
+    })
+  }
+
+  /** @param {{ label: string, value: string, hint?: string, title?: string }} props */
+  function CalendarStat(props) {
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
+      h('span', { className: 'acc-stat-label' }, props.label),
+      h(
+        'span',
+        {
+          className: 'acc-stat-value',
+          title: props.title ?? props.value,
+          style: { fontSize: 15, lineHeight: '22px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+        },
+        props.value,
+      ),
+      props.hint ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, props.hint) : null,
+    )
+  }
+
+  /** @param {{ days: any[], today: string, t: Function }} props */
+  function CalendarStats(props) {
+    const { days, today, t } = props
+    const byDate = new Map(days.map((day) => [day.date, day]))
+    let peak = null
+    let activeDays = 0
+    let unpricedDays = 0
+    for (const day of days) {
+      const tokens = Number(day?.totals?.totalTokens ?? 0)
+      if (day?.hasData === true) {
+        activeDays += 1
+        if (Number(day.unpricedCount ?? 0) > 0) unpricedDays += 1
+      }
+      if (tokens > 0 && (peak === null || tokens > peak.tokens)) peak = { date: day.date, tokens }
+    }
+    let currentStreak = 0
+    let cursor = today
+    while (byDate.has(cursor)) {
+      const tokens = Number(byDate.get(cursor)?.totals?.totalTokens ?? 0)
+      if (tokens <= 0) break
+      currentStreak += 1
+      cursor = shiftLocalDay(cursor, -1)
+    }
+    let longestStreak = 0
+    let run = 0
+    for (const day of days) {
+      if (Number(day?.totals?.totalTokens ?? 0) > 0) {
+        run += 1
+        if (run > longestStreak) longestStreak = run
+      } else {
+        run = 0
+      }
+    }
+    const totalTokens = days.reduce((sum, day) => sum + Number(day?.totals?.totalTokens ?? 0), 0)
+    const totalCalls = days.reduce((sum, day) => sum + Number(day?.totals?.calls ?? 0), 0)
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+      h(
+        'div',
+        { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } },
+        t('usage.calendarTotals', { days: String(days.length), tokens: num(totalTokens), calls: num(totalCalls) }),
+      ),
+      h(
+        'div',
+        { className: 'acc-stat-grid is-compact', style: { gap: '8px 12px' } },
+        h(CalendarStat, {
+          label: t('usage.calendarPeakDay'),
+          value: peak === null ? '—' : `${num(peak.tokens)} tokens`,
+          hint: peak === null ? undefined : monthDay(peak.date),
+          title: peak === null ? undefined : `${peak.date} · ${num(peak.tokens)} tokens`,
+        }),
+        h(CalendarStat, { label: t('usage.calendarActiveDays'), value: t('usage.calendarDays', { count: num(activeDays) }) }),
+        h(CalendarStat, { label: t('usage.calendarCurrentStreak'), value: t('usage.calendarDays', { count: num(currentStreak) }) }),
+        h(CalendarStat, { label: t('usage.calendarLongestStreak'), value: t('usage.calendarDays', { count: num(longestStreak) }) }),
+        h(CalendarStat, { label: t('usage.calendarUnpricedDays'), value: t('usage.calendarDays', { count: num(unpricedDays) }) }),
+      ),
+    )
+  }
+
+  /** @param {{ days: any[], today: string, retentionDays: number, t: Function }} props */
+  function UsageHeatmap(props) {
+    const { days, today, retentionDays, t } = props
+    const [weeks, setWeeks] = useState(26)
+    const [metric, setMetric] = useState('tokens')
+    const [selectedDate, setSelectedDate] = useState(today)
+    const cells = heatmapCells(days, { weeks, today })
+    const activeDate = cells.some((cell) => cell.date === selectedDate) ? selectedDate : today
+    const selectedIndex = Math.max(0, cells.findIndex((cell) => cell.date === activeDate))
+    const selected = cells[selectedIndex] ?? null
+    const busy = cells
+      .map((cell) => heatmapValue(cell, metric))
+      .filter((value) => typeof value === 'number' && value > 0)
+      .sort((left, right) => left - right)
+    const currencies = new Set(
+      days
+        .map((day) => day?.currency)
+        .filter((currency) => typeof currency === 'string' && currency.length > 0),
+    )
+    const metricLabel = metric === 'tokens' ? t('usage.heatmapTokens') : t('usage.heatmapCost')
+    const summary = t('usage.heatmapAria', { weeks: String(weeks), metric: metricLabel })
+    const selectCell = (date) => {
+      if (typeof date === 'string' && date.length > 0) setSelectedDate(date)
+    }
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 10px', flexWrap: 'wrap' } },
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap' } },
+          h(
+            'select',
+            {
+              className: 'acc-select',
+              'aria-label': t('usage.heatmapWeeksAria'),
+              value: String(weeks),
+              onChange: (event) => setWeeks(Number(event.target.value)),
+            },
+            [4, 13, 26, 52].map((count) =>
+              h('option', { key: String(count), value: String(count) }, t('usage.heatmapWeeks', { weeks: String(count) })),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.heatmapMetric'), style: { maxWidth: '100%' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `acc-tab${metric === 'tokens' ? ' is-active' : ''}`,
+                'aria-pressed': metric === 'tokens',
+                onClick: () => setMetric('tokens'),
+              },
+              t('usage.heatmapTokens'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `acc-tab${metric === 'cost' ? ' is-active' : ''}`,
+                'aria-pressed': metric === 'cost',
+                onClick: () => setMetric('cost'),
+              },
+              t('usage.heatmapCost'),
+            ),
+          ),
+        ),
+        h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapLegend')),
+      ),
+      h(
+        'div',
+        { 'aria-live': 'polite', style: { fontSize: 12, lineHeight: '18px', color: TOKENS.text, minHeight: '18px' } },
+        selected === null ? '' : describeHeatmapCell(selected, metric, t),
+      ),
+      h(
+        'svg',
+        {
+          className: 'acc-heatmap',
+          viewBox: `0 0 ${weeks * 14} 98`,
+          role: 'img',
+          'aria-label': summary,
+        },
+        cells.map((cell) => {
+          const value = heatmapValue(cell, metric)
+          return h(
+            'rect',
+            {
+              key: cell.date,
+              x: cell.column * 14,
+              y: cell.row * 14,
+              width: 11,
+              height: 11,
+              rx: 2,
+              'data-level': String(heatmapLevel(value, busy)),
+              'data-unknown': cell.known === true && cell.future !== true ? 'false' : 'true',
+              'data-selected': selected !== null && selected.date === cell.date ? 'true' : 'false',
+              style: { cursor: 'pointer' },
+              onMouseEnter: () => selectCell(cell.date),
+              onClick: () => selectCell(cell.date),
+            },
+            h('title', null, describeHeatmapCell(cell, metric, t)),
+          )
+        }),
+      ),
+      h('input', {
+        type: 'range',
+        style: { width: '100%' },
+        'aria-label': t('usage.heatmapRange'),
+        'aria-valuetext': selected === null ? '' : describeHeatmapCell(selected, metric, t),
+        min: 0,
+        max: Math.max(0, cells.length - 1),
+        value: selectedIndex,
+        onChange: (event) => selectCell(cells[Number(event.target.value)]?.date || today),
+      }),
+      metric === 'cost' && currencies.size > 1
+        ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapMultiCurrencyNote'))
+        : null,
+      retentionDays > 0 && weeks * 7 > retentionDays
+        ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapRetentionHint', { days: String(retentionDays) }))
+        : null,
+    )
+  }
+
+  /** @param {{ t: Function }} props */
+  function CalendarPanel(props) {
+    const { t } = props
+    const state = ACC.useAsync((context) => ACC.api('usage.calendar', { days: 182 }, context), [])
+    if (state.status === 'loading' && state.data === undefined) {
+      return h(C.Loading, { label: t('usage.heatmapLoading'), list: true })
+    }
+    if (state.status === 'error') {
+      const error = state.error || {}
+      const missing = ['not_found', 'not_supported', 'not_ready', 'protocol'].includes(String(error.code ?? '')) || /未知方法|unknown method/i.test(String(error.message ?? ''))
+      if (missing) return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.heatmapUnavailable'))
+      return h(C.ErrorBox, { error: state.error, label: t('usage.heatmapFailed'), onRetry: state.reload })
+    }
+    const data = state.data !== null && typeof state.data === 'object' ? state.data : null
+    if (data === null || data.available !== true) {
+      return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.heatmapUnavailable'))
+    }
+    const days = Array.isArray(data.days) ? data.days : []
+    if (days.length === 0) {
+      return h(C.Empty, { title: t('usage.calendarNoHistory'), hint: t('usage.calendarNoHistoryHint'), icon: 'inbox' })
+    }
+    const today = typeof data.today === 'string' && data.today.length > 0 ? data.today : String(days[days.length - 1]?.date ?? '')
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+        h('h4', { style: { margin: 0, fontSize: 13, fontWeight: 500, color: TOKENS.text } }, t('usage.calendarTitle')),
+        h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.calendarHint')),
+      ),
+      h(CalendarStats, { days, today, t }),
+      h(UsageHeatmap, { days, today, retentionDays: Number(data.retentionDays ?? 0), t }),
+    )
+  }
+
   /**
    * One slim bar per day of the window. Empty days are rendered too so gaps stay
    * visible; the chart is one focusable image with a summary label and each bar
@@ -1197,6 +1547,7 @@
           ? h(DailyStrip, { series, t })
           : h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.noTrend')),
       ),
+      h(CalendarPanel, { t }),
       h(
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 12px' } },
@@ -1855,9 +2206,488 @@
     return h(QuotaOffDetails, { data, t, onRefreshQuota })
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* Pricing panel: sources, overrides and unpriced models                     */
+  /* ------------------------------------------------------------------------ */
+
+  const PRICE_ORIGIN_KEYS = {
+    configured: 'usage.pricingOrigin.config',
+    overrides: 'usage.pricingOrigin.overrides',
+    table: 'usage.pricingOrigin.table',
+    builtin: 'usage.pricingOrigin.builtin',
+  }
+
+  function emptyPriceForm() {
+    return { model: '', provider: '', currency: 'USD', input: '', output: '', cacheRead: '', cacheWrite: '', offPeak: false, offPeakRatio: '' }
+  }
+
+  function priceFormFromEntry(entry) {
+    const text = (value) => (value === undefined || value === null ? '' : String(value))
+    return {
+      model: text(entry?.model),
+      provider: text(entry?.provider),
+      currency: typeof entry?.currency === 'string' && entry.currency.length > 0 ? entry.currency : 'USD',
+      input: text(entry?.input),
+      output: text(entry?.output),
+      cacheRead: text(entry?.cacheRead),
+      cacheWrite: text(entry?.cacheWrite),
+      offPeak: entry?.offPeak === true,
+      offPeakRatio: text(entry?.offPeakRatio),
+    }
+  }
+
+  function priceOverrideKey(entry) {
+    return `${entry?.provider ?? ''}|${entry?.model ?? ''}|${entry?.currency ?? 'USD'}`
+  }
+
+  function formatRate(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+    if (Number.isInteger(value)) return String(value)
+    return String(Number(value.toFixed(6)))
+  }
+
+  function pricingField(label, control, hint) {
+    return h(
+      'label',
+      { style: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, fontSize: 11, color: TOKENS.weak } },
+      h('span', null, label),
+      control,
+      hint ? h('span', { style: { fontSize: 11, lineHeight: '16px', color: TOKENS.faint } }, hint) : null,
+    )
+  }
+
+  /** @param {{ t: Function, onChanged?: Function }} props */
+  function PricingPanel(props) {
+    const { t, onChanged } = props
+    const [nonce, setNonce] = useState(0)
+    const [form, setForm] = useState(emptyPriceForm)
+    const [editing, setEditing] = useState(null)
+    const [formError, setFormError] = useState(null)
+    const [saving, setSaving] = useState(false)
+    const [notice, setNotice] = useState('')
+    const [pendingDelete, setPendingDelete] = useState(null)
+    const [deleting, setDeleting] = useState(false)
+    const state = ACC.useAsync((context) => ACC.api('usage.prices', {}, context), [nonce])
+
+    const resetForm = () => {
+      setForm(emptyPriceForm())
+      setEditing(null)
+      setFormError(null)
+    }
+    const updateField = (name, value) => {
+      setFormError(null)
+      setNotice('')
+      setForm((previous) => ({ ...previous, [name]: value }))
+    }
+    const startAdd = (prefill) => {
+      setEditing(null)
+      setForm({ ...emptyPriceForm(), ...(prefill !== null && typeof prefill === 'object' ? prefill : {}) })
+      setFormError(null)
+      setNotice('')
+      setPendingDelete(null)
+    }
+    const startEdit = (entry) => {
+      setEditing(priceOverrideKey(entry))
+      setForm(priceFormFromEntry(entry))
+      setFormError(null)
+      setNotice('')
+      setPendingDelete(null)
+    }
+    const describeError = (error) => {
+      const info = errorText(error, t('usage.pricingSaveFailed'))
+      return info.hint.length > 0 ? `${info.message} — ${info.hint}` : info.message
+    }
+    const parseRequired = (raw) => {
+      const text = String(raw ?? '').trim()
+      if (text === '') return null
+      const value = Number(text)
+      return Number.isFinite(value) && value >= 0 ? value : null
+    }
+    const parseOptional = (raw) => {
+      const text = String(raw ?? '').trim()
+      if (text === '') return undefined
+      const value = Number(text)
+      return Number.isFinite(value) && value >= 0 ? value : null
+    }
+    const submit = async () => {
+      if (saving) return
+      const model = String(form.model ?? '').trim()
+      if (model.length === 0) {
+        setFormError({ message: t('usage.pricingInvalidModel') })
+        return
+      }
+      const input = parseRequired(form.input)
+      const output = parseRequired(form.output)
+      if (input === null || output === null) {
+        setFormError({ message: t('usage.pricingInvalidNumber') })
+        return
+      }
+      const cacheRead = parseOptional(form.cacheRead)
+      const cacheWrite = parseOptional(form.cacheWrite)
+      if (cacheRead === null || cacheWrite === null) {
+        setFormError({ message: t('usage.pricingInvalidNumber') })
+        return
+      }
+      let offPeakRatio
+      const ratioText = String(form.offPeakRatio ?? '').trim()
+      if (ratioText !== '') {
+        const ratio = Number(ratioText)
+        if (!Number.isFinite(ratio) || !(ratio > 0) || !(ratio <= 1)) {
+          setFormError({ message: t('usage.pricingInvalidRatio') })
+          return
+        }
+        offPeakRatio = ratio
+      }
+      const entry = { model, currency: form.currency, input, output }
+      const provider = String(form.provider ?? '').trim()
+      if (provider.length > 0) entry.provider = provider
+      if (cacheRead !== undefined) entry.cacheRead = cacheRead
+      if (cacheWrite !== undefined) entry.cacheWrite = cacheWrite
+      if (form.offPeak === true) entry.offPeak = true
+      if (offPeakRatio !== undefined) entry.offPeakRatio = offPeakRatio
+      setSaving(true)
+      setFormError(null)
+      setNotice('')
+      try {
+        await ACC.api('usage.prices.set', { action: 'upsert', entry })
+        setNotice('saved')
+        resetForm()
+        setNonce((value) => value + 1)
+        if (typeof onChanged === 'function') onChanged()
+      } catch (error) {
+        setFormError(error)
+      } finally {
+        setSaving(false)
+      }
+    }
+    const removePending = async () => {
+      if (deleting || pendingDelete === null) return
+      const target = pendingDelete
+      setDeleting(true)
+      setFormError(null)
+      setNotice('')
+      try {
+        await ACC.api('usage.prices.set', {
+          action: 'delete',
+          model: target.model,
+          ...(target.provider === undefined ? {} : { provider: target.provider }),
+          ...(target.currency === undefined ? {} : { currency: target.currency }),
+        })
+        if (editing === priceOverrideKey(target)) resetForm()
+        setPendingDelete(null)
+        setNotice('deleted')
+        setNonce((value) => value + 1)
+        if (typeof onChanged === 'function') onChanged()
+      } catch (error) {
+        setFormError(error)
+      } finally {
+        setDeleting(false)
+      }
+    }
+
+    if (state.status === 'loading' && state.data === undefined) {
+      return h(C.Loading, { label: t('usage.pricingLoading'), list: true })
+    }
+    if (state.status === 'error' && (state.data === undefined || state.data === null)) {
+      const error = state.error || {}
+      const missing = ['not_found', 'not_supported', 'not_ready', 'protocol'].includes(String(error.code ?? '')) || /未知方法|unknown method/i.test(String(error.message ?? ''))
+      if (missing) return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.pricingUnavailable'))
+      return h(C.ErrorBox, { error: state.error, label: t('usage.pricingFailed'), onRetry: state.reload })
+    }
+    const data = state.data !== null && typeof state.data === 'object' ? state.data : null
+    if (data === null || data.available !== true) {
+      return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.pricingUnavailable'))
+    }
+    const counts = data.counts !== null && typeof data.counts === 'object' ? data.counts : {}
+    const configuredCount = Number(counts.configured ?? 0)
+    const overrideCount = Number(counts.overrides ?? 0)
+    const tableCount = Number(counts.table ?? 0)
+    const builtinCount = Number(counts.builtin ?? 0)
+    const sourceText = priceSourceLabel(data, t, configuredCount + overrideCount + tableCount)
+    const entries = Array.isArray(data.entries) ? data.entries : []
+    const overrides = Array.isArray(data.overrides) ? data.overrides : []
+    const unpriced = Array.isArray(data.unpriced) ? data.unpriced : []
+    const totalEntries = Number(data.totalEntries ?? entries.length)
+    const peak = data.peak !== null && typeof data.peak === 'object' ? data.peak : null
+    const peakText = peakLabel(peak, t)
+    const summaryItems = [
+      { label: t('usage.pricingSource'), value: sourceText },
+      {
+        label: t('usage.pricingCounts'),
+        value: t('usage.pricingCountsValue', {
+          configured: num(configuredCount),
+          overrides: num(overrideCount),
+          table: num(tableCount),
+          builtin: num(builtinCount),
+        }),
+      },
+      { label: t('usage.pricingBuiltinAsOf'), value: typeof data.builtinAsOf === 'string' && data.builtinAsOf.length > 0 ? data.builtinAsOf : '—' },
+      { label: t('usage.pricingTablePath'), value: typeof data.tablePath === 'string' && data.tablePath.length > 0 ? data.tablePath : t('usage.pricingTableMissing') },
+      { label: t('usage.pricingPeak'), value: peakText.length > 0 ? peakText : '—' },
+      { label: t('usage.pricingHolidays'), value: peak?.holidaysConfigured === true ? t('usage.pricingHolidaysConfigured') : t('usage.pricingHolidaysNone') },
+    ]
+    const overrideRows = overrides.map((entry) => {
+      const key = priceOverrideKey(entry)
+      const provider = typeof entry.provider === 'string' && entry.provider.length > 0 ? `${entry.provider} · ` : ''
+      const offPeak = entry.offPeak === true || typeof entry.offPeakRatio === 'number'
+        ? ` · off-peak ${formatRate(entry.offPeakRatio ?? undefined)}`
+        : ''
+      return h(
+        'div',
+        {
+          key,
+          className: 'acc-row',
+          style: { justifyContent: 'space-between', gap: '6px 10px', flexWrap: 'wrap', padding: '4px 0' },
+        },
+        h(
+          'span',
+          { style: { fontSize: 12, color: TOKENS.text, minWidth: 0, overflowWrap: 'anywhere' } },
+          `${provider}${entry.model} · ${entry.currency} · in ${formatRate(entry.input)} / out ${formatRate(entry.output)} · cacheR ${formatRate(entry.cacheRead)} / cacheW ${formatRate(entry.cacheWrite)}${offPeak}`,
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px', flex: 'none' } },
+          h(C.Btn, { tone: 'ghost', onClick: () => startEdit(entry) }, t('usage.pricingEdit')),
+          h(C.Btn, { tone: 'ghost', onClick: () => { setPendingDelete(entry); setFormError(null); setNotice('') } }, t('usage.pricingDelete')),
+        ),
+      )
+    })
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+        h('h4', { style: { margin: 0, fontSize: 13, fontWeight: 500, color: TOKENS.text } }, t('usage.pricingTitle')),
+        h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: state.status === 'loading', onClick: state.reload, ariaLabel: t('usage.pricingRefresh'), title: t('usage.pricingRefresh') }, t('usage.refresh')),
+      ),
+      h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.pricingNote')),
+      h(C.KeyValues, { items: summaryItems }),
+      notice === 'saved' ? h(C.Notice, { tone: 'success' }, t('usage.pricingSaved')) : null,
+      notice === 'deleted' ? h(C.Notice, { tone: 'success' }, t('usage.pricingDeleted')) : null,
+      formError !== null ? h(C.Notice, { tone: 'danger' }, describeError(formError)) : null,
+      unpriced.length > 0
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+            h('span', { className: 'acc-section-title' }, t('usage.pricingUnpricedTitle')),
+            ...unpriced.slice(0, 10).map((row, index) =>
+              h(
+                'div',
+                { key: `unpriced-${index}`, className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 10px', flexWrap: 'wrap' } },
+                h(
+                  'span',
+                  { style: { fontSize: 11, color: TOKENS.weak, minWidth: 0, overflowWrap: 'anywhere' } },
+                  t('usage.pricingUnpricedRow', {
+                    provider: hostText(row.provider) || '—',
+                    model: hostText(row.model) || '—',
+                    tokens: num(Number(row.tokens ?? 0)),
+                    calls: num(Number(row.calls ?? 0)),
+                  }),
+                ),
+                h(C.Btn, { tone: 'ghost', onClick: () => startAdd({ model: row.model, provider: row.provider ?? '' }) }, t('usage.pricingAddPrice')),
+              ),
+            ),
+          )
+        : h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.pricingUnpricedNone')),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+        h('span', { className: 'acc-section-title' }, t('usage.pricingOverridesTitle')),
+        overrides.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.pricingOverridesNone')) : overrideRows,
+        pendingDelete !== null
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', border: `0.5px solid ${TOKENS.border}`, borderRadius: 'var(--acc-radius-sm)' } },
+              h('span', { style: { fontSize: 12, color: TOKENS.text } }, t('usage.pricingDeleteConfirm')),
+              h(
+                'span',
+                { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } },
+                t('usage.pricingDeleteConfirmBody', {
+                  provider: hostText(pendingDelete.provider) || '—',
+                  model: hostText(pendingDelete.model) || '—',
+                }),
+              ),
+              h(
+                'div',
+                { className: 'acc-row', style: { gap: '6px' } },
+                h(C.Btn, { tone: 'ghost', disabled: deleting, onClick: () => setPendingDelete(null) }, t('common.cancel')),
+                h(C.Btn, { tone: 'danger', disabled: deleting, onClick: removePending }, deleting ? t('common.loading') : t('usage.pricingDelete')),
+              ),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h('span', { className: 'acc-section-title' }, editing === null ? t('usage.pricingFormTitle') : t('usage.pricingEditTitle')),
+        h(
+          'div',
+          { className: 'acc-grid-fit', style: { gap: '8px' } },
+          pricingField(
+            t('usage.pricingFormModel'),
+            h('input', {
+              className: 'acc-input',
+              type: 'text',
+              value: form.model,
+              disabled: editing !== null,
+              'aria-label': t('usage.pricingFormModel'),
+              spellCheck: 'false',
+              onChange: (event) => updateField('model', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormProvider'),
+            h('input', {
+              className: 'acc-input',
+              type: 'text',
+              value: form.provider,
+              disabled: editing !== null,
+              'aria-label': t('usage.pricingFormProvider'),
+              spellCheck: 'false',
+              onChange: (event) => updateField('provider', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormCurrency'),
+            h(
+              'select',
+              {
+                className: 'acc-select',
+                value: form.currency,
+                disabled: editing !== null,
+                'aria-label': t('usage.pricingFormCurrency'),
+                onChange: (event) => updateField('currency', event.target.value),
+              },
+              ['USD', 'CNY', 'EUR'].map((currency) => h('option', { key: currency, value: currency }, currency)),
+            ),
+          ),
+          pricingField(
+            t('usage.pricingFormInput'),
+            h('input', {
+              className: 'acc-input',
+              type: 'number',
+              min: 0,
+              step: 'any',
+              value: form.input,
+              'aria-label': t('usage.pricingFormInput'),
+              onChange: (event) => updateField('input', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormOutput'),
+            h('input', {
+              className: 'acc-input',
+              type: 'number',
+              min: 0,
+              step: 'any',
+              value: form.output,
+              'aria-label': t('usage.pricingFormOutput'),
+              onChange: (event) => updateField('output', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormCacheRead'),
+            h('input', {
+              className: 'acc-input',
+              type: 'number',
+              min: 0,
+              step: 'any',
+              value: form.cacheRead,
+              'aria-label': t('usage.pricingFormCacheRead'),
+              onChange: (event) => updateField('cacheRead', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormCacheWrite'),
+            h('input', {
+              className: 'acc-input',
+              type: 'number',
+              min: 0,
+              step: 'any',
+              value: form.cacheWrite,
+              'aria-label': t('usage.pricingFormCacheWrite'),
+              onChange: (event) => updateField('cacheWrite', event.target.value),
+            }),
+          ),
+          pricingField(
+            t('usage.pricingFormOffPeakRatio'),
+            h('input', {
+              className: 'acc-input',
+              type: 'number',
+              min: 0,
+              max: 1,
+              step: '0.01',
+              value: form.offPeakRatio,
+              'aria-label': t('usage.pricingFormOffPeakRatio'),
+              onChange: (event) => updateField('offPeakRatio', event.target.value),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'acc-row', style: { gap: '6px', fontSize: 12, color: TOKENS.text, alignSelf: 'end', minHeight: '30px' } },
+            h('input', {
+              type: 'checkbox',
+              checked: form.offPeak === true,
+              'aria-label': t('usage.pricingFormOffPeak'),
+              onChange: (event) => updateField('offPeak', event.target.checked),
+            }),
+            t('usage.pricingFormOffPeak'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap' } },
+          h(C.Btn, { tone: 'primary', disabled: saving, onClick: submit }, saving ? t('common.loading') : t('usage.pricingFormSave')),
+          editing !== null
+            ? h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetForm }, t('usage.pricingFormCancel'))
+            : null,
+        ),
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+        h(
+          'div',
+          { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+          h('span', { className: 'acc-section-title' }, t('usage.pricingEntriesTitle')),
+          totalEntries > entries.length
+            ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.pricingEntriesTruncated', { total: num(totalEntries), shown: num(entries.length) }))
+            : null,
+        ),
+        entries.length === 0
+          ? h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.pricingEntriesEmpty'))
+          : h(C.Table, {
+              columns: [
+                { key: 'model', label: t('usage.pricingColModel'), truncate: true },
+                { key: 'provider', label: t('usage.pricingColProvider'), truncate: true },
+                { key: 'currency', label: t('usage.pricingColCurrency'), align: 'right' },
+                { key: 'input', label: t('usage.pricingColInput'), align: 'right', render: (row) => formatRate(row.input) },
+                { key: 'output', label: t('usage.pricingColOutput'), align: 'right', render: (row) => formatRate(row.output) },
+                { key: 'cacheRead', label: t('usage.pricingColCacheRead'), align: 'right', render: (row) => formatRate(row.cacheRead) },
+                { key: 'cacheWrite', label: t('usage.pricingColCacheWrite'), align: 'right', render: (row) => formatRate(row.cacheWrite) },
+                {
+                  key: 'offPeak',
+                  label: t('usage.pricingColOffPeak'),
+                  render: (row) => (row.offPeak === true || typeof row.offPeakRatio === 'number'
+                    ? formatRate(typeof row.offPeakRatio === 'number' ? row.offPeakRatio : Number(peak?.offPeakRatio ?? 0.5))
+                    : '—'),
+                },
+                {
+                  key: 'origin',
+                  label: t('usage.pricingColOrigin'),
+                  render: (row) => h(C.Badge, { tone: row.origin === 'overrides' ? 'info' : 'neutral' }, t(PRICE_ORIGIN_KEYS[row.origin] ?? PRICE_ORIGIN_KEYS.configured)),
+                },
+              ],
+              rows: entries,
+            }),
+      ),
+    )
+  }
+
   /** Advanced body: log limit, scope, price caliber, consistency and replay detail. */
   function AdvancedBody(props) {
-    const { overview, t, quotaState, onRefreshQuota, onRecomputed } = props
+    const { overview, t, quotaState, onRefreshQuota, onRecomputed, onPricesChanged } = props
     const [refreshToken, setRefreshToken] = useState(0)
     const onRecomputeDone = useCallback(() => {
       setRefreshToken((value) => value + 1)
@@ -1872,7 +2702,7 @@
     const invalidDayKeys = Number(consistency.invalidDayKeyCount ?? 0)
     const partialVisible = partial.available === true && Number(partial.skippedLarge ?? 0) > 0
     const ids = Array.isArray(partial.ids) ? partial.ids.filter((id) => typeof id === 'string').slice(0, 5) : []
-    const pricesConfigured = Number(prices.counts?.configured ?? 0) + Number(prices.counts?.table ?? 0)
+    const pricesConfigured = Number(prices.counts?.configured ?? 0) + Number(prices.counts?.overrides ?? 0) + Number(prices.counts?.table ?? 0)
     const retentionDays = calibration.retentionDays ?? source.retentionDays
     const sinceText = source.since ? dateTime(source.since) : t('usage.scopeFullHistory')
     const priceText = priceSourceLabel(prices, t, pricesConfigured)
@@ -1895,6 +2725,11 @@
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h(LimitsEditor, { t, refreshToken }),
+      h(
+        'div',
+        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h(PricingPanel, { t, onChanged: onPricesChanged }),
+      ),
       h(
         'div',
         { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
@@ -1925,7 +2760,7 @@
   }
 
   function AdvancedSection(props) {
-    const { overview, t, quotaState, onRefreshQuota, onRecomputed } = props
+    const { overview, t, quotaState, onRefreshQuota, onRecomputed, onPricesChanged } = props
     const [open, setOpen] = useState(false)
     return h(C.Disclosure, {
       open,
@@ -1938,6 +2773,7 @@
         quotaState,
         onRefreshQuota,
         onRecomputed,
+        onPricesChanged,
       }),
     })
   }
@@ -2029,6 +2865,10 @@
     const refreshOverview = useCallback(() => {
       state.reload(true)
     }, [state.reload])
+    const refreshAfterPricing = useCallback(() => {
+      state.reload(true)
+      if (data === null || data.pending !== true) setTablesNonce((value) => value + 1)
+    }, [state.reload, data === null ? false : data.pending === true])
     // The folded model/records tables stay mounted when open; bump their read
     // nonce whenever a fresh overview arrives so they follow the main card.
     useEffect(() => {
@@ -2169,7 +3009,7 @@
       : undefined
     const multiCurrency = Array.isArray(day.currencies) && day.currencies.length > 1
     const pricesKnown = overview.prices !== undefined && overview.prices !== null && typeof overview.prices === 'object'
-    const pricesConfigured = Number(overview.prices?.counts?.configured ?? 0) + Number(overview.prices?.counts?.table ?? 0)
+    const pricesConfigured = Number(overview.prices?.counts?.configured ?? 0) + Number(overview.prices?.counts?.overrides ?? 0) + Number(overview.prices?.counts?.table ?? 0)
     const footParts = []
     if (pricesKnown) footParts.push(priceSourceLabel(overview.prices, t, pricesConfigured))
     if (Number.isFinite(unpricedCount) && unpricedCount > 0) {
@@ -2360,7 +3200,7 @@
         h(
           'div',
           { style: { padding: '10px 0', borderTop: `0.5px solid ${TOKENS.border}` } },
-          h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota, onRecomputed: refreshOverview }),
+          h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota, onRecomputed: refreshOverview, onPricesChanged: refreshAfterPricing }),
         ),
       ),
     ])

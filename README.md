@@ -33,6 +33,8 @@ Built only on official host services. It never fabricates a number, never spawns
 - A single headline card in a four-metric grid: **spend**, total tokens, calls and cache-hit rate, with a peak/off-peak badge, a four-cell bucket row (input, cache read, cache write, output), the update time and a one-line price/peak footnote. An incomplete spend (some models unpriced) carries a visible `+N unpriced` badge, and a missing or multi-currency amount shows `—` instead of guessing USD.
 - Subscription quotas appear as a compact card only when a quota source is available; its header shows the source count and a **Refresh quota** button, and each source uses a two-line layout (provider/plan/status plus a compact window summary). Full window names, progress bars, detection details and OpenDesign sign-in fold under *Quota details*.
 - Three collapsed sections in one container, each loaded on first open: *Trend and models* (a single-focus daily chart with `role=img` and a summary `aria-label`; a **Model / Provider** toggle where the Provider table lazily calls `usage.byProvider({days:30})` on first switch, has its own retry and follows refresh), *Usage records* (time, model/route, per-bucket breakdown, tokens and cost, with a 50/200 row toggle that keeps the chosen size), and *Advanced* (log-size limit, button-triggered ledger self-check via `usage.diagnose`, lazy quota-source catalog via `quota.catalog`, scope/price/consistency/replay details, and ledger rebuild with incremental `window` or full `full` modes — both require confirmation before `usage.recompute`, success refreshes the overview/self-check/limits, and failures are shown as-is).
+- *Trend and models* adds a **Usage calendar** (`usage.calendar`): a 4/13/26/52-week heatmap with a Tokens / Cost switch, a selected-day readout and a keyboard-friendly range slider, plus summary stats for peak day, active days, current/longest streak and unpriced days.
+- *Advanced* adds a **Pricing and peak** panel (`usage.prices`): price source, resolved rates, peak/holiday settings and recently unpriced models; fill an unpriced model with one click and add/edit/delete plugin-owned price overrides (`usage.prices.set`, stored in plugin state, subject to the read-only gate, confirmed and persisted, then costs are recalculated). Resolution order: `usagePrices` config > plugin overrides > local LiteLLM table > dated built-in DeepSeek rates.
 - A chip at the bottom-left of the sidebar shows today's tokens and estimated spend, with peak state and price source in its tooltip.
 
 ### Settings → Models
@@ -56,11 +58,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.39.0
+dsh plugin --profile web add dsh-agent-control-center@0.39.1
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.39.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.0.tgz
+npm pack                       # → dsh-agent-control-center-0.39.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.39.1.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -72,7 +74,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.0","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.39.1","modules":[ … 14 entries … ], …}}
 ```
 
 ### Upgrade
@@ -104,7 +106,7 @@ dsh plugin --profile web why dsh-agent-control-center
 2. **AGENTS.md** — pick a file, edit, save. Use **Templates** to insert a built-in or user template (or preview and apply a write through the save pipeline), **View effective instructions** under *Range and budget* to see the assembled text, and **Backups** to review or restore an earlier version.
 3. **More** — open only the category you need: tools/runtime/instruction preview/sessions/workspace/remote. All are read-first, load on demand, and confirm writes.
 4. **Diagnostics** — press **Recheck** when something looks wrong; expand *All checks* or *Technical details* (with its sub-views) for the full picture, or **Ask an AI** for a second opinion.
-5. **Usage** — the ledger starts when the plugin is enabled; a day with no records shows dashes, never fabricated zeroes. Configure prices with `usagePrices` or `usagePriceTablePath`; otherwise the dated built-in DeepSeek rates apply. Use *Advanced* for ledger self-check/recompute and the quota-source guide.
+5. **Usage** — the ledger starts when the plugin is enabled; a day with no records shows dashes, never fabricated zeroes. Add prices in *Advanced* or configure `usagePrices` / `usagePriceTablePath`; otherwise the dated built-in DeepSeek rates apply. Use *Advanced* for ledger self-check/recompute, pricing and peak settings, and the quota-source guide.
 
 ---
 
@@ -126,7 +128,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | Where do the numbers come from? | `session/event` while the plugin runs, plus a bounded replay of the session log at boot; nothing is estimated and no remote API is used. |
 | Why four buckets? | The host's own `TokenUsageProjection` defines uncached input, output, cache read and cache write as disjoint. Reasoning is already inside output, so it is shown but never added twice. |
 | What stops double counting? | A per-session `seq` cursor, fork-inherited prefixes skipped, and a replay that is idempotent by construction. |
-| Which prices are used? | `usagePrices` > local LiteLLM table > dated built-in DeepSeek family rates. The built-in table matches by model family, so `deepseek/…`, `~deepseek/…` and suffixes such as `-1017`, `-eco`, `-latest` all bill at the published rate; `usagePrices` is how a route with a different or zero price is expressed. A provider-scoped entry always beats a model-only one. |
+| Which prices are used? | `usagePrices` > plugin price overrides (edited in Usage → Advanced) > local LiteLLM table > dated built-in DeepSeek family rates. The built-in table matches by model family, so `deepseek/…`, `~deepseek/…` and suffixes such as `-1017`, `-eco`, `-latest` all bill at the published rate; `usagePrices` is how a route with a different or zero price is expressed. A provider-scoped entry always beats a model-only one. |
 | Why is a huge token count so cheap? | Cache reads are billed at a fraction of the input rate; the headline card shows the cache-hit rate on a cache-capable scope. |
 | Peak / off-peak? | DeepSeek's published UTC windows. Each fact is classified at fold time, so peak and off-peak tokens are priced separately instead of guessing per day. |
 | Unpriced rows? | Reported as an unpriced count; an unpriced route is never rendered as `0`. |
@@ -149,6 +151,7 @@ Everything lives in the profile's `cordis.patch.yml` entry; a typo fails at load
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |
 | `quotaProviders` | `[]` | Explicit quota sources; empty means no explicit source |
 | `quotaAutoDetect` | `true` | Adopt providers this profile actually routes |
+| `STATE pricing.overrides` | `[]` | Plugin-owned price overrides edited in Usage → Advanced (`usage.prices.set`); resolved after config, before table/built-in |
 | `STATE settings.endpoints` | `{}` | Port overrides edited in the Usage page (`opendesignPortal`) |
 
 Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).

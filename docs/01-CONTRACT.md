@@ -1,6 +1,6 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
-> **历史与现行说明（0.39.0）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
+> **历史与现行说明（0.39.1）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
 > 本文件是**实现契约**（不是规格）。规格来源：`/tmp/acc-spec-v2/dsh-agent-control-center/PROMPT-FINAL.md`（v2，2026-11-28 20:51）。
 > 所有模块实现必须与本文件一致；与规格冲突时以规格为准，并在 PR/交付报告里写明。
 > 工作目录：`/home/ova/dsh/.artifacts/dsh-plugins/dsh-agent-control-center`（git 仓库外，`.artifacts/` 已 gitignore）
@@ -40,7 +40,7 @@ dsh-agent-control-center/
 | HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`，GET `/pack?token=…`） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.39.0` |
+| 版本 | `0.39.1` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（照抄，勿改语义）：
@@ -81,7 +81,7 @@ dsh-agent-control-center/
 
 ```js
 export const name = 'dsh-agent-control-center'
-export const VERSION = '0.39.0'   // 与 package.json 同步
+export const VERSION = '0.39.1'   // 与 package.json 同步
 export const HTTP_PREFIX = '/__agent-control-center'
 export const inject = []            // 不硬注入任何服务：任何服务缺失都不许阻止激活（规格 §7.3）
 export function apply(ctx, rawConfig) { /* 手写 normalizeConfig（失败抛错）→ createCore → registry.begin → 挂路由 */ }
