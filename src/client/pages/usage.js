@@ -20,17 +20,19 @@
   /* Host theme tokens only: aliases flip with the host's dark theme, so this
    * page never declares its own colours or a dark-mode branch. */
   const TOKENS = {
-    text: 'var(--dsw-alias-label-primary, #0f1115)',
-    weak: 'var(--dsw-alias-label-secondary, #61666b)',
-    faint: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary, #81858c))',
-    border: 'var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
-    hover: 'var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.06))',
-    bar: 'var(--dsw-alias-state-business-primary, #4176e6)',
+    text: 'var(--acc-fg, var(--dsw-alias-label-primary))',
+    weak: 'var(--acc-fg-weak, var(--dsw-alias-label-secondary))',
+    faint: 'var(--acc-fg-faint, var(--dsw-alias-label-tertiary))',
+    border: 'var(--acc-border, var(--dsw-alias-border-l2))',
+    hover: 'var(--acc-hover)',
+    bar: 'var(--acc-accent, var(--dsw-alias-state-business-primary))',
     barAlt: [
-      'var(--dsw-alias-state-success-primary, #22c55e)',
-      'var(--dsw-alias-state-warn-primary, #f59e0b)',
-      'var(--dsw-alias-state-error-primary, #ec1313)',
+      'var(--acc-success, var(--dsw-alias-state-success-primary))',
+      'var(--acc-warn, var(--dsw-alias-state-warn-primary))',
+      'var(--acc-danger, var(--dsw-alias-state-error-primary))',
     ],
+    warnText: 'var(--acc-warn-text)',
+    dangerText: 'var(--acc-danger-text)',
   }
 
   /* ------------------------------------------------------------------------ */
@@ -52,6 +54,54 @@
   function dateTime(value) {
     const text = ACC.fmt.dateTime(value)
     return text === '未知' ? '—' : text
+  }
+
+  /** Local wall-clock `HH:mm`, or '' when the value is missing/invalid. */
+  function clockTime(value) {
+    if (value === null || value === undefined) return ''
+    const text = ACC.fmt.dateTime(value)
+    return text === '未知' ? '' : text.slice(11, 16)
+  }
+
+  /** Backend prose kept in Chinese; the English UI drops untranslated CJK text. */
+  function hostText(value) {
+    const text = String(value === null || value === undefined ? '' : value)
+    if (text.length === 0) return ''
+    return ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(text) ? '' : text
+  }
+
+  /** Allow browser jumps only for http(s) URLs; every other scheme is refused. */
+  function safeHttpUrl(value) {
+    const text = String(value === null || value === undefined ? '' : value).trim()
+    if (text.length === 0) return null
+    try {
+      if (typeof URL === 'function') {
+        const parsed = new URL(text)
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? text : null
+      }
+      return /^https?:\/\//i.test(text) ? text : null
+    } catch {
+      return null
+    }
+  }
+
+  /** Provider name: localized host text when safe, then the stable flavour/id. */
+  function providerLabel(provider) {
+    const label = hostText(provider?.label)
+    if (label.length > 0) return label
+    const flavor = hostText(provider?.flavor)
+    if (flavor.length > 0) return flavor
+    const id = hostText(provider?.id)
+    return id.length > 0 ? id : '—'
+  }
+
+  /** Backend error prose with a localized fallback; never includes the code. */
+  function errorText(error, fallback) {
+    const record = error !== null && typeof error === 'object' ? error : {}
+    const rawMessage = record.message !== undefined ? record.message : error
+    const message = hostText(rawMessage)
+    const hint = hostText(record.hint)
+    return { message: message.length > 0 ? message : fallback, hint }
   }
 
   /** Human duration for a window or a countdown, in the active locale's units. */
@@ -192,6 +242,33 @@
    */
   function Switch(props) {
     const label = props.busy ? props.t('usage.switchBusy') : props.enabled ? props.t('usage.switchOn') : props.t('usage.switchOff')
+    const track = h(
+      'span',
+      {
+        'aria-hidden': 'true',
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          width: '26px',
+          height: '14px',
+          padding: '2px',
+          flex: 'none',
+          borderRadius: '999px',
+          background: props.enabled ? TOKENS.bar : TOKENS.border,
+          transition: 'background-color .12s ease',
+        },
+      },
+      h('span', {
+        style: {
+          width: '10px',
+          height: '10px',
+          borderRadius: '50%',
+          background: 'var(--acc-card)',
+          transform: props.enabled ? 'translateX(12px)' : 'translateX(0)',
+          transition: 'transform .12s ease',
+        },
+      }),
+    )
     return h(
       'button',
       {
@@ -201,10 +278,17 @@
         'aria-checked': props.enabled,
         'aria-label': `${props.t('usage.switch')}: ${label}`,
         title: props.t('usage.switchHint'),
-        className: `acc-btn acc-switch${props.enabled ? ' acc-btn-primary' : ''}`,
+        className: 'acc-btn acc-btn-ghost acc-switch',
         disabled: props.busy,
         onClick: props.onToggle,
+        style: {
+          minWidth: 0,
+          padding: '0 8px',
+          gap: '6px',
+          color: props.enabled ? TOKENS.text : TOKENS.weak,
+        },
       },
+      track,
       label,
     )
   }
@@ -302,13 +386,40 @@
     ]
     const key = String(window?.key || '')
     if (known.includes(key)) return t(`usage.quotaWindow.${key}`)
-    if (key.startsWith('model:')) return t('usage.quotaWindowModel', { name: key.slice(6) })
-    if (key.startsWith('gemini:')) return t('usage.quotaWindowGemini', { name: key.slice(7) })
-    if (key.startsWith('window:')) return t('usage.quotaWindowNamed', { name: key.slice(7) })
-    if (key.startsWith('rate:')) return t('usage.quotaWindowNamed', { name: key.slice(5) })
+    const dynamic = (prefix, keyName) => {
+      const name = hostText(key.slice(prefix.length))
+      return name.length > 0 ? t(keyName, { name }) : t('usage.quotaWindowGeneric')
+    }
+    if (key.startsWith('model:')) return dynamic('model:', 'usage.quotaWindowModel')
+    if (key.startsWith('gemini:')) return dynamic('gemini:', 'usage.quotaWindowGemini')
+    if (key.startsWith('window:')) return dynamic('window:', 'usage.quotaWindowNamed')
+    if (key.startsWith('rate:')) return dynamic('rate:', 'usage.quotaWindowNamed')
     const label = String(window?.label || '')
     if (ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(label)) return t('usage.quotaWindowGeneric')
     return label
+  }
+
+  /** Compact window name for the provider summary line; details keep the full name. */
+  function windowShortLabel(window, t) {
+    const key = String(window?.key || '')
+    const known = [
+      'five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet',
+      'primary', 'secondary', 'weekly', 'rolling', 'monthly', 'plan',
+      'premium_interactions', 'chat', 'code', 'key_limit', 'free_daily',
+      'budget', 'key_quota', 'daily',
+    ]
+    if (known.includes(key)) return t(`usage.quotaWindowShort.${key}`)
+    const dynamic = (prefix) => {
+      const name = hostText(key.slice(prefix.length))
+      return name.length > 0 ? name : t('usage.quotaWindowGeneric')
+    }
+    if (key.startsWith('model:')) return dynamic('model:')
+    if (key.startsWith('gemini:')) return dynamic('gemini:')
+    if (key.startsWith('window:')) return dynamic('window:')
+    if (key.startsWith('rate:')) return dynamic('rate:')
+    const label = String(window?.label || '')
+    if (ACC.l10n.lang() === 'en' && ACC.l10n.hasCjk(label)) return t('usage.quotaWindowGeneric')
+    return label || t('usage.quotaWindowGeneric')
   }
 
   /** @param {{ key?: string }} window @returns {number | null} remaining share, 0..100 */
@@ -353,6 +464,24 @@
   }
 
   /**
+   * Compact summary for the provider row; the full window names stay in the
+   * tooltip and in the expanded details.
+   */
+  function quotaSummaryShort(provider, t) {
+    if (provider?.status !== 'ok') return '—'
+    const parts = []
+    if (provider.balance) parts.push(amountText(provider.balance, t))
+    const windows = Array.isArray(provider.windows) ? provider.windows : []
+    for (const window of windows) {
+      const remaining = windowRemaining(window)
+      if (remaining === null) continue
+      const rounded = Math.round(remaining * 10) / 10
+      parts.push(`${windowShortLabel(window, t)} ${t('usage.quotaRemainingPct', { percent: String(rounded) })}`)
+    }
+    return parts.length > 0 ? parts.join(' · ') : '—'
+  }
+
+  /**
    * One subscription window: name, bar, percent and reset countdown.
    * @param {{ window: Record<string, any>, t: Function }} props
    */
@@ -368,6 +497,7 @@
       ? null
       : t('usage.quotaAmounts', { used: num(window.used), limit: num(window.limit), remaining: num(window.remaining) })
     const tone = used !== null && used >= 90 ? TOKENS.barAlt[2] : used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.bar
+    const percentColor = used !== null && used >= 90 ? TOKENS.dangerText : used !== null && used >= 70 ? TOKENS.warnText : TOKENS.weak
     return h(
       'div',
       { className: 'acc-quota-window', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
@@ -379,7 +509,7 @@
           { style: { fontSize: 12, color: TOKENS.text } },
           window.windowSeconds ? `${windowLabel(window, t)} · ${span(window.windowSeconds, t)}` : windowLabel(window, t),
         ),
-        h('span', { style: { fontSize: 12, color: used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.weak } }, percentText),
+        h('span', { style: { fontSize: 12, color: percentColor } }, percentText),
       ),
       h(
         'div',
@@ -461,15 +591,19 @@
           if (typeof answer?.deviceId !== 'string' || answer.deviceId.length === 0) {
             throw new Error(t('usage.odStartIncomplete'))
           }
+          const activationUrl = safeHttpUrl(answer.activationUrl)
+          if (activationUrl === null) {
+            throw new Error(t('usage.odInvalidUrl'))
+          }
           setTicket({
             deviceId: answer.deviceId,
             userCode: String(answer.userCode || ''),
-            activationUrl: String(answer.activationUrl || ''),
+            activationUrl,
             intervalSeconds: Number(answer.intervalSeconds || 2),
           })
           setLeft(Number(answer.expiresInSeconds ?? 0))
-          if (typeof window !== 'undefined' && typeof answer.activationUrl === 'string' && answer.activationUrl.length > 0) {
-            window.open(answer.activationUrl, '_blank', 'noopener,noreferrer')
+          if (typeof window !== 'undefined') {
+            window.open(activationUrl, '_blank', 'noopener,noreferrer')
           }
         })
         .catch((reason) => setError(reason))
@@ -500,6 +634,7 @@
       start,
       signOut,
       setTicket,
+      setError,
     }
   }
 
@@ -526,9 +661,13 @@
     const t = props.t
     const relevant = props.relevant === true
     const session = props.session
-    const { ticket, busy, error, left, start, setTicket } = session
+    const { ticket, busy, error, left, start, setTicket, setError } = session
     if (session.status.status === 'loading' || session.status.status === 'error') return null
     if (session.signedIn || !relevant) return null
+    const failure = error !== null ? errorText(error, t('usage.odFailed')) : null
+    const failureText = failure === null || failure.message === t('usage.odFailed')
+      ? t('usage.odFailed')
+      : `${t('usage.odFailed')}: ${failure.message}`
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: `0.5px solid ${TOKENS.border}` } },
@@ -554,7 +693,13 @@
                 h(C.Btn, {
                   tone: 'ghost',
                   onClick: () => {
-                    if (typeof window !== 'undefined') window.open(ticket.activationUrl, '_blank', 'noopener,noreferrer')
+                    const activationUrl = safeHttpUrl(ticket.activationUrl)
+                    if (activationUrl === null) {
+                      setError(new Error(t('usage.odInvalidUrl')))
+                      return
+                    }
+                    setError(null)
+                    if (typeof window !== 'undefined') window.open(activationUrl, '_blank', 'noopener,noreferrer')
                   },
                 }, t('usage.odReopen')),
                 h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.odCountdown', { seconds: String(Math.max(0, left)) })),
@@ -578,7 +723,20 @@
                 ticket.activationUrl,
               ),
             ),
-        error !== null ? h(C.ErrorBox, { error, label: t('usage.odFailed') }) : null,
+        failure !== null
+          ? h(
+              C.Notice,
+              { tone: 'danger' },
+              h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                h('span', null, failureText),
+                failure.hint.length > 0
+                  ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, failure.hint)
+                  : null,
+              ),
+            )
+          : null,
         h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.odScopeNote')),
       ),
     )
@@ -617,7 +775,7 @@
       { style: { display: 'flex', flexDirection: 'column', gap: '2px', fontSize: 11, color: TOKENS.faint } },
       h('span', null, props.t('usage.quotaDetectedLine', { count: String(found), skipped: String(skipped.length) })),
       ...shown.map((entry, index) =>
-        h('span', { key: `detect-${index}` }, props.t('usage.detectionEntry', { name: String(entry?.name ?? '—'), reason: detectReasonText(entry?.reason, props.t) })),
+        h('span', { key: `detect-${index}` }, props.t('usage.detectionEntry', { name: hostText(entry?.name) || '—', reason: detectReasonText(entry?.reason, props.t) })),
       ),
       more > 0 ? h('span', null, props.t('usage.detectionMore', { count: String(more) })) : null,
     )
@@ -625,7 +783,7 @@
 
   /** Expanded quota details: full windows, balance, detection, sign-in and refresh. */
   function QuotaDetails(props) {
-    const { data, t, onRefresh, openDesignRelevant } = props
+    const { data, t, onRefresh, openDesignRelevant, refreshing } = props
     const od = useOpenDesignSession({ t, onDone: onRefresh, enabled: openDesignRelevant === true })
     const providers = Array.isArray(data.providers) ? data.providers : []
     const showOpenDesign = openDesignRelevant === true && od.status.status === 'ready'
@@ -636,10 +794,11 @@
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
         h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300) })),
-        h(C.Btn, { tone: 'ghost', icon: 'retry', onClick: onRefresh, ariaLabel: t('usage.quotaRefresh') }, t('usage.quotaRefresh')),
+        h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('usage.quotaRefresh'), title: t('usage.quotaRefresh') }, t('usage.quotaRefresh')),
       ),
-      ...providers.map((provider, index) =>
-        h(
+      ...providers.map((provider, index) => {
+        const plan = hostText(provider.plan)
+        return h(
           'div',
           {
             key: String(provider.id || index),
@@ -653,8 +812,8 @@
           h(
             'div',
             { className: 'acc-row', style: { gap: '6px' } },
-            h('strong', { style: { fontSize: 13, color: TOKENS.text } }, String(provider.label || provider.id || '—')),
-            provider.plan ? h(C.Badge, { tone: 'neutral' }, String(provider.plan)) : null,
+            h('strong', { style: { fontSize: 13, color: TOKENS.text } }, providerLabel(provider)),
+            plan.length > 0 ? h(C.Badge, { tone: 'neutral' }, plan) : null,
             provider.kind === 'balance' ? h(C.Badge, { tone: 'neutral' }, t('usage.quotaKindBalance')) : null,
             provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, quotaStatusLabel(provider.status, t)),
           ),
@@ -686,8 +845,8 @@
                 ),
               )
             : h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.quotaFailureHint')),
-        ),
-      ),
+        )
+      }),
       showOpenDesign
         ? h(
             'div',
@@ -717,43 +876,72 @@
     const [detailsOpen, setDetailsOpen] = useState(false)
     const providers = Array.isArray(data.providers) ? data.providers : []
     const openDesignRelevant = openDesignRelevantOf(data)
+    const actions = h(
+      'div',
+      { className: 'acc-row', style: { gap: '6px', flexWrap: 'nowrap', alignItems: 'center' } },
+      h(
+        C.Badge,
+        { tone: 'neutral', title: t('usage.quotaSourcesCount', { count: String(providers.length) }) },
+        String(providers.length),
+      ),
+      h(
+        C.Btn,
+        {
+          tone: 'ghost',
+          icon: 'retry',
+          onClick: onRefresh,
+          disabled: refreshing === true,
+          ariaLabel: t('usage.quotaRefresh'),
+          title: t('usage.quotaRefresh'),
+        },
+        refreshing === true ? t('usage.quotaRefreshing') : t('usage.quotaRefresh'),
+      ),
+    )
     return h(
       C.Card,
-      { title: t('usage.quotaTitle') },
+      { title: t('usage.quotaTitle'), actions },
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-        refreshing === true ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, t('usage.quotaRefreshing')) : null,
         error !== null && error !== undefined
           ? h(C.ErrorBox, { error, label: t('usage.quotaFailed'), onRetry: onRefresh })
           : null,
-        ...providers.map((provider, index) =>
-          h(
+        ...providers.map((provider, index) => {
+          const plan = hostText(provider.plan)
+          return h(
             'div',
             {
               key: String(provider.id || index),
-              className: 'acc-row',
               style: {
-                justifyContent: 'space-between',
-                gap: '8px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '2px',
+                minWidth: 0,
                 ...(index === 0 ? {} : { borderTop: `0.5px solid ${TOKENS.border}`, paddingTop: '8px' }),
               },
             },
             h(
               'div',
-              { className: 'acc-row', style: { gap: '6px', minWidth: 0 } },
-              h('strong', { style: { fontSize: 13, color: TOKENS.text } }, String(provider.label || provider.id || '—')),
-              provider.plan ? h(C.Badge, { tone: 'neutral' }, String(provider.plan)) : null,
+              { className: 'acc-row', style: { gap: '6px', minWidth: 0, flexWrap: 'wrap' } },
+              h('strong', { style: { fontSize: 13, color: TOKENS.text } }, providerLabel(provider)),
+              plan.length > 0 ? h(C.Badge, { tone: 'neutral' }, plan) : null,
               provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, quotaStatusLabel(provider.status, t)),
             ),
-            h('span', { style: { fontSize: 12, color: TOKENS.weak, textAlign: 'right' } }, quotaSummary(provider, t)),
-          ),
-        ),
+            h(
+              'span',
+              {
+                title: quotaSummary(provider, t),
+                style: { fontSize: 12, lineHeight: '18px', color: TOKENS.weak, textAlign: 'left', overflowWrap: 'anywhere', minWidth: 0 },
+              },
+              quotaSummaryShort(provider, t),
+            ),
+          )
+        }),
         h(C.Disclosure, {
           open: detailsOpen,
           label: t('usage.quotaDetails'),
           onToggle: () => setDetailsOpen((value) => !value),
-          children: h(QuotaDetails, { data, t, onRefresh, openDesignRelevant }),
+          children: h(QuotaDetails, { data, t, onRefresh, openDesignRelevant, refreshing }),
         }),
       ),
     )
@@ -765,21 +953,31 @@
 
   /**
    * One slim bar per day of the window. Empty days are rendered too so gaps stay
-   * visible; every bar is focusable with a full text label.
+   * visible; the chart is one focusable image with a summary label and each bar
+   * keeps its per-day tooltip.
    * @param {{ series: any[], t: Function }} props
    */
   function DailyStrip(props) {
     const series = Array.isArray(props.series) ? props.series : []
     if (series.length === 0) return null
     const max = series.reduce((value, entry) => Math.max(value, Number(entry?.totals?.totalTokens) || 0), 0)
+    const totalTokens = series.reduce((sum, entry) => sum + (Number(entry?.totals?.totalTokens) || 0), 0)
+    const totalCalls = series.reduce((sum, entry) => sum + (Number(entry?.totals?.calls) || 0), 0)
+    const summary = props.t('usage.dailySummary', {
+      days: String(series.length),
+      tokens: num(totalTokens),
+      calls: num(totalCalls),
+    })
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
       h(
         'div',
         {
-          role: 'group',
-          'aria-label': props.t('usage.dailyAria', { days: String(series.length) }),
+          role: 'img',
+          tabIndex: 0,
+          'aria-label': summary,
+          title: summary,
           style: { display: 'flex', alignItems: 'flex-end', gap: '2px', height: '40px' },
         },
         series.map((entry, index) => {
@@ -793,9 +991,6 @@
             'div',
             {
               key: day,
-              role: 'img',
-              tabIndex: 0,
-              'aria-label': label,
               title: label,
               style: {
                 flex: '1 1 0',
@@ -840,20 +1035,20 @@
     if (rows.length === 0) return h(C.Empty, { title: t('usage.modelsEmpty'), hint: t('usage.modelsEmptyHint'), icon: 'inbox' })
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
     return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-      h('h4', { style: { margin: 0, fontSize: 13, fontWeight: 500, color: TOKENS.text } }, t('usage.byModelTitle')),
-      h(C.Table, {
+      C.Table,
+      {
         columns: [
           {
             key: 'model',
             label: t('usage.byModelColumnModel'),
             render: (row) => {
-              const providers = Array.isArray(row.providers) ? row.providers.map((entry) => String(entry?.provider ?? '')).filter((entry) => entry.length > 0) : []
+              const providers = Array.isArray(row.providers)
+                ? row.providers.map((entry) => hostText(entry?.provider)).filter((entry) => entry.length > 0)
+                : []
               return h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
-                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(row.model || '—')),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, hostText(row.model) || '—'),
                 providers.length > 0
                   ? h('span', { style: { fontSize: 11, color: TOKENS.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, providers.join(', '))
                   : null,
@@ -866,22 +1061,116 @@
             key: 'cost',
             label: t('usage.byModelColumnCost'),
             align: 'right',
-            render: (row) => (typeof row.cost === 'number' ? ACC.fmt.money(row.cost, row.currency || singleCurrency) : '—'),
+            render: (row) => {
+              const currency = row.currency || singleCurrency
+              return typeof row.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
+            },
           },
         ],
         rows,
-      }),
+      },
     )
   }
 
   /**
-   * Trend body: compact 30-day strip plus the on-demand model table.
-   * @param {{ trend: Record<string, any>, tz: string, t: Function }} props
+   * Provider table over the same trend window, loaded lazily the first time the
+   * provider view is selected and kept mounted afterwards so switching back does
+   * not repeat the request.
+   * @param {{ t: Function, nonce?: number }} props
+   */
+  function ProviderTable(props) {
+    const t = props.t
+    const nonce = Number(props.nonce ?? 0)
+    const state = ACC.useAsync((context) => ACC.api('usage.byProvider', { days: TREND_DAYS }, context), [nonce])
+    if (state.status === 'loading' && (state.data === undefined || state.data === null)) {
+      return h(C.Loading, { label: t('usage.providersLoading'), list: true })
+    }
+    if (state.status === 'error') {
+      const error = state.error || {}
+      const unknownMethod = error.code === 'not_found' || /未知方法|unknown method/i.test(String(error.message ?? ''))
+      if (unknownMethod) return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.providersUnavailable'))
+      return h(C.ErrorBox, { error, label: t('usage.providersFailed'), onRetry: state.reload })
+    }
+    const data = state.data !== null && typeof state.data === 'object' && !Array.isArray(state.data) ? state.data : {}
+    if (data.available === false) {
+      const reason = hostText(data.reason)
+      return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, reason.length > 0 ? reason : t('usage.providersUnavailable'))
+    }
+    const rows = Array.isArray(data.providers) ? data.providers : []
+    if (rows.length === 0) return h(C.Empty, { title: t('usage.providersEmpty'), hint: t('usage.providersEmptyHint'), icon: 'inbox' })
+    const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
+    return h(C.Table, {
+      columns: [
+        {
+          key: 'provider',
+          label: t('usage.byProviderColumnProvider'),
+          render: (row) => {
+            const name = row.unknown === true ? t('usage.unknownProvider') : (hostText(row.provider) || '—')
+            return h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name)
+          },
+        },
+        {
+          key: 'models',
+          label: t('usage.byProviderColumnModels'),
+          align: 'right',
+          render: (row) => num(Array.isArray(row.models) ? row.models.length : 0),
+        },
+        { key: 'calls', label: t('usage.byProviderColumnCalls'), align: 'right', render: (row) => num(Number(row?.totals?.calls ?? 0)) },
+        { key: 'tokens', label: t('usage.byProviderColumnTokens'), align: 'right', render: (row) => num(Number(row?.totals?.totalTokens ?? 0)) },
+        {
+          key: 'cost',
+          label: t('usage.byProviderColumnCost'),
+          align: 'right',
+          render: (row) => {
+            const currency = row.currency || singleCurrency
+            return typeof row.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
+          },
+        },
+      ],
+      rows,
+    })
+  }
+
+  /**
+   * Trend body: compact 30-day strip plus the on-demand model/provider table.
+   * @param {{ trend: Record<string, any>, tz: string, t: Function, nonce?: number }} props
    */
   function TrendModelsBody(props) {
     const { trend, tz, t } = props
+    const [providerView, setProviderView] = useState(false)
+    const [providerVisited, setProviderVisited] = useState(false)
+    const view = providerView ? 'provider' : 'model'
+    const changeView = (next) => {
+      const provider = next === 'provider'
+      setProviderView(provider)
+      if (provider) setProviderVisited(true)
+    }
     const series = Array.isArray(trend.series) ? trend.series : []
     const totals = trend.totals && typeof trend.totals === 'object' ? trend.totals : {}
+    const toggle = h(
+      'div',
+      { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.trendViewLabel') },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: `acc-tab${view === 'model' ? ' is-active' : ''}`,
+          'aria-pressed': view === 'model',
+          onClick: () => changeView('model'),
+        },
+        t('usage.trendViewModel'),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: `acc-tab${view === 'provider' ? ' is-active' : ''}`,
+          'aria-pressed': view === 'provider',
+          onClick: () => changeView('provider'),
+        },
+        t('usage.trendViewProvider'),
+      ),
+    )
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
@@ -908,7 +1197,24 @@
           ? h(DailyStrip, { series, t })
           : h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.noTrend')),
       ),
-      h(ModelTable, { t, nonce: props.nonce }),
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 12px' } },
+        h('h4', { style: { margin: 0, fontSize: 13, fontWeight: 500, color: TOKENS.text } }, view === 'provider' ? t('usage.byProviderTitle') : t('usage.byModelTitle')),
+        toggle,
+      ),
+      h(
+        'div',
+        { style: { display: view === 'model' ? 'flex' : 'none', flexDirection: 'column', gap: '6px', minWidth: 0 } },
+        h(ModelTable, { t, nonce: props.nonce }),
+      ),
+      providerVisited
+        ? h(
+            'div',
+            { style: { display: view === 'provider' ? 'flex' : 'none', flexDirection: 'column', gap: '6px', minWidth: 0 } },
+            h(ProviderTable, { t, nonce: props.nonce }),
+          )
+        : null,
     )
   }
 
@@ -916,12 +1222,23 @@
     const { trend, tz, t, nonce } = props
     const [open, setOpen] = useState(false)
     const days = Number(trend?.days)
+    const totals = trend?.totals && typeof trend.totals === 'object' ? trend.totals : {}
+    const hint = t('usage.trendModelsHintWithTotals', {
+      days: String(days > 0 ? days : TREND_DAYS),
+      tokens: num(Number(totals.totalTokens ?? 0)),
+      calls: num(Number(totals.calls ?? 0)),
+    })
     return h(C.Disclosure, {
       open,
       label: t('usage.trendModelsTitle'),
-      hint: t('usage.trendModelsHint', { days: String(days > 0 ? days : TREND_DAYS) }),
+      hint,
       onToggle: () => setOpen((value) => !value),
-      children: h(TrendModelsBody, { trend: trend && typeof trend === 'object' ? trend : {}, tz, t, nonce }),
+      children: h(TrendModelsBody, {
+        trend: trend && typeof trend === 'object' ? trend : {},
+        tz,
+        t,
+        nonce,
+      }),
     })
   }
 
@@ -933,7 +1250,8 @@
   function RecordsBody(props) {
     const t = props.t
     const nonce = Number(props.nonce ?? 0)
-    const [limit, setLimit] = ACC.useState(50)
+    const [rawLimit, setLimit] = ACC.useState(50)
+    const limit = rawLimit === 200 ? 200 : 50
     const state = ACC.useAsync((context) => ACC.api('usage.records', { days: TREND_DAYS, limit }, context), [limit, nonce])
     const unknownMethod = state.status === 'error' && (state.error?.code === 'not_found' || /未知方法|unknown method/i.test(String(state.error?.message ?? '')))
     if (unknownMethod) return null
@@ -944,11 +1262,25 @@
       return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.recordsUnavailable'))
     }
     const rows = Array.isArray(data.records) ? data.records : []
-    if (rows.length === 0) return h(C.Empty, { title: t('usage.recordsEmpty'), hint: t('usage.recordsEmptyHint'), icon: 'inbox' })
+    const partialNotice = data.partial === true
+      ? h(C.Notice, { tone: 'warn' }, t('usage.recordsPartial', { count: num(Number(data.sessionsSkippedSlow ?? 0)) }))
+      : null
+    if (rows.length === 0) {
+      return partialNotice !== null
+        ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, partialNotice, h(C.Empty, { title: t('usage.recordsEmpty'), hint: t('usage.recordsEmptyHint'), icon: 'inbox' }))
+        : h(C.Empty, { title: t('usage.recordsEmpty'), hint: t('usage.recordsEmptyHint'), icon: 'inbox' })
+    }
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
+    const breakdown = (row) => t('usage.recordsBreakdown', {
+      input: num(Number(row.uncachedInputTokens ?? 0)),
+      read: num(Number(row.cacheReadTokens ?? 0)),
+      write: num(Number(row.cacheWriteTokens ?? 0)),
+      output: num(Number(row.outputTokens ?? 0)),
+    })
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+      partialNotice,
       h(C.Table, {
         columns: [
           { key: 'time', label: t('usage.recordsTime'), render: (row) => dateTime(row.at) },
@@ -956,17 +1288,29 @@
             key: 'model',
             label: t('usage.recordsModel'),
             render: (row) => {
-              const model = String(row.model || '—')
-              const provider = row.provider ? String(row.provider) : ''
+              const model = hostText(row.model) || '—'
+              const provider = row.provider ? hostText(row.provider) : ''
               return provider.length > 0 ? `${provider} · ${model}` : model
             },
+          },
+          {
+            key: 'breakdown',
+            label: t('usage.recordsDetail'),
+            render: (row) => h(
+              'span',
+              { style: { fontSize: 11, color: TOKENS.faint, whiteSpace: 'nowrap' } },
+              breakdown(row),
+            ),
           },
           { key: 'tokens', label: t('usage.recordsTokens'), align: 'right', render: (row) => num(Number(row.totalTokens ?? 0)) },
           {
             key: 'cost',
             label: t('usage.recordsCost'),
             align: 'right',
-            render: (row) => (typeof row.cost === 'number' ? ACC.fmt.money(row.cost, row.currency || singleCurrency) : '—'),
+            render: (row) => {
+              const currency = row.currency || singleCurrency
+              return typeof row.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
+            },
           },
         ],
         rows,
@@ -977,7 +1321,25 @@
         data.truncated === true
           ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.recordsTruncated', { shown: String(rows.length), total: String(data.total ?? rows.length) }))
           : h('span'),
-        limit < 200 ? h(C.Btn, { tone: 'ghost', onClick: () => setLimit((value) => Math.min(200, value + 50)) }, t('usage.recordsMore')) : null,
+        h(
+          'div',
+          { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.recordsLimitLabel') },
+          [50, 200].map((count) =>
+            h(
+              'button',
+              {
+                key: String(count),
+                type: 'button',
+                className: `acc-tab${limit === count ? ' is-active' : ''}`,
+                'aria-pressed': limit === count,
+                title: t('usage.recordsLimitOption', { count: String(count) }),
+                'aria-label': t('usage.recordsLimitOption', { count: String(count) }),
+                onClick: () => setLimit(count),
+              },
+              String(count),
+            ),
+          ),
+        ),
       ),
     )
   }
@@ -1006,12 +1368,16 @@
    */
   function LimitsEditor(props) {
     const t = props.t
+    const refreshToken = Number(props.refreshToken ?? 0)
     const [limit, setLimit] = ACC.useState('')
     const [busy, setBusy] = ACC.useState(false)
-    const [error, setError] = ACC.useState(null)
+    const [fieldError, setFieldError] = ACC.useState(null)
+    const [saveError, setSaveError] = ACC.useState(null)
     const [saved, setSaved] = ACC.useState(false)
     const [nonce, setNonce] = ACC.useState(0)
-    const state = ACC.useAsync((context) => ACC.api('usage.limits.get', {}, context), [nonce])
+    const state = ACC.useAsync((context) => ACC.api('usage.limits.get', {}, context), [nonce, refreshToken])
+    const FIELD_ERROR_ID = 'acc-max-log-mib-error'
+    const SAVE_ERROR_ID = 'acc-max-log-mib-save-error'
 
     ACC.useEffect(() => {
       if (state.status !== 'ready' || state.data === null || state.data === undefined) return
@@ -1019,13 +1385,25 @@
       setLimit(typeof bytes === 'number' && Number.isFinite(bytes) ? String(Math.round(bytes / (1024 * 1024))) : '')
     }, [state.status, state.data])
 
+    ACC.useEffect(() => {
+      setSaved(false)
+    }, [refreshToken])
+
+    const onChange = ACC.useCallback((event) => {
+      setLimit(event.target.value)
+      setSaved(false)
+      setFieldError(null)
+      setSaveError(null)
+    }, [])
+
     const save = ACC.useCallback(() => {
       setBusy(true)
-      setError(null)
+      setFieldError(null)
+      setSaveError(null)
       setSaved(false)
       const mib = limit.trim() === '' ? null : Number(limit.trim())
       if (mib !== null && (!Number.isFinite(mib) || mib < 1)) {
-        setError({ message: t('usage.limitInvalid') })
+        setFieldError(t('usage.limitInvalid'))
         setBusy(false)
         return
       }
@@ -1034,9 +1412,18 @@
           setSaved(true)
           setNonce((value) => value + 1)
         })
-        .catch((reason) => setError(reason))
+        .catch((reason) => {
+          const record = reason !== null && typeof reason === 'object' ? reason : {}
+          const rawMessage = record.message !== undefined ? record.message : reason
+          const message = hostText(rawMessage)
+          const hint = hostText(record.hint)
+          setSaveError({
+            message: message.length > 0 ? message : t('usage.endpointFailed'),
+            hint,
+          })
+        })
         .finally(() => setBusy(false))
-    }, [limit])
+    }, [limit, t])
 
     const data = state.status === 'ready' && state.data && typeof state.data === 'object' ? state.data : {}
     const source = String(data.source || '')
@@ -1045,6 +1432,11 @@
         : source === 'config' ? t('usage.endpointFromConfig')
           : source === 'default' ? t('usage.endpointFromDefault')
             : ''
+    const describedBy = [
+      fieldError !== null ? FIELD_ERROR_ID : '',
+      saveError !== null ? SAVE_ERROR_ID : '',
+    ].filter((id) => id.length > 0).join(' ')
+    const invalid = fieldError !== null || saveError !== null
 
     return h(
       'div',
@@ -1068,29 +1460,367 @@
               className: 'acc-input acc-mono',
               value: limit,
               placeholder: String(Math.round((data.defaultMaxLogBytes || 0) / (1024 * 1024)) || '128'),
-              onChange: (event) => setLimit(event.target.value),
+              onChange,
               spellCheck: 'false',
+              'aria-invalid': invalid ? 'true' : undefined,
+              'aria-describedby': describedBy.length > 0 ? describedBy : undefined,
               style: { flex: '1 1 140px', maxWidth: '160px', minWidth: 0 },
             }),
             h(C.Btn, { tone: 'primary', disabled: busy, onClick: save }, busy ? t('usage.endpointSaving') : t('usage.endpointSave')),
           )
         : null,
+      fieldError !== null
+        ? h(C.Notice, { tone: 'danger' }, h('span', { id: FIELD_ERROR_ID }, fieldError))
+        : null,
+      saveError !== null
+        ? h(
+            C.Notice,
+            { tone: 'danger' },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('span', { id: SAVE_ERROR_ID }, saveError.message),
+              saveError.hint.length > 0
+                ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, saveError.hint)
+                : null,
+            ),
+          )
+        : null,
       state.status === 'ready' ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.limitHint')) : null,
       saved ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, t('usage.endpointSaved')) : null,
-      error !== null ? h(C.ErrorBox, { error, label: t('usage.endpointFailed') }) : null,
+    )
+  }
+
+  const DIAGNOSE_ISSUE_KEYS = {
+    'invalid-day-keys': 'usage.diagnoseIssueInvalidDayKeys',
+    'stale-days': 'usage.diagnoseIssueStaleDays',
+    'no-history-replay': 'usage.diagnoseIssueNoHistoryReplay',
+    'replay-failed': 'usage.diagnoseIssueReplayFailed',
+    'no-live-capture': 'usage.diagnoseIssueNoLiveCapture',
+    'empty-ledger': 'usage.diagnoseIssueEmptyLedger',
+  }
+
+  /**
+   * Result of one ledger self-check: availability, issue list, ledger stats and
+   * replay/live-capture capability. Host prose that would leak CJK into English
+   * is dropped in favour of the localized issue label.
+   * @param {{ data: Record<string, any>, t: Function }} props
+   */
+  function DiagnoseResult(props) {
+    const data = props.data
+    const t = props.t
+    if (data.available !== true) {
+      const reason = hostText(data.reason)
+      const hint = hostText(data.hint)
+      return h(
+        C.Notice,
+        { tone: 'warn' },
+        h('span', null, reason.length > 0 ? reason : t('usage.diagnoseUnavailable'), hint.length > 0 ? ` — ${hint}` : ''),
+      )
+    }
+    const issues = Array.isArray(data.issues) ? data.issues : []
+    const stats = data.stats !== null && typeof data.stats === 'object' ? data.stats : {}
+    const source = data.source !== null && typeof data.source === 'object' ? data.source : {}
+    const ok = data.ok === true
+    const firstDay = typeof stats.firstDay === 'string' ? stats.firstDay : ''
+    const lastDay = typeof stats.lastDay === 'string' ? stats.lastDay : ''
+    const range = firstDay.length > 0 || lastDay.length > 0 ? `${firstDay || '—'} → ${lastDay || '—'}` : '—'
+    const replayWindow = t('usage.diagnoseReplayValue', {
+      days: num(Number(data.replayWindowDays ?? 0)),
+      sessions: num(Number(data.replaySessionLimit ?? 0)),
+    })
+    const lastError = hostText(source.lastError)
+    const items = [
+      { label: t('usage.diagnoseDays'), value: num(Number(stats.dayCount ?? 0)) },
+      { label: t('usage.diagnoseRange'), value: range },
+      { label: t('usage.diagnoseCalls'), value: num(Number(stats.calls ?? 0)) },
+      { label: t('usage.diagnoseTokens'), value: num(Number(stats.totalTokens ?? 0)) },
+      { label: t('usage.diagnoseCursor'), value: num(Number(stats.cursorSessions ?? 0)) },
+      { label: t('usage.diagnoseReplay'), value: replayWindow },
+      { label: t('usage.diagnoseEnabled'), value: data.enabled === true ? t('usage.switchOn') : t('usage.switchOff') },
+      { label: t('usage.diagnoseCapable'), value: source.capable === true ? t('usage.diagnoseCapableYes') : t('usage.diagnoseCapableNo') },
+      { label: t('usage.diagnoseHistory'), value: source.historyReplay === true ? t('usage.switchOn') : t('usage.switchOff') },
+      { label: t('usage.diagnoseLive'), value: data.liveCapture === true ? t('usage.switchOn') : t('usage.switchOff') },
+      { label: t('usage.diagnoseSourceStatus'), value: hostText(source.status) || '—' },
+      { label: t('usage.kvReplay'), value: source.at ? dateTime(source.at) : t('usage.kvReplayNever') },
+      { label: t('usage.diagnoseRetention'), value: typeof data.retentionDays === 'number' ? t('usage.retentionValue', { days: num(data.retentionDays) }) : '—' },
+    ]
+    if (lastError.length > 0) items.push({ label: t('usage.diagnoseLastError'), value: lastError })
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: '6px' } },
+        h(C.Badge, { tone: ok ? 'success' : 'warn' }, ok ? t('usage.diagnoseOk') : t('usage.diagnoseIssues', { count: String(issues.length) })),
+      ),
+      issues.length === 0
+        ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.diagnoseNoIssues'))
+        : h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+            issues.map((issue, index) => {
+              const code = String(issue?.code ?? '')
+              const labelKey = DIAGNOSE_ISSUE_KEYS[code]
+              const label = labelKey === undefined ? (hostText(code) || t('usage.diagnoseIssueGeneric')) : t(labelKey)
+              const detail = hostText(issue?.detail)
+              return h(
+                'div',
+                { key: `${code || 'issue'}-${index}`, className: 'acc-row', style: { gap: '6px', alignItems: 'baseline' } },
+                h(C.Badge, { tone: issue?.severity === 'info' ? 'info' : 'warn' }, issue?.severity === 'info' ? t('usage.diagnoseSeverityInfo') : t('usage.diagnoseSeverityWarn')),
+                h('span', { style: { fontSize: 12, color: TOKENS.text } }, label),
+                detail.length > 0 ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, detail) : null,
+              )
+            }),
+          ),
+      h(C.KeyValues, { items }),
+    )
+  }
+
+  /**
+   * Button-triggered ledger self-check. Nothing is requested until the user asks;
+   * the result stays cached for the current mount of Advanced.
+   * @param {{ t: Function, refreshToken?: number }} props
+   */
+  function DiagnosePanel(props) {
+    const t = props.t
+    const refreshToken = Number(props.refreshToken ?? 0)
+    const [nonce, setNonce] = useState(0)
+    const state = ACC.useAsync((context) => {
+      if (nonce === 0) return Promise.resolve(null)
+      return ACC.api('usage.diagnose', {}, context)
+    }, [nonce, refreshToken])
+    const running = state.status === 'loading' && nonce > 0
+    const run = () => setNonce((value) => value + 1)
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+        h('strong', { style: { fontSize: 13, color: TOKENS.text } }, t('usage.diagnoseTitle')),
+        h(
+          C.Btn,
+          { tone: 'ghost', icon: 'check', disabled: running, onClick: run },
+          running ? t('usage.diagnoseRunning') : nonce > 0 ? t('usage.diagnoseRerun') : t('usage.diagnoseRun'),
+        ),
+      ),
+      nonce === 0 ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.diagnoseHint')) : null,
+      running ? h(C.Loading, { label: t('usage.diagnoseLoading') }) : null,
+      state.status === 'error'
+        ? h(C.ErrorBox, { error: state.error, label: t('usage.diagnoseFailed'), onRetry: state.reload })
+        : null,
+      state.status === 'ready' && state.data !== null && state.data !== undefined && typeof state.data === 'object'
+        ? h(DiagnoseResult, { data: state.data, t })
+        : null,
+    )
+  }
+
+  /**
+   * Ledger rebuild controls. Both modes go through a blocking confirmation
+   * because rebuilding reads every session log and has side effects on the
+   * ledger; the result and any backend rejection stay visible in the panel.
+   * @param {{ t: Function, onDone?: Function }} props
+   */
+  function RecomputePanel(props) {
+    const t = props.t
+    const [pendingMode, setPendingMode] = useState(null)
+    const [running, setRunning] = useState(null)
+    const [result, setResult] = useState(null)
+    const [error, setError] = useState(null)
+    const busy = running !== null
+    const ask = (mode) => {
+      if (busy) return
+      setError(null)
+      setResult(null)
+      setPendingMode(mode)
+    }
+    const confirm = () => {
+      const mode = pendingMode
+      if (mode === null) return
+      setPendingMode(null)
+      setRunning(mode)
+      setError(null)
+      setResult(null)
+      ACC.api('usage.recompute', { mode })
+        .then((answer) => {
+          const value = answer !== null && typeof answer === 'object' ? answer : { ok: true, mode }
+          setResult(value)
+          if (typeof props.onDone === 'function') props.onDone(value)
+        })
+        .catch((reason) => setError(reason))
+        .finally(() => setRunning(null))
+    }
+    const close = () => {
+      if (!busy) setPendingMode(null)
+    }
+    const resultText = result === null
+      ? ''
+      : t('usage.recomputeDone', {
+          sessions: num(Number(result.sessions ?? 0)),
+          calls: num(Number(result.calls ?? 0)),
+          days: num(Number(result.days ?? 0)),
+        })
+    const failedSessions = result !== null ? Number(result.failed ?? 0) : 0
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('strong', { style: { fontSize: 13, color: TOKENS.text } }, t('usage.recomputeTitle')),
+      h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.recomputeHint')),
+      h(
+        'div',
+        { className: 'acc-row', style: { gap: '8px' } },
+        h(
+          C.Btn,
+          { tone: 'default', disabled: busy, onClick: () => ask('window'), title: t('usage.recomputeWindowHint') },
+          t('usage.recomputeWindow'),
+        ),
+        h(
+          C.Btn,
+          { tone: 'default', disabled: busy, onClick: () => ask('full'), title: t('usage.recomputeFullHint') },
+          t('usage.recomputeFull'),
+        ),
+      ),
+      running !== null ? h(C.Loading, { label: t('usage.recomputing') }) : null,
+      error !== null ? h(C.ErrorBox, { error, label: t('usage.recomputeFailed') }) : null,
+      result !== null
+        ? h(
+            C.Notice,
+            { tone: 'success' },
+            h(
+              'div',
+              { className: 'acc-row', style: { gap: '6px' } },
+              h('span', null, resultText),
+              failedSessions > 0
+                ? h('span', { className: 'acc-muted' }, t('usage.recomputeFailedSessions', { count: num(failedSessions) }))
+                : null,
+            ),
+          )
+        : null,
+      pendingMode !== null
+        ? h(
+            C.Modal,
+            {
+              title: t('usage.recomputeConfirmTitle'),
+              tone: 'warning',
+              onClose: close,
+              footer: h(
+                'div',
+                { className: 'acc-row', style: { justifyContent: 'flex-end' } },
+                h(C.Btn, { tone: 'ghost', onClick: close }, t('common.cancel')),
+                h(C.Btn, { tone: 'primary', onClick: confirm }, t('usage.recomputeConfirm')),
+              ),
+            },
+            h(
+              C.Notice,
+              { tone: 'warn' },
+              pendingMode === 'full' ? t('usage.recomputeConfirmFull') : t('usage.recomputeConfirmWindow'),
+            ),
+            h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.recomputeConfirmEffect')),
+          )
+        : null,
+    )
+  }
+
+  /**
+   * Read-only list of supported quota flavours from `quota.catalog`. Loaded when
+   * Advanced opens; each flavour is rendered with only safe (ASCII) host text.
+   * @param {{ t: Function }} props
+   */
+  function QuotaCatalog(props) {
+    const t = props.t
+    const state = ACC.useAsync((context) => ACC.api('quota.catalog', {}, context), [])
+    const data = state.status === 'ready' && state.data !== null && typeof state.data === 'object' ? state.data : null
+    const flavors = data !== null && Array.isArray(data.flavors) ? data.flavors : []
+    const unknownMethod = state.status === 'error' && (state.error?.code === 'not_found' || /未知方法|unknown method/i.test(String(state.error?.message ?? '')))
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+        h('strong', { style: { fontSize: 13, color: TOKENS.text } }, t('usage.quotaCatalogTitle')),
+        data !== null ? h(C.Badge, { tone: 'neutral' }, String(flavors.length)) : null,
+      ),
+      state.status === 'loading' ? h(C.Loading, { label: t('usage.quotaCatalogLoading') }) : null,
+      unknownMethod
+        ? h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.quotaCatalogUnavailable'))
+        : state.status === 'error'
+          ? h(C.ErrorBox, { error: state.error, label: t('usage.quotaCatalogFailed'), onRetry: state.reload })
+          : null,
+      data !== null && flavors.length === 0 ? h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.quotaCatalogEmpty')) : null,
+      flavors.length > 0
+        ? h(
+            'div',
+            { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0 16px' } },
+            flavors.map((item, index) => {
+              const flavorRaw = String(item?.flavor || '—')
+              const flavor = hostText(flavorRaw) || '—'
+              const labelText = hostText(item?.label)
+              const label = labelText.length > 0 && labelText !== flavor ? labelText : ''
+              const kind = item?.kind === 'balance'
+                ? t('usage.quotaKindBalance')
+                : item?.kind === 'windows'
+                  ? t('usage.quotaKindWindows')
+                  : hostText(item?.kind)
+              const files = Array.isArray(item?.loginFiles)
+                ? item.loginFiles.map((entry) => hostText(entry)).filter((entry) => entry.length > 0)
+                : []
+              const envs = Array.isArray(item?.envs)
+                ? item.envs.map((entry) => hostText(entry)).filter((entry) => entry.length > 0)
+                : []
+              const note = hostText(item?.note)
+              return h(
+                'div',
+                {
+                  key: flavorRaw,
+                  style: {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '1px',
+                    minWidth: 0,
+                    padding: '6px 0',
+                    borderTop: index === 0 ? undefined : `0.5px solid ${TOKENS.border}`,
+                  },
+                },
+                h(
+                  'div',
+                  { className: 'acc-row', style: { gap: '4px 6px' } },
+                  h('span', { className: 'acc-mono', style: { fontSize: 12, color: TOKENS.text } }, flavor),
+                  label.length > 0 ? h('span', { style: { fontSize: 12, color: TOKENS.weak } }, label) : null,
+                  kind.length > 0 ? h(C.Badge, { tone: 'neutral' }, kind) : null,
+                  item?.needsKey === true ? h(C.Badge, { tone: 'info' }, t('usage.quotaCatalogNeedsKey')) : null,
+                ),
+                files.length > 0 || envs.length > 0
+                  ? h(
+                      'div',
+                      { className: 'acc-row', style: { gap: '2px 8px' } },
+                      files.map((file) => h('span', { key: `file:${file}`, className: 'acc-mono', style: { fontSize: 11, color: TOKENS.faint } }, file)),
+                      envs.length > 0
+                        ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.quotaCatalogEnvs', { envs: envs.join(' / ') }))
+                        : null,
+                    )
+                  : null,
+                note.length > 0
+                  ? h('span', { style: { fontSize: 11, lineHeight: '16px', color: TOKENS.faint } }, note)
+                  : null,
+              )
+            }),
+          )
+        : null,
     )
   }
 
   /** Quota line when no usable source exists, plus OpenDesign sign-in when relevant. */
   function QuotaOffDetails(props) {
-    const { data, t, onRefreshQuota } = props
+    const { data, t, onRefreshQuota, showOff } = props
     const relevant = openDesignRelevantOf(data)
     const od = useOpenDesignSession({ t, onDone: onRefreshQuota, enabled: relevant })
     const detection = data !== null && data !== undefined && data.detection && typeof data.detection === 'object' ? data.detection : null
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: `0.5px solid ${TOKENS.border}` } },
-      h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.quotaOff')),
+      showOff === false ? null : h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.quotaOff')),
       detection !== null ? h(DetectionSummary, { detection, t }) : null,
       relevant && od.signedIn
         ? h(
@@ -1117,19 +1847,22 @@
     const usable = data !== null && data.available === true && providers.length > 0
     if (usable) return null
     if (quotaState.status === 'error') {
-      return h(
-        'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-        h('span', { style: { fontSize: 12, color: TOKENS.weak } }, t('usage.quotaOff')),
-        h(C.ErrorBox, { error: quotaState.error, label: t('usage.quotaFailed'), onRetry: onRefreshQuota }),
-      )
+      // The page-level notice already reports the failure; do not repeat it here
+      // or pair it with an "unconfigured" claim about stale data.
+      if (data === null) return null
+      return h(QuotaOffDetails, { data, t, onRefreshQuota, showOff: false })
     }
     return h(QuotaOffDetails, { data, t, onRefreshQuota })
   }
 
   /** Advanced body: log limit, scope, price caliber, consistency and replay detail. */
   function AdvancedBody(props) {
-    const { overview, t, quotaState, onRefreshQuota } = props
+    const { overview, t, quotaState, onRefreshQuota, onRecomputed } = props
+    const [refreshToken, setRefreshToken] = useState(0)
+    const onRecomputeDone = useCallback(() => {
+      setRefreshToken((value) => value + 1)
+      if (typeof onRecomputed === 'function') onRecomputed()
+    }, [onRecomputed])
     const source = overview.source && typeof overview.source === 'object' ? overview.source : {}
     const calibration = overview.calibration && typeof overview.calibration === 'object' ? overview.calibration : {}
     const prices = overview.prices && typeof overview.prices === 'object' ? overview.prices : {}
@@ -1161,7 +1894,17 @@
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-      h(LimitsEditor, { t }),
+      h(LimitsEditor, { t, refreshToken }),
+      h(
+        'div',
+        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h(DiagnosePanel, { t, refreshToken }),
+      ),
+      h(
+        'div',
+        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h(QuotaCatalog, { t }),
+      ),
       h(C.KeyValues, { items }),
       partialVisible
         ? h(
@@ -1173,17 +1916,29 @@
           )
         : null,
       h(QuotaOffNote, { quotaState, t, onRefreshQuota }),
+      h(
+        'div',
+        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h(RecomputePanel, { t, onDone: onRecomputeDone }),
+      ),
     )
   }
 
   function AdvancedSection(props) {
-    const { overview, t, quotaState, onRefreshQuota } = props
+    const { overview, t, quotaState, onRefreshQuota, onRecomputed } = props
     const [open, setOpen] = useState(false)
     return h(C.Disclosure, {
       open,
       label: t('usage.advancedTitle'),
+      hint: t('usage.advancedHint'),
       onToggle: () => setOpen((value) => !value),
-      children: h(AdvancedBody, { overview, t, quotaState, onRefreshQuota }),
+      children: h(AdvancedBody, {
+        overview,
+        t,
+        quotaState,
+        onRefreshQuota,
+        onRecomputed,
+      }),
     })
   }
 
@@ -1284,13 +2039,23 @@
       }
       if (generatedAtRef.current === overviewStamp) return
       generatedAtRef.current = overviewStamp
+      // While the ledger replay is pending the page refreshes the overview every
+      // 2 seconds; bumping the tables on each poll would abort and restart every
+      // open table request before it could finish. Wait until replay settles,
+      // then refresh them once with the fresh stamp.
+      if (data !== null && data.pending === true) return
       setTablesNonce((value) => value + 1)
-    }, [overviewStamp])
+    }, [overviewStamp, data === null ? false : data.pending === true])
 
     const refreshQuota = useCallback(() => {
       quotaForceRef.current = true
       setQuotaNonce((value) => value + 1)
     }, [])
+
+    const refreshAll = useCallback(() => {
+      state.reload(true)
+      refreshQuota()
+    }, [state.reload, refreshQuota])
 
     // Auto-refresh only while collection is enabled: a disabled ledger has
     // nothing new to show. While the first replay runs the page polls faster so
@@ -1328,6 +2093,7 @@
     const dates = [...new Set([...availableDays, today, typeof day.date === 'string' ? day.date : ''].filter((key) => typeof key === 'string' && key.length === 10))].sort()
     const selected = date.length > 0 && dates.includes(date) ? date : today
     const updatedAt = overview.updatedAt ? dateTime(overview.updatedAt) : t('usage.never')
+    const updatedClock = clockTime(overview.updatedAt || overview.generatedAt)
     const hasDayData = day.hasData === true
     const pending = overview.pending === true
     const partial = overview.partial && typeof overview.partial === 'object' ? overview.partial : {}
@@ -1344,6 +2110,9 @@
     const quotaUsable = quotas !== null && quotas.available === true && Array.isArray(quotas.providers) && quotas.providers.length > 0
     const quotaRefreshing = quotaState.status === 'loading' && quotas !== null
     const quotaError = quotaState.status === 'error' ? quotaState.error : null
+    const quotaErrorVisible = quotaState.status === 'error' && !quotaUsable
+    const quotaErrorText = quotaErrorVisible ? hostText(quotaError?.message ?? quotaError ?? '') : ''
+    const refreshingAll = state.refreshing === true || quotaRefreshing
 
     const toggle = async () => {
       setSwitching(true)
@@ -1402,9 +2171,6 @@
     const pricesKnown = overview.prices !== undefined && overview.prices !== null && typeof overview.prices === 'object'
     const pricesConfigured = Number(overview.prices?.counts?.configured ?? 0) + Number(overview.prices?.counts?.table ?? 0)
     const footParts = []
-    if (overview.peak && typeof overview.peak === 'object') {
-      footParts.push(overview.peak.state === 'peak' ? t('usage.peakOn') : t('usage.peakOff'))
-    }
     if (pricesKnown) footParts.push(priceSourceLabel(overview.prices, t, pricesConfigured))
     if (Number.isFinite(unpricedCount) && unpricedCount > 0) {
       footParts.push(t('usage.unpricedCountNote', { count: num(unpricedCount) }))
@@ -1413,11 +2179,36 @@
 
     const bucketCell = (label, value, title) =>
       h(
-        'span',
-        { title, style: { fontSize: 12, color: TOKENS.weak, whiteSpace: 'nowrap' } },
-        label,
+        'div',
+        {
+          title,
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1px',
+            minWidth: 0,
+            padding: '6px 8px',
+            border: `0.5px solid ${TOKENS.border}`,
+            borderRadius: '6px',
+          },
+        },
+        h('span', { style: { fontSize: 11, lineHeight: '16px', color: TOKENS.weak } }, label),
         ' ',
-        h('strong', { style: { color: hasDayData && pending !== true ? TOKENS.text : TOKENS.faint, fontWeight: 500 } }, value),
+        h(
+          'strong',
+          {
+            style: {
+              fontSize: 13,
+              lineHeight: '18px',
+              color: hasDayData && pending !== true ? TOKENS.text : TOKENS.faint,
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            },
+          },
+          value,
+        ),
       )
 
     return pageRoot([
@@ -1430,20 +2221,27 @@
         h(DatePicker, { dates: dates.length > 0 ? dates : [today], today, selected, onPick: (key) => setDate(key === today ? '' : key), t }),
         h(
           'div',
-          { className: 'acc-row', style: { gap: '10px' } },
+          { className: 'acc-row', style: { gap: '8px', justifyContent: 'flex-end' } },
           h('span', { title: t('usage.switchHint'), style: { fontSize: 12, color: TOKENS.weak } }, t('usage.switch')),
           h(Switch, { enabled, busy: switching, onToggle: toggle, t }),
+          updatedClock.length > 0
+            ? h(
+                'span',
+                { style: { fontSize: 11, color: TOKENS.faint, whiteSpace: 'nowrap' } },
+                t('usage.updatedAt', { time: updatedClock }),
+              )
+            : null,
           h(
             C.Btn,
             {
               tone: 'ghost',
               icon: 'retry',
-              onClick: refreshOverview,
-              disabled: state.refreshing === true || switching,
+              onClick: refreshAll,
+              disabled: refreshingAll || switching,
               title: t('usage.updatedAt', { time: updatedAt }),
               ariaLabel: t('usage.refreshUsage'),
             },
-            state.refreshing === true ? t('usage.refreshing') : t('usage.refresh'),
+            refreshingAll ? t('usage.refreshing') : t('usage.refresh'),
           ),
         ),
       ),
@@ -1460,6 +2258,28 @@
           )
         : null,
       toggleError !== null ? h(C.ErrorBox, { error: toggleError, label: t('usage.toggleFailed'), onRetry: toggle }) : null,
+      quotaErrorVisible
+        ? h(
+            C.Notice,
+            { tone: 'warn' },
+            h(
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 10px' } },
+              h(
+                'span',
+                null,
+                h('strong', null, t('usage.quotaFailed')),
+                ' ',
+                h('span', { className: 'acc-muted' }, quotaErrorText.length > 0 ? quotaErrorText : t('usage.quotaFailedNoSources')),
+              ),
+              h(
+                C.Btn,
+                { tone: 'ghost', icon: 'retry', disabled: quotaRefreshing, onClick: refreshQuota, ariaLabel: t('usage.quotaRefresh'), title: t('usage.quotaRefresh') },
+                quotaRefreshing ? t('usage.quotaRefreshing') : t('usage.quotaRefresh'),
+              ),
+            ),
+          )
+        : null,
       h(
         C.Card,
         {
@@ -1467,10 +2287,20 @@
           subtitle: hasDayData
             ? undefined
             : `${t('usage.dayNoData', { date: selected || t('usage.today') })} · ${t('usage.dayNoDataHint')}`,
+          actions: overview.peak && typeof overview.peak === 'object'
+            ? h(
+                C.Badge,
+                {
+                  tone: overview.peak.state === 'peak' ? 'warn' : 'success',
+                  title: peakLabel(overview.peak, t),
+                },
+                overview.peak.state === 'peak' ? t('usage.peakOn') : t('usage.peakOff'),
+              )
+            : undefined,
         },
         h(
           'div',
-          { className: 'acc-row', style: { alignItems: 'flex-start', gap: '12px 24px' } },
+          { className: 'acc-grid-fit', style: { alignItems: 'start' } },
           h(Metric, {
             label: t('usage.statCost'),
             value: costText,
@@ -1489,7 +2319,7 @@
         ),
         h(
           'div',
-          { className: 'acc-row', style: { gap: '6px 16px' } },
+          { className: 'acc-grid-fit', style: { gap: '6px' } },
           bucketCell(t('usage.statInput'), cellValue(totals.uncachedInputTokens), t('usage.statInputTitle')),
           bucketCell(t('usage.statCacheRead'), cellValue(totals.cacheReadTokens)),
           bucketCell(t('usage.statCacheWrite'), cellValue(totals.cacheWriteTokens)),
@@ -1499,7 +2329,6 @@
           ? h(
               'p',
               {
-                title: peakLabel(overview.peak, t),
                 style: { margin: 0, fontSize: 11, lineHeight: '16px', color: TOKENS.weak },
               },
               footParts.join(' · '),
@@ -1509,9 +2338,31 @@
       quotaUsable
         ? h(QuotaCard, { data: quotas, t, onRefresh: refreshQuota, refreshing: quotaRefreshing, error: quotaError })
         : null,
-      h(TrendModelsSection, { trend, tz, t, nonce: tablesNonce }),
-      h(RecordsSection, { t, nonce: tablesNonce }),
-      h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota }),
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0,
+            padding: '2px 12px',
+            border: `0.5px solid ${TOKENS.border}`,
+            borderRadius: 'var(--acc-radius)',
+            background: 'var(--acc-card)',
+          },
+        },
+        h('div', { style: { padding: '10px 0' } }, h(TrendModelsSection, { trend, tz, t, nonce: tablesNonce })),
+        h(
+          'div',
+          { style: { padding: '10px 0', borderTop: `0.5px solid ${TOKENS.border}` } },
+          h(RecordsSection, { t, nonce: tablesNonce }),
+        ),
+        h(
+          'div',
+          { style: { padding: '10px 0', borderTop: `0.5px solid ${TOKENS.border}` } },
+          h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota, onRecomputed: refreshOverview }),
+        ),
+      ),
     ])
   }
 

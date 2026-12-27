@@ -91,6 +91,9 @@ const REQUIRED = [
   'src/client/kernel.js',
   'src/client/app.js',
   'src/client/i18n/common.js',
+  'src/client/pages/more.js',
+  'src/client/i18n/more.js',
+  'src/client/i18n/templates.js',
 ]
 // The host entry declares its own VERSION literal; a release that bumps one and
 // not the other would report a wrong version in /health.
@@ -105,22 +108,23 @@ for (const relative of REQUIRED) {
 }
 
 const MODULES = [
-  // Modules with a client page: host module + page + i18n + test must exist.
+  // Host module + the client page / i18n / test that surface it. Several host
+  // modules share one compact page ("more" hub or diagnostics/usage), which is
+  // intentional: one home per user-facing capability, not one page per module.
   ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
   ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
   ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
   ['overview', 'lib/modules/h-overview.js', 'src/client/pages/overview.js', 'src/client/i18n/overview.js', 'tests/overview.test.mjs'],
-  // Backend-only modules: the API stays, the client page was removed from the UI.
-  ['tools', 'lib/modules/b-tools.js', null, null, 'tests/tools.test.mjs'],
-  ['sessions', 'lib/modules/c-sessions.js', null, null, 'tests/sessions.test.mjs'],
-  ['meta', 'lib/modules/e-meta.js', null, null, 'tests/meta.test.mjs'],
-  ['templates', 'lib/modules/g-templates.js', null, null, 'tests/templates.test.mjs'],
-  ['instruction', 'lib/modules/j-instruction.js', null, null, 'tests/instruction.test.mjs'],
-  ['workspace', 'lib/modules/k-workspace.js', null, null, 'tests/workspace.test.mjs'],
-  ['health', 'lib/modules/l-health.js', null, null, 'tests/health-check.test.mjs'],
-  ['remote', 'lib/modules/n-remote.js', null, null, 'tests/remote.test.mjs'],
-  ['temperature', 'lib/modules/o-temperature.js', null, null, 'tests/temperature.test.mjs'],
+  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/tools.test.mjs'],
+  ['sessions', 'lib/modules/c-sessions.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/sessions.test.mjs'],
+  ['meta', 'lib/modules/e-meta.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/meta.test.mjs'],
+  ['templates', 'lib/modules/g-templates.js', 'src/client/pages/agents.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
+  ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/instruction.test.mjs'],
+  ['workspace', 'lib/modules/k-workspace.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/workspace.test.mjs'],
+  ['health', 'lib/modules/l-health.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/health-check.test.mjs'],
+  ['remote', 'lib/modules/n-remote.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/remote.test.mjs'],
+  ['temperature', 'lib/modules/o-temperature.js', 'src/client/app.js', 'src/client/i18n/common.js', 'tests/temperature.test.mjs'],
 ]
 
 const present = []
@@ -293,9 +297,13 @@ async function checkDesignRules() {
   const dir = path.join(ROOT, 'src', 'client', 'pages')
   const files = (await readdir(dir)).filter((name) => name.endsWith('.js'))
   const ALLOWED_SIZES = new Set([10, 11, 12, 13, 14, 15, 18, 20])
-  const sources = [await readFile(path.join(ROOT, 'src', 'client', 'app.js'), 'utf8')]
+  const sources = [
+    await readFile(path.join(ROOT, 'src', 'client', 'app.js'), 'utf8'),
+    await readFile(path.join(ROOT, 'src', 'client', 'kernel.js'), 'utf8'),
+  ]
   for (const name of files) sources.push(await readFile(path.join(dir, name), 'utf8'))
-  for (const [text, label] of sources.map((text, index) => [text, index === 0 ? 'src/client/app.js' : `src/client/pages/${files[index - 1]}`])) {
+  const labels = ['src/client/app.js', 'src/client/kernel.js', ...files.map((name) => `src/client/pages/${name}`)]
+  for (const [text, label] of sources.map((text, index) => [text, labels[index]])) {
     for (const match of text.matchAll(/font-?weight:\s*['"]?(\d{3})/gi)) {
       if (Number(match[1]) > 500) problems.push(`${label}: font-weight ${match[1]} exceeds the 500 ceiling`)
     }

@@ -13,7 +13,6 @@ const ACC = {
   version: typeof ACC_VERSION === 'string' ? ACC_VERSION : '0.0.0',
   /** transport prefixes (document-relative, subpath-safe) */
   apiPath: '__agent-control-center/api',
-  healthPath: '__agent-control-center/health',
   packPath: '__agent-control-center/pack',
   pages: [],
   i18n: { zh: Object.create(null), en: Object.create(null) },
@@ -158,20 +157,11 @@ ACC.api = async function api(method, params, options) {
   })
 }
 
-/** @param {{ signal?: AbortSignal }} [options] @returns {Promise<object>} */
-ACC.health = async function health(options) {
-  const url = new URL(ACC.healthPath, document.baseURI)
-  const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: options && options.signal })
-  const payload = await response.json()
-  if (!payload || payload.ok !== true) throw new ACC.ApiError('protocol', ACC.t('common.protocolError').replace('{status}', String(response.status)), { status: response.status })
-  return payload.value
-}
-
 /* -------------------------------------------------------------------------- */
 /* React helpers                                                              */
 /* -------------------------------------------------------------------------- */
 
-const { useState, useEffect, useMemo, useRef, useCallback } = React
+const { useState, useEffect, useRef, useCallback } = React
 
 /**
  * Run one async loader on mount / whenever `deps` change; exposes
@@ -518,7 +508,12 @@ C.Loading = function Loading(props) {
 C.ErrorBox = function ErrorBox(props) {
   const error = props.error || {}
   const code = String(error.code || error.name || 'error')
-  const message = String(error.message || error)
+  const rawMessage = String(error.message || error)
+  const rawHint = error.hint ? String(error.hint) : ''
+  const english = ACC.l10n !== undefined && ACC.l10n.lang() === 'en'
+  const hiddenMessage = english && ACC.l10n.hasCjk(rawMessage)
+  const hiddenHint = english && rawHint.length > 0 && ACC.l10n.hasCjk(rawHint)
+  const message = hiddenMessage ? ACC.t('common.hostErrorHidden') : rawMessage
   return h(
     'div',
     { className: 'acc-state acc-state-error', role: 'alert' },
@@ -526,7 +521,10 @@ C.ErrorBox = function ErrorBox(props) {
     h('div', { className: 'acc-state-title' }, props.label || ACC.t('common.loadFailed')),
     h('div', { className: 'acc-state-code', title: code }, code),
     h('div', { className: 'acc-state-message' }, message),
-    error.hint ? h('div', { className: 'acc-state-hint' }, String(error.hint)) : null,
+    hiddenMessage || hiddenHint
+      ? ACC.l10n.raw(ACC.t('common.rawHostText'), [hiddenMessage ? rawMessage : '', hiddenHint ? rawHint : ''].filter((part) => part.length > 0).join('\n'))
+      : null,
+    rawHint.length > 0 && !hiddenHint ? h('div', { className: 'acc-state-hint' }, rawHint) : null,
     props.onRetry
       ? h(
           'div',
@@ -539,7 +537,18 @@ C.ErrorBox = function ErrorBox(props) {
 
 /** @param {{ tone?: 'info' | 'warn' | 'danger' | 'success', children?: unknown }} props */
 C.Notice = function Notice(props) {
-  return h('div', { className: `acc-notice acc-notice-${props.tone || 'info'}` }, props.children)
+  const tone = props.tone || 'info'
+  // Dynamic feedback should be announced without stealing focus; danger reads
+  // as an alert, everything else as a polite status.
+  return h(
+    'div',
+    {
+      className: `acc-notice acc-notice-${tone}`,
+      role: tone === 'danger' ? 'alert' : 'status',
+      'aria-live': tone === 'danger' ? 'assertive' : 'polite',
+    },
+    props.children,
+  )
 }
 
 /**
@@ -748,15 +757,6 @@ C.Code = function Code(props) {
   return h('pre', { className: 'acc-code' }, props.text)
 }
 
-/**
- * Shown when a list response was truncated by the host.
- * @param {{ truncated?: boolean, total?: number, shown?: number, label?: unknown }} props
- */
-C.Truncated = function Truncated(props) {
-  if (props.truncated !== true) return null
-  return h('div', { className: 'acc-notice acc-notice-info' }, props.label)
-}
-
 /* -------------------------------------------------------------------------- */
 /* Formatting                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -884,7 +884,6 @@ ACC.annotateTruncation = function annotateTruncation(container) {
 }
 
 ACC.components = C
-ACC.icons = ACC_ICONS
 /* --------------------------------------------------------------------------
  * Shared page-side formatting attached to the kernel object.
  *
@@ -928,13 +927,6 @@ ACC.l10n = (function createL10n() {
   function lookup(key) {
     const dictionary = ACC.i18n && ACC.i18n[lang()]
     return dictionary && typeof dictionary[key] === 'string' ? dictionary[key] : undefined
-  }
-
-  /** Dictionary value for the current language, or `fallback`. */
-  function map(key, fallback) {
-    const value = lookup(key)
-    if (value !== undefined) return value
-    return fallback === undefined || fallback === null ? '' : String(fallback)
   }
 
   /**
@@ -1036,7 +1028,7 @@ ACC.l10n = (function createL10n() {
             lineHeight: '16px',
             border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
             borderRadius: '6px',
-            color: 'var(--dsw-alias-label-secondary, #61666b)',
+            color: 'var(--acc-fg-weak)',
           },
           lang: 'zh',
         },
@@ -1045,11 +1037,10 @@ ACC.l10n = (function createL10n() {
     )
   }
 
-  return { lang, locale, hasCjk, map, host, hostOr, relTime, dateTime, bytes, raw: rawBlock }
+  return { lang, locale, hasCjk, host, hostOr, relTime, dateTime, bytes, raw: rawBlock }
 })();
 
 ACC.useState = useState
 ACC.useEffect = useEffect
-ACC.useMemo = useMemo
 ACC.useRef = useRef
 ACC.useCallback = useCallback

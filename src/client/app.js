@@ -28,7 +28,6 @@ body, .acc-root {
    * the mix darkens, on dark surfaces it lightens. The raw semantic colours
    * below are for borders, icons and fills only. */
   --acc-fg-faint: color-mix(in srgb, var(--dsw-alias-label-tertiary, #81858c) 82%, var(--dsw-alias-label-primary, #0f1115));
-  --acc-fg-caption: var(--dsw-alias-label-caption, #adb2b8);
   --acc-card: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, #fff));
   --acc-card-stroke: var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(0, 0, 0, .1)));
   --acc-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, .06));
@@ -69,7 +68,7 @@ body, .acc-root {
      outrank every deliberate title in the page. */
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
   /* The host settings panel already scrolls and pads its content column;
    * only vertical rhythm belongs here (no height/overflow takeover). */
@@ -101,33 +100,34 @@ body, .acc-root {
 .acc-eyebrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-title { margin: 0; color: var(--acc-fg); font: 500 20px/28px var(--acc-font); letter-spacing: -.01em; }
 .acc-subtitle { margin: 4px 0 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); max-width: 60ch; }
-.acc-version { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: .5px solid var(--acc-card-stroke); border-radius: 999px; background: var(--acc-card); color: var(--acc-fg-faint); font: 500 11px/1 var(--acc-font); letter-spacing: .02em; }
-.acc-header .acc-btn-ghost { height: 24px; padding: 0 8px; font-size: 12px; color: var(--acc-fg-weak); }
+.acc-header .acc-btn-ghost { height: 28px; padding: 0 8px; font-size: 12px; color: var(--acc-fg-weak); }
 .acc-header .acc-btn-ghost .acc-icon { width: 14px; height: 14px; }
 
 /* ---- single-row page navigation ---------------------------------------- */
-.acc-console { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.acc-console { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .acc-nav-simple { align-self: flex-start; max-width: 100%; }
 
 /* ---- content ------------------------------------------------------------ */
-.acc-content { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.acc-content-inner { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.acc-content { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.acc-content-inner { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 /* ---- cards -------------------------------------------------------------- */
 .acc-card { display: flex; flex-direction: column; min-width: 0; border: .5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
-.acc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: .5px solid var(--acc-card-stroke); }
+.acc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 10px 14px; border-bottom: .5px solid var(--acc-card-stroke); }
 .acc-card-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 280px; min-width: 0; }
 .acc-card-title { margin: 0; color: var(--acc-fg); font: 500 14px/22px var(--acc-font); letter-spacing: -.005em; }
 .acc-card-subtitle { margin: 0; color: var(--acc-fg-weak); font: var(--dsw-font-xxs-12, 12px/18px var(--acc-font)); }
-.acc-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; margin-inline-start: auto; }
-.acc-card-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
+.acc-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 1 auto; margin-inline-start: auto; }
+.acc-card-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
 /* Collapsible block: the header is a real button so the state is announced. */
 .acc-disclosure { display: flex; flex-direction: column; gap: 8px; }
 .acc-disclosure-head {
-  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
-  border: 0; background: transparent; color: var(--acc-fg); font: inherit;
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 2px;
+  border: 0; border-radius: var(--acc-radius-sm); background: transparent; color: var(--acc-fg); font: inherit;
   text-align: left; cursor: pointer;
 }
+.acc-disclosure-head:hover { background: var(--acc-hover); }
+.acc-disclosure-head strong { font-weight: 500; }
 .acc-disclosure-head:focus-visible { outline-width: var(--dsw-focus-ring-width, 2px); outline-style: solid; outline-color: var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: 3px; border-radius: var(--acc-radius); }
 .acc-disclosure-caret { flex: none; color: var(--acc-fg-weak); font-size: 11px; line-height: 1; }
 .acc-disclosure-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -141,7 +141,7 @@ body, .acc-root {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 28px;
+  height: 30px;
   min-width: 0;
   padding: 0 10px;
   border: 1px solid var(--acc-border);
@@ -295,7 +295,6 @@ body, .acc-root {
 /* Table cells inherit the .acc-table td default alignment, so the helpers
  * are re-stated at cell specificity. */
 .acc-align-right, .acc-table th.acc-align-right, .acc-table td.acc-align-right { text-align: right; font-variant-numeric: tabular-nums; }
-.acc-align-center, .acc-table th.acc-align-center, .acc-table td.acc-align-center { text-align: center; }
 .acc-cell-text { display: inline; }
 .acc-cell-text.is-long { display: inline-block; max-width: min(34ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .acc-cell-text.is-clip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -328,21 +327,23 @@ body, .acc-root {
 
 /* ---- statistics --------------------------------------------------------- */
 .acc-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; min-width: 0; }
-.acc-stat-grid.is-dense { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-.acc-stat { align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color var(--acc-fast) var(--acc-ease), background-color var(--acc-fast) var(--acc-ease); }
-.acc-stat:hover { border-color: color-mix(in srgb, var(--acc-accent) 42%, transparent); background: color-mix(in srgb, var(--acc-accent) 4%, transparent); }
-.acc-stat:active { background: var(--acc-hover); }
+.acc-stat-grid.is-compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr)); }
 .acc-stat-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); letter-spacing: .01em; }
 .acc-stat-value { color: var(--acc-fg); font: 500 20px/28px var(--acc-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.acc-stat-reason { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--acc-danger-text); font: 11px/16px var(--acc-font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.acc-stat-unavailable .acc-stat-value { color: var(--acc-fg-faint); font-size: 14px; font-weight: 500; line-height: 22px; }
 
 /* ---- tabs --------------------------------------------------------------- */
 .acc-tabs { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px; overflow-x: auto; border: .5px solid var(--acc-border); border-radius: var(--acc-radius-sm); background: var(--acc-hover); }
-.acc-tab { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); white-space: nowrap; cursor: pointer; transition: background-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease); }
+.acc-tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); white-space: nowrap; cursor: pointer; transition: background-color var(--acc-fast) var(--acc-ease), color var(--acc-fast) var(--acc-ease); }
 .acc-tab:hover { color: var(--acc-fg); background: color-mix(in srgb, var(--acc-card) 65%, transparent); }
 .acc-tab.is-active, .acc-tab[aria-selected="true"], .acc-tab[aria-pressed="true"] { background: var(--acc-card); box-shadow: 0 0 0 .5px var(--acc-card-stroke); color: var(--acc-fg); }
 .acc-tab:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Secondary filter row inside a page (More categories): same tokens but a
+ * quieter underline treatment so it never reads as a second primary nav. */
+.acc-subtabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: 100%; max-width: 100%; padding: 0; border: 0; border-bottom: .5px solid var(--acc-border); border-radius: 0; background: transparent; overflow: visible; }
+.acc-subtabs .acc-tab { height: 30px; padding: 0 10px; border-radius: var(--acc-radius-sm) var(--acc-radius-sm) 0 0; background: transparent; box-shadow: none; }
+.acc-subtabs .acc-tab:hover { background: var(--acc-hover); }
+.acc-subtabs .acc-tab.is-active, .acc-subtabs .acc-tab[aria-selected="true"] { background: transparent; box-shadow: none; color: var(--acc-fg); border-bottom: 2px solid var(--acc-accent-text); margin-bottom: -1px; border-radius: 0; }
 
 /* ---- selectable list ---------------------------------------------------- */
 .acc-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -365,10 +366,6 @@ body, .acc-root {
 }
 .acc-list-item:hover { background: var(--acc-hover); }
 .acc-list-item:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: -2px; }
-.acc-list-item.is-selected, .acc-list-item[aria-selected="true"], .acc-list-item[data-selected="true"] {
-  border-color: var(--acc-selected);
-  background: color-mix(in srgb, var(--acc-accent) 8%, transparent);
-}
 
 /* ---- proportion bar ----------------------------------------------------- */
 .acc-bar { display: flex; align-items: stretch; width: 100%; height: 6px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--acc-fg) 8%, transparent); }
@@ -376,13 +373,12 @@ body, .acc-root {
 .acc-bar-fill.is-warn { background: var(--acc-warn); }
 .acc-bar-fill.is-danger { background: var(--acc-danger); }
 .acc-bar-fill.is-success { background: var(--acc-success); }
-.acc-bar-fill.is-muted { background: var(--acc-fg-caption); }
 
 /* ---- form fields -------------------------------------------------------- */
 .acc-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .acc-label { color: var(--acc-fg-weak); font: 500 12px/18px var(--acc-font); }
 .acc-select, .acc-input, .acc-textarea {
-  min-height: 32px;
+  min-height: 30px;
   min-width: 0;
   padding: 5px 8px;
   border: 1px solid var(--acc-border);
@@ -396,7 +392,7 @@ body, .acc-root {
 .acc-select:focus-visible, .acc-input:focus-visible, .acc-textarea:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--acc-accent)); outline-offset: 0; border-color: var(--acc-border-strong); }
 .acc-select:disabled, .acc-input:disabled, .acc-textarea:disabled { opacity: .5; cursor: not-allowed; }
 .acc-select[aria-invalid="true"], .acc-input[aria-invalid="true"], .acc-textarea[aria-invalid="true"] { border-color: var(--acc-danger); }
-.acc-input { height: 32px; }
+.acc-input { height: 30px; }
 .acc-textarea { min-height: 96px; padding: 8px; resize: vertical; font-family: var(--acc-mono); font-size: 12px; line-height: 18px; }
 .acc-input::placeholder, .acc-textarea::placeholder { color: var(--acc-fg-faint); }
 .acc-select option { background: var(--acc-card); color: var(--acc-fg); }
@@ -410,7 +406,13 @@ body, .acc-root {
 .acc-muted { color: var(--acc-fg-weak); }
 .acc-mono { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-family: var(--acc-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .acc-grow { flex: 1 1 auto; min-width: 0; }
-.acc-hidden { display: none; }
+
+/* ---- sidebar daily usage chip ------------------------------------------ */
+.acc-daily-chip { display: flex; align-items: center; min-width: 0; font-variant-numeric: tabular-nums; color: var(--acc-fg-weak); }
+.acc-daily-chip.is-wide { gap: 6px; height: 28px; max-width: 100%; padding: 0 10px; overflow: hidden; font-size: 11px; }
+.acc-daily-chip.is-narrow { justify-content: center; width: 100%; padding: 0; font-size: 10px; letter-spacing: -.2px; }
+.acc-daily-chip .acc-daily-chip-main { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
 /* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
@@ -420,7 +422,7 @@ body, .acc-root {
   align-items: center;
   gap: 6px 12px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: .5px solid var(--acc-card-stroke);
   border-radius: var(--acc-radius-sm);
   background: var(--acc-card);
@@ -445,8 +447,7 @@ body, .acc-root {
 @keyframes acc-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes acc-rise-in { from { opacity: 0; transform: translateY(6px) scale(.99); } to { opacity: 1; transform: none; } }
 
-/* ---- responsive backstops (the layout attribute is measured in JS; these
- *      keep the section usable if a host build never fires a resize) ------ */
+/* ---- responsive backstops (real media queries; no JS layout measurement) - */
 @media (max-width: 720px) {
   .acc-title { font-size: 18px; line-height: 26px; }
   .acc-state { padding: 32px 16px; }
@@ -454,8 +455,15 @@ body, .acc-root {
 }
 /* Narrow: the head stacks and its actions become a full-width row, so long
  * action sets do not squeeze the title into three lines. */
-[data-acc-layout="narrow"] .acc-card-heading { flex-basis: 100%; }
-[data-acc-layout="narrow"] .acc-card-actions { width: 100%; justify-content: flex-start; margin-inline-start: 0; }
+@media (max-width: 560px) {
+  .acc-card-heading { flex-basis: 100%; }
+  .acc-card-actions { width: 100%; justify-content: flex-start; margin-inline-start: 0; }
+  .acc-btn, .acc-select, .acc-input { min-height: 32px; }
+  .acc-btn { height: 32px; }
+  .acc-input { height: 32px; }
+  .acc-disclosure-head { padding: 6px 2px; }
+  .acc-tab, .acc-subtabs .acc-tab { height: 32px; }
+}
 @media (max-width: 520px) {
   .acc-stat-value { font-size: 18px; line-height: 26px; }
   .acc-kv-row { grid-template-columns: minmax(84px, 38%) minmax(0, 1fr); }
@@ -634,7 +642,9 @@ function DailyUsageChip(props) {
         ? 'usage.chipSourceConfig'
         : data.prices?.source === 'mixed'
           ? 'usage.chipSourceMixed'
-          : 'usage.chipSourceUnknown'
+          : data.prices?.source === 'none'
+            ? 'usage.chipSourceNone'
+            : 'usage.chipSourceUnknown'
   const source = t(sourceKey)
   const offPeakPercent = Math.round(Number(data.offPeakShare ?? 0) * 100)
   const classified = Math.round(Number(data.classifiedShare ?? 0) * 100)
@@ -664,11 +674,10 @@ function DailyUsageChip(props) {
     return h(
       'div',
       {
-        className: 'acc-daily-chip',
+        className: 'acc-daily-chip is-narrow',
         role: 'status',
         'aria-label': ariaLabel,
         title,
-        style: { display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 0, width: '100%', padding: 0, fontSize: '10px', letterSpacing: '-0.2px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, inherit)' },
       },
       h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, railText),
     )
@@ -681,18 +690,13 @@ function DailyUsageChip(props) {
   return h(
     'div',
     {
-      className: 'acc-daily-chip',
+      className: 'acc-daily-chip is-wide',
       role: 'status',
       'aria-label': ariaLabel,
       title,
-      style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', height: '28px', minWidth: 0, maxWidth: '100%', overflow: 'hidden', fontSize: '11px', color: 'var(--dsw-alias-label-secondary, inherit)' },
     },
-    h('span', { style: { flex: 'none', whiteSpace: 'nowrap' } }, t('usage.chipTokens', { tokens: compactTokens })),
-    h(
-      'strong',
-      { style: { flex: 'none', fontWeight: 500, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
-      displayText,
-    ),
+    h('span', { className: 'acc-daily-chip-main' }, t('usage.chipTokens', { tokens: compactTokens })),
+    h('strong', { className: 'acc-daily-chip-strong' }, displayText),
   )
 }
 
@@ -874,7 +878,7 @@ function ModelsTemperatureCard(props) {
           role: 'switch',
           'aria-checked': enabled,
           'aria-label': `${t('temp.switch')}: ${enabled ? t('temp.on') : t('temp.off')}`,
-          className: `acc-btn${enabled ? ' acc-btn-primary' : ' acc-btn-default'}`,
+          className: `acc-btn${enabled ? ' acc-btn-primary' : ''}`,
           disabled: saving,
           onClick: () => { setEnabled(!enabled); markChanged() },
         },
@@ -936,8 +940,9 @@ function ModelsTemperatureCard(props) {
     parsed === null
       ? h('p', { id: 'acc-temperature-invalid', role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('temp.invalid'))
       : null,
+    h('p', { style: { width: '100%', margin: 0, fontSize: '11px', lineHeight: '16px', color: 'var(--acc-fg-weak)' } }, t('temp.warning')),
     saveError
-      ? h(C.Notice, { tone: 'danger' }, `${t('temp.saveFailed')}: ${saveError.code || 'error'} · ${saveError.message || saveError}`)
+      ? h(C.Notice, { tone: 'danger' }, t('temp.saveFailed'))
       : null,
   )
 }

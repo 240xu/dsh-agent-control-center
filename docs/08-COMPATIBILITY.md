@@ -91,7 +91,7 @@
 
 优先级 1 与 2 都在本机可用；任一条成功即返回，`attempts[]` 记录每次探测的 `{source, path, version, error}`（供诊断页展示“为什么不认识这个版本”）。
 
-> **对现有模块的影响**：`f-diagnostics.js` 与 `h-overview.js` 先读 `DSH_INSTALL_DIR`，读取不到版本时已回退到共享的 `detectVersion()`（`profileContext`、内置 DSH 包清单、进程入口、模块解析），因此本机部署能显示真实版本；兼容层本身不读写宿主数据。
+> **对现有模块的影响**：`f-diagnostics.js` 与 `h-overview.js` 先读 `DSH_INSTALL_DIR`（安装根 `package.json`，再尝试其内置 `node_modules/@deepseek-ai/dsh/package.json`）；读不到可用版本时回退到共享的 `detectVersion()`，按 `profileContext`（`installAnchor`）→ 进程入口（`argv[1]` 及内置 DSH 清单）→ `DSH_INSTALL_DIR` → 模块解析（`@deepseek-ai/dsh/package.json`、`@deepseek-ai/dsh-app-boot/package.json`）依次尝试。因此本机部署在未设置 `DSH_INSTALL_DIR` 或安装目录清单缺版本时仍能显示真实版本；兼容层本身不读写宿主数据。
 
 ---
 
@@ -163,7 +163,7 @@
 1. **服务级**：`caps.js` 的 `get()` 返回 `{present:false}`（并记 `capability missing` 日志）；兼容层立刻把相关模块置 `blocked`/`degraded`，`reasons` 出现 `modules-blocked`/`modules-degraded`。
 2. **方法级**：`present` 不变（至少还剩一个方法），但 `detail` 变成“缺少方法：…”。处理顺序：在 `caps.js` 的 `REQUIRED` 表删掉/替换该方法 → 更新本文件 §6 矩阵 → 补一条“服务缺方法”的测试 → 模块内把该方法调用全部加 `typeof === 'function'` 守卫并返回 `{unavailable:true, reason}`。
 3. **服务整体消失**：从 `CAPABILITY_NAMES` 移除（漂移守卫测试会提醒：`caps.js` 与 `CAPABILITY_NAMES` 必须同步），同时修 `MODULE_REQUIREMENTS`。
-4. 若删的是 `profileContext`：版本探测降级到 `argv` → `DSH_INSTALL_DIR`，都失败即 `version-unknown` → 只读。修法：补一条探测来源（`detectVersion` 的 `candidates` 列表）并加测试。
+4. 若删的是 `profileContext`：`detectVersion()` 自动降级到进程入口 → `DSH_INSTALL_DIR` → 模块解析，都失败即 `version-unknown` → 只读；总览/诊断自身先读 `DSH_INSTALL_DIR` 再回退 `detectVersion()`，因此安装根清单可用时不受影响。修法：补一条探测来源（`detectVersion` 的 `candidates` 列表）并加测试。
 
 ### 7.3 上游加了必填参数
 
@@ -188,18 +188,19 @@
 
 ## 8. 已知风险与未决项
 
-当前接线状态（`index.js`）：`createCompatibility` 已在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`；**写闸尚未接线**——`dispatch` 仍直接 `registry.dispatch(...)`，因此 `readOnly` 目前只是提示，不会拒绝写入。
+当前接线状态（`index.js`）：`createCompatibility` 在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`。**只读写闸已经接线**：`dispatch` 在调用 `registry.dispatch(...)` 前检查 `HOST_WRITE_METHODS`（`agents.save`、`agents.restore`、`sessions.archive`、`sessions.unarchive`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`）；当判定尚未就绪（`status !== 'ready'`）或 `readOnly === true` 时返回 403 `forbidden`，只读方法与预览不受影响。
 
 | 风险 | 现状 | 后续动作 |
 |---|---|---|
-| `readOnly` 未被 dispatch 使用 | `/health` 已暴露，但 `POST /api` 未拦截 | 在 `dispatch` 前按“写宿主数据”的方法白名单拦截（`agents.save/restore`、`sessions.archive/unarchive`、`templates.apply/create/update/delete/import`、`meta.importApply`、`diagnostics.fix`）；否则未知版本仍可写入 |
+| 写方法白名单需要随新能力同步 | 已接线 `HOST_WRITE_METHODS`；新增宿主写方法若漏登记会绕过只读闸 | 新增会写宿主/外部资源的 RPC 时同步加入 `index.js` 的 `HOST_WRITE_METHODS` 并补测试 |
 | 监控器只在 `webServer` 注入块内存在 | 无 HTTP 通道时没有 verdict（但也没有写入入口） | 若模块（诊断/总览）需要读结论，把 monitor 提升到 `apply` 作用域并挂到 `core.compatibility` |
-| `/health` 首次请求早于版本探测完成 | 返回 `compat.status = 'detecting'`、`level = 'unknown'` | 保持现状即可；若写闸按 `readOnly` 拦截，探测完成前的写请求按当前实现不会被拦（`level:'unknown'` 分支），需接线方自行决定是否把 `detecting` 也视为只读 |
+| `/health` 首次请求早于版本探测完成 | 返回 `compat.status = 'detecting'`、`level = 'unknown'`；写闸把 `status !== 'ready'` 视为拒绝，因此探测完成前的写请求返回 403 | 保持现状（失败关闭）；若希望自动重试探测，可在写请求前触发一次 `ensure()` |
 | `caps.js` 的 `present` 是“≥1 个方法” | 方法级退化不可见 | 需要更强信号时扩展 `caps.js` 的 `REQUIRED`（单一真相），不要在 compat 里复制方法表 |
 | 矩阵与模块文件 `requires` 双份声明 | 测试保证“模块 requires ⊆ 矩阵 required” | 模块新增能力时必须同步矩阵；若不一致测试失败 |
 | `0.3.0` 只读策略可能过于保守 | 跨代默认只读 | 实测 0.3.x 后按 §7.4 抬 `MAX_TESTED`/`DECLARED_MAX`，只读自动解除 |
 | 版本来源依赖 `profileContext` 形状 | 宿主改字段名→退回 `argv`；两者皆失→只读 | 新增来源只需在 `detectVersion` 候选中加一项并补测试 |
-| `DSH_INSTALL_DIR` 在本机不存在 | 0.38.1 起 `f-diagnostics`/`h-overview` 已回退到 `detectVersion()`（优先 `profileContext`），能显示真实版本 | 更高版本可考虑直接读 `core.compatibility` 结论，统一版本来源 |
+| `DSH_INSTALL_DIR` 在本机不存在 | 总览/诊断先读 `DSH_INSTALL_DIR` 并在失败时回退 `detectVersion()`（`profileContext` / 进程入口 / 内置 DSH 清单 / 模块解析），版本兜底已实现，能显示真实版本 | 更高版本可考虑直接读 `core.compatibility` 结论，统一版本来源 |
+| 来源信任与 `allowedOrigins` 混淆 | 插件已不再自建 Host/Origin 围栏；来源信任归宿主 `--trusted-host` / `publicUrl` / BrowserAuth。`config.allowedOrigins` 仍被接受并在诊断「来源」中作为兼容信息展示，但不再参与来源判定 | 旧配置可保留该字段但不会改变放行结果；文档与 UI 已注明，后续可考虑移除字段并在加载时提示迁移 |
 
 ---
 

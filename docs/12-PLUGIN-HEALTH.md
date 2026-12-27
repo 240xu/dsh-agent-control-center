@@ -1,5 +1,8 @@
 # 模块 L · 插件与设置体检（Plugin health）
 
+> **0.39.0 当前 UI**：健康检查不再有独立页面。`health.summary` 在「诊断 → 技术详情」首次展开时懒加载并显示聚合行；其下子视图（概览 / 插件 / 设置 / 分区 / 漂移 / 兼容 / 来源）分别按需调用 `health.plugins`、`health.settings`、`health.sections`、`health.drift`、`health.compat`、`health.origins`，结果缓存于本次展开、错误可独立重试。`health.drift` 的 `checked=false` 表示宿主未提供运行时清单，界面显示「未检查」；`health.origins` 的最近访问判定映射真实的 `admitted` / `host-rejected` code（旧 legacy code 仍可显示），并注明 `config.allowedOrigins` 仅旧配置兼容保留、不再参与来源判定。模块仍是只读 API，不安装/启用/修改插件或配置。
+
+
 > 只读：不安装、不启用、不修改任何插件或配置；最多给出「建议动作」文本。
 
 ## 为什么需要

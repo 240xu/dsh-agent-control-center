@@ -12,7 +12,7 @@ import { crc32, ZipWriter } from '../lib/core/zip.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** A fake host `fs` over a plain tree, mirroring the service's real contract. */
-function fakeFs(tree) {
+function fakeFs(tree, delayMs = 0) {
   const encoder = new TextEncoder()
   const targets = new Map()
   const target = (value) => ({ path: value })
@@ -41,6 +41,7 @@ function fakeFs(tree) {
       }))
     },
     readBytes: async (node) => {
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs))
       const entry = targets.get(node.path)
       if (entry === undefined || entry.type !== 'file') throw new Error('not a file')
       return encoder.encode(entry.body)
@@ -50,11 +51,11 @@ function fakeFs(tree) {
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ tree?: any, services?: Record<string, any> }} [options]
+ * @param {{ tree?: any, services?: Record<string, any>, delayMs?: number }} [options]
  */
 async function build(t, options = {}) {
   const home = await makeTempHome(t)
-  const services = { fs: fakeFs(options.tree ?? { type: 'directory', children: {} }), ...(options.services ?? {}) }
+  const services = { fs: fakeFs(options.tree ?? { type: 'directory', children: {} }, options.delayMs ?? 0), ...(options.services ?? {}) }
   const core = createCore({ ctx: fakeCtx({ services }), config: normalizeConfig(testConfig({ storageDir: path.join(home, 'acc') })), log: { info() {}, warn() {}, error() {} } })
   core.version = '0.0.0-test'
   await core.storage.ensureLayout()
@@ -173,4 +174,44 @@ test('workspace: the download route refuses a token that is not the finished one
   }
   await module.download({}, response, new URL('http://x/pack?token=nope'))
   assert.equal(response.statusCode, 404)
+})
+
+test('workspace: cancelling a build stops it for real and clear drops the cancelled job', async (t) => {
+  const big = { type: 'directory', children: {} }
+  for (let index = 0; index < 12; index += 1) big.children[`f${index}.txt`] = { type: 'file', body: 'x'.repeat(1024) }
+  const { module, core } = await build(t, { tree: big, delayMs: 15 })
+  const started = await module.methods['workspace.pack.start']({ root: '/' })
+  assert.equal(started.ok, true)
+  const cancelled = await module.methods['workspace.pack.cancel']({})
+  assert.equal(cancelled.cancelled, true)
+  // Let the background loop pass several readBytes awaits: it must never flip
+  // the cancelled job back to ready or leave a partial archive behind.
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const after = await module.methods['workspace.pack.status']({})
+  assert.equal(after.job.state, 'cancelled')
+  assert.equal(after.job.files, 0)
+  await assert.rejects(() => readFile(path.join(core.storage.paths.tmp, `pack-${started.token}.zip`)))
+  const cleared = await module.methods['workspace.pack.clear']({})
+  assert.equal(cleared.ok, true)
+  assert.equal((await module.methods['workspace.pack.status']({})).job, null)
+  // A new job can start immediately after cancel/clear.
+  const next = await module.methods['workspace.pack.start']({ root: '/' })
+  assert.equal(next.ok, true)
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const status = await module.methods['workspace.pack.status']({})
+    if (status.job.state === 'ready') break
+    if (status.job.state === 'failed') assert.fail(status.job.error)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  assert.equal((await module.methods['workspace.pack.status']({})).job.state, 'ready')
+})
+
+test('workspace: clear refuses an active job instead of dropping its record', async (t) => {
+  const big = { type: 'directory', children: {} }
+  for (let index = 0; index < 10; index += 1) big.children[`f${index}.txt`] = { type: 'file', body: 'x'.repeat(1024) }
+  const { module } = await build(t, { tree: big, delayMs: 15 })
+  await module.methods['workspace.pack.start']({ root: '/' })
+  await assert.rejects(() => module.methods['workspace.pack.clear']({}), /仍在进行/)
+  await module.methods['workspace.pack.cancel']({})
+  await new Promise((resolve) => setTimeout(resolve, 200))
 })

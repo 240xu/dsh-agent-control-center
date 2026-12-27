@@ -925,3 +925,39 @@ test('tools.list: the observation read folds to exactly the same history block a
   assert.equal(observed.totals.failures, 2)
   assert.equal(observed.totals.unpaired, 1)
 })
+
+test('tools.list: a slow session observation is skipped instead of hanging past the history budget', async (t) => {
+  const home = await makeTempHome(t)
+  const executed = []
+  const global = [toolDef('read', executed)]
+  const sessions = [
+    sessionRecord('slow-session', []),
+    sessionRecord('fast-session', [
+      callEvent(1, NOW - 1000, 'c1', 'read'),
+      resultEvent(2, NOW - 900, 'c1', { isError: false }),
+    ]),
+  ]
+  const base = observedSessionQuery(sessions)
+  const service = {
+    listSessions: () => base.service.listSessions(),
+    observeSession: (id) => (id === 'slow-session' ? new Promise(() => {}) : base.service.observeSession(id)),
+    readSession: (id) => base.service.readSession(id),
+  }
+  const core = buildCore({
+    home,
+    services: {
+      tools: fakeToolsService({ global, executed }),
+      agents: { list: () => [] },
+      sessionQuery: service,
+    },
+  })
+  const api = listMethod(core)
+  const started = Date.now()
+  const result = await api.list({ days: 7, includeHistory: true, maxSessions: 5, timeBudgetMs: 300, refresh: true })
+  assert.equal(result.available, true)
+  assert.ok(Date.now() - started < 3000, 'the scan must stay near the history budget')
+  assert.equal(result.history.scannedSessions, 1)
+  assert.equal(result.history.skippedCount, 1)
+  assert.equal(result.history.truncated, true)
+  assert.equal(result.history.totals.calls, 1)
+})

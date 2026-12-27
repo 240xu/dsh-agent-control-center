@@ -18,16 +18,17 @@ import { installTimeContextOverride } from './lib/core/time-context.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.38.2'
+export const VERSION = '0.39.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
 /**
- * Methods that write outside the plugin's own storage: host-owned data
- * (instruction files, session archive, templates applied to disk, diagnostics
- * repairs) and external resources (Cloudflare tunnel/DNS via remote.apply). A
- * compatibility verdict of readOnly refuses them; plugin-owned storage keeps
- * working so the user can still inspect and repair the plugin itself.
+ * Explicit write methods: host-owned data (instruction files, session archive,
+ * templates applied to disk, diagnostics repairs), external resources
+ * (Cloudflare tunnel/DNS via remote.apply), host credentials (OpenDesign login
+ * key), and the plugin's own explicit mutations (user templates, snapshot
+ * import). A compatibility verdict of readOnly or unknown refuses all of them;
+ * read-only inspection and repair entry points stay available.
  */
 const HOST_WRITE_METHODS = Object.freeze([
   'agents.save',
@@ -42,6 +43,9 @@ const HOST_WRITE_METHODS = Object.freeze([
   'meta.importApply',
   'diagnostics.fix',
   'remote.apply',
+  'quota.opendesign.start',
+  'quota.opendesign.poll',
+  'quota.opendesign.signOut',
 ])
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []

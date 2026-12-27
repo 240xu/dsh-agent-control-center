@@ -3,7 +3,7 @@
 > 本文描述**当前代码**的结构与不变量，事实来源是 `index.js`、`lib/**`、`src/client/**`、`package.json`、`cordis.patch.yml`。
 > 行为规格与宿主能力依据见 [01-CONTRACT.md](01-CONTRACT.md)、[05-ACCEPTANCE-EVIDENCE.md](05-ACCEPTANCE-EVIDENCE.md)；
 > 面向用户的操作步骤见 [07-GUIDE.md](07-GUIDE.md)。
-> 验收基线：DSH `0.2.2-rc.5`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile。
+> 验收基线：DSH `0.2.2-rc.5` / `0.2.3-alpha.3`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile；当前版本 `0.39.0`。
 
 ---
 
@@ -14,24 +14,26 @@
 | 组成 | 位置 | 作用 |
 |---|---|---|
 | Host 半区 | `index.js` + `lib/**` | 十四个模块的 HTTP 通道、能力探测、存储、路径围栏、诊断与修复 |
-| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置里的控制台一级分区（总览 / AGENTS.md / 诊断）+ 使用统计一级分区 + 模型页温度小条，无第三方运行时依赖 |
+| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置里的控制台一级分区（总览 / AGENTS.md / 诊断 / 更多）+ 使用统计一级分区 + 模型页温度小条，无第三方运行时依赖 |
 | 配置 | `cordis.patch.yml` 的 row `config` | 开关、存储根、备份数、台账保留期、回放窗口 |
 | 包元数据 | `package.json` | `dsh.bundle.patch`、`dsh.client.platform=web`、兼容区间、`exports` |
 
-对外只有三样东西：**一个设置分区**（`settings.section`，id `agent-control-center`，order 200）、
-**一个 HTTP 前缀**（`/__agent-control-center`：`GET /health`、`POST /api`）、**一个自有存储目录**（默认 `$DSH_HOME/dsh-agent-control-center/`）。
+对外提供的入口：两个设置分区（`agent-control-center` order 200 与 `agent-control-usage` order 210，均带 `settings.section` 图标）、模型页底部的 `settings.models.footer` 温度小条与侧栏 `sidebar.footer.action` 今日用量 chip、
+**一个 HTTP 前缀**（`/__agent-control-center`：`GET /health`、`POST /api`、`GET /pack?token=…`）、**一个自有存储目录**（默认 `$DSH_HOME/dsh-agent-control-center/`）。
 插件不注册工具、不注册命令、不改宿主配置、不写会话日志。
 
 ```text
 DSH Web GUI (browser)
 ├── Settings dialog
 │   └── settings.section  id=agent-control-center  order=200     ← client.js
-│       └── 3 console pages: overview / agents / diagnostics (one navigation row)
+│       └── 4 console entries: overview / agents / diagnostics / more (one navigation row)
+│   └── settings.section  id=agent-control-usage   order=210     ← usage first-level section
 └── HTTP (same origin)
     └── /__agent-control-center/health  GET
     └── /__agent-control-center/api     POST  {method, params}
+    └── /__agent-control-center/pack    GET   ?token=… (workspace ZIP)
         └── index.js apply(ctx)
-            ├── lib/core/http.js      围栏 / 信封 / 体积上限 / 状态码
+            ├── lib/core/http.js      宿主来源判定转发 / 信封 / 体积上限 / 状态码
             ├── lib/core/registry.js  方法白名单 + 模块状态 + dispatch
             └── lib/modules/a..o.js   十四个模块
                 ├── ctx.get('<service>')  ← 宿主服务（按需读取，缺失降级）
@@ -42,42 +44,42 @@ DSH Web GUI (browser)
 
 ### 2.1 入口 `index.js`
 
-- 导出：`name`、`VERSION`（`0.38.2`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
+- 导出：`name`、`VERSION`（`0.39.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
 - `inject = []` 是硬约束：**任何宿主服务缺失都不阻止插件激活**，只让对应模块降级为 PARTIAL/BLOCKED。
 - 启动序列（`apply`）：
   1. `normalizeConfig(rawConfig)`：未知字段/类型错误/越界 → **加载期直接抛错**（fail loud，不做静默兜底）；
   2. `createCore({ctx, config, log})`：建存储、路径围栏、能力表；
   3. `registry.begin(MODULE_MANIFEST)`：按清单动态 `import()` 十四个模块并逐个初始化；
   4. 异步 boot：`storage.ensureLayout()` → 写一条 `startup` 审计 → `whenReady()`；
-  5. `ctx.inject(['webServer'], …)`：挂载前缀路由（`routeCtx.effect` 返回 disposer，插件卸载即撤销）。
+  5. `ctx.inject(['webServer'], …)`：创建兼容监控器、挂载前缀路由（`routeCtx.effect` 返回 disposer，插件卸载即撤销），并注册 `/api`、`/health`、`/pack` 的 `dispatch`/`download`/`health` 回调；`dispatch` 先做只读兼容闸再调 `registry.dispatch`。
      若 `webServer` 不存在：记一条 warn，HTTP 通道不建，页面保持 BLOCKED。
 - 模块清单（`MODULE_MANIFEST`，顺序即加载顺序）：
 
 | 模块 | 文件 | id | UI | 主要方法前缀 |
 |---|---|---|---|---|
 | A 指令文件 | `lib/modules/a-agents.js` | `agents` | AGENTS.md | `agents.*` |
-| B 工具 | `lib/modules/b-tools.js` | `tools` | 无（API 保留） | `tools.*` |
-| C 会话 | `lib/modules/c-sessions.js` | `sessions` | 无（API 保留） | `sessions.*` |
+| B 工具 | `lib/modules/b-tools.js` | `tools` | 更多 → 工具 | `tools.*` |
+| C 会话 | `lib/modules/c-sessions.js` | `sessions` | 更多 → 会话 | `sessions.*` |
 | D 用量 | `lib/modules/d-usage.js` | `usage` | 使用统计（一级分区） | `usage.*` |
-| E Agent 信息 | `lib/modules/e-meta.js` | `meta` | 无（API 保留） | `meta.*` |
+| E Agent 信息 | `lib/modules/e-meta.js` | `meta` | 更多 → 运行时 | `meta.*` |
 | F 诊断 | `lib/modules/f-diagnostics.js` | `diagnostics` | 诊断 | `diagnostics.*` |
-| G 模板 | `lib/modules/g-templates.js` | `templates` | AGENTS.md 模板弹窗 | `templates.*` |
+| G 模板 | `lib/modules/g-templates.js` | `templates` | AGENTS.md 模板弹窗（使用/管理） | `templates.*` |
 | H 总览 | `lib/modules/h-overview.js` | `overview` | 总览 | `overview.*` |
-| J 指令预览 | `lib/modules/j-instruction.js` | `instruction` | 无（API 保留） | `instruction.*` |
-| K 工作区 | `lib/modules/k-workspace.js` | `workspace` | 无（API 保留） | `workspace.*` |
+| J 指令预览 | `lib/modules/j-instruction.js` | `instruction` | 更多 → 指令预览（亦供 AGENTS 生效预览） | `instruction.*` |
+| K 工作区 | `lib/modules/k-workspace.js` | `workspace` | 更多 → 工作区 | `workspace.*` |
 | L 健康 | `lib/modules/l-health.js` | `health` | 诊断「技术详情」 | `health.*` |
 | M 额度 | `lib/modules/m-quota.js` | `quota` | 使用统计 | `quota.*`、`usage.limits.*` |
-| N 远程 | `lib/modules/n-remote.js` | `remote` | 无（API 保留） | `remote.*` |
+| N 远程 | `lib/modules/n-remote.js` | `remote` | 更多 → 远程 | `remote.*` |
 | O 温度 | `lib/modules/o-temperature.js` | `temperature` | 模型页温度小条 | `temperature.*` |
 
-> 客户端控制台页面按注册顺序排列为 **Overview → AGENTS.md → Diagnostics**；`设置 → 使用统计` 是独立一级分区（其页面带 `inConsole: false`，不再出现在控制台导航），`设置 → 模型` 底部是 `settings.models.footer` 温度小条。工具、Agent 信息、模板中心、指令预览、工作区、健康检查、远程访问的页面已从客户端移除，后端方法保留供 API 调用。
+> 客户端控制台页面按 `order` 排列为 **Overview(10) → AGENTS.md(20) → Diagnostics(70) → More(80)**；使用统计（50）带 `inConsole: false`，只作为独立一级分区渲染，不在控制台导航重复出现；`设置 → 模型` 底部是 `settings.models.footer` 温度小条，侧栏是今日用量 chip。工具、会话、运行时、指令预览、工作区、远程都挂在「更多」页的六个按需加载面板里；健康明细挂在诊断的「技术详情」子视图里。
 
 ### 2.2 核心设施 `lib/core/`
 
 | 文件 | 职责 | 关键不变量 |
 |---|---|---|
 | `index.js` | 配置校验、存储根解析、能力表/围栏装配、`createCore` | 配置错误抛错；`storageDir` 必须绝对路径；默认根 `$DSH_HOME/dsh-agent-control-center` |
-| `http.js` | 唯一 HTTP 通道：路由、围栏、请求体读取、JSON 信封、状态码 | 只服务 `/health` 与 `/api`；`/api` 只收 POST + `application/json`；请求体上限 1 MiB、读取超时 10 s；响应头 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff` |
+| `http.js` | 唯一 HTTP 通道：路由、宿主来源判定转发、请求体读取、JSON 信封、状态码、ZIP 下载委派 | 只服务 `/health`、`/api` 与 `/pack`；`/api` 只收 POST + `application/json`；请求体上限 1 MiB、读取超时 10 s；不自行判定 Host/Origin，只转发 `connection.requestRejection`/`admit` 的结果；响应头 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff` |
 | `registry.js` | 模块加载、方法注册、状态机、dispatch | 方法名必须 `<moduleId>.` 前缀且全局唯一；重复/越界 → 该模块 BLOCKED；未知方法 → 404；BLOCKED 模块 → 501 |
 | `caps.js` | 21 个宿主服务的能力表 | `ctx.get(name)` 探测关键方法是否存在；**否定结果不缓存**（启动顺序未到不算缺失），肯定结果缓存 |
 | `store.js` | 自有存储：state/ledger/audit/backup/templates/tmp | 按文档种类串行锁；原子写；损坏隔离；审计轮转（4 MiB）且只记操作/目标/结果 |
@@ -93,8 +95,9 @@ DSH Web GUI (browser)
 ### 2.3 配置校验
 
 `normalizeConfig` 对每个字段做显式校验（布尔/整数区间/绝对路径），未知字段直接报错。
-默认值：`enabled true`、`storageDir ""`、`exposeDelete false`、`maxBackups 20`、`usageRetentionDays 180`、
-`usageReplaySessions 200`、`usageReplayDays 30`、`aiAnalysisEnabled false`。
+默认值：`enabled true`、`storageDir ""`、`exposeDelete false`（兼容保留的 no-op 字段）、`maxBackups 20`、`usageRetentionDays 180`、
+`usageReplaySessions 200`、`usageRecordsSessions 20`、`usageReplayDays 30`、`usageMaxLogBytes 128 MiB`、`aiAnalysisEnabled false`（兼容保留的 no-op 字段）；
+配额/价格/缓存/远程代理等字段见 `lib/core/index.js` 的 `CONFIG_DEFAULTS`。已删除的旧 `autoContinue*` 字段给警告后忽略，其它未知字段直接报错。
 校验后写入内存的派生字段：`storageRoot`、`dshHome`（`DSH_HOME` 或 `~/.dsh`）。
 
 ## 3. 请求流
@@ -109,27 +112,30 @@ DSH Web GUI (browser)
       Content-Type: application/json
   └─ host webServer 前缀路由（index.js 注册，HTTP_PREFIX）
   └─ lib/core/http.js
-      1) 路径规范化：只接受 <prefix>/api 与 <prefix>/health，其它 → 404
-      2) 围栏：connection.requestRejection(request)（宿主提供时）
-         └─ 缺失/抛错时回退：peer 必须回环 + sec-fetch-site 非 cross-site + Origin 缺失或同 Host
+      1) 路径规范化：只接受 <prefix>/api、<prefix>/health 与 <prefix>/pack，其它 → 404
+      2) 来源信任：转发宿主 connection.requestRejection(request) 或 connection.admit(request) 的 401/403
+         └─ 插件不判断 Host/Origin；connection 调用抛错只记日志并按宿主已放行处理
+         └─ 记录最近访问（layer/code/host/origin/status），供诊断「来源」视图展示
          └─ 401/403 直接返回，不执行任何模块逻辑
-      3) /api：只收 POST，Content-Type 必须 application/json（否则 415）
-      4) 读请求体：≤1 MiB（超限 413）、10 s 超时；JSON 解析 → {method, params}
-      5) perm = { loopback: true, authenticated: true, readOnly: false }   // 通过围栏即视为已认证
-      6) registry.dispatch(method, params, {request, perm, log})
+      3) /pack：只收 GET，委派给 workspace 模块校验 token/任务状态后流式返回 ZIP；其它方法 405
+      4) /api：只收 POST，Content-Type 必须 application/json（否则 415）
+      5) 读请求体：≤1 MiB（超限 413）、10 s 超时（408）；JSON 解析 → {method, params}
+      6) perm = { loopback: true, authenticated: true, readOnly: false }   // 通过宿主来源判定即视为已认证
+      7) 只读兼容闸（index.js dispatch）：method ∈ HOST_WRITE_METHODS 且 compat.status !== 'ready' 或 compat.readOnly === true → 403
+      8) registry.dispatch(method, params, {request, perm, log})
   └─ lib/core/registry.js
-      7) await ready（模块加载/初始化完成）
-      8) 方法白名单：未注册 → 404；模块 BLOCKED → 501（附 detail）
-      9) 调用模块方法（模块内：参数校验 → 能力守卫 → 路径围栏 → 宿主服务/存储）
-  └─ 模块（a..i）
-      10) ctx.get(service) 逐项探测：`typeof svc?.method === 'function'` 不满足 → {available:false, reason}
-      11) 读取宿主服务（fs/sessionQuery/workspaceRegistry/agents/…）或自有存储
+      9) await ready（模块加载/初始化完成）
+      10) 方法白名单：未注册 → 404；模块 BLOCKED → 501（附 detail）
+      11) 调用模块方法（模块内：参数校验 → 能力守卫 → 路径围栏 → 宿主服务/存储）
+  └─ 模块（a..o）
+      12) ctx.get(service) 逐项探测：`typeof svc?.method === 'function'` 不满足 → {available:false, reason}
+      13) 读取宿主服务（fs/sessionQuery/workspaceRegistry/agents/…）或自有存储
           └─ 写操作：storage.withLock → 备份/校验 → 宿主 fs.writeText(…, sandboxPolicy) → 回读 → 审计
   └─ 回到 http.js
-      12) 成功：HTTP 200 {ok:true, value}
+      14) 成功：HTTP 200 {ok:true, value}
           失败：HTTP <status> {ok:false, error:{code, message, hint?}}
   └─ 浏览器
-      13) 解包 value / 抛 ApiError{code,message,hint,status} → 页面三态（loading/error/empty）
+      15) 解包 value / 抛 ApiError{code,message,hint,status} → 页面三态（loading/error/empty）
 ```
 
 ### 3.2 `/health`
@@ -138,7 +144,8 @@ DSH Web GUI (browser)
 
 ```
 { ok: true, value: {
-    version, prefix, startedAt, storageRoot,
+    version, compat: { status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons },
+    prefix, startedAt, storageRoot,
     config: { exposeDelete, maxBackups, usageRetentionDays, aiAnalysisEnabled },
     capabilities: { <21 个服务>: { present, methods, detail } },
     modules: [ { id, titleKey, order, state, detail, methods } ]   // registry.refresh()
@@ -152,8 +159,8 @@ DSH Web GUI (browser)
 | code | HTTP | 触发场景（典型） |
 |---|---|---|
 | `bad_request` | 400 | 参数缺失/类型错误/超长、非法 JSON、非法路径参数 |
-| `forbidden` | 403 | 围栏拒绝；宿主沙箱拒绝写（`FS_SANDBOX_DENIED`/`FS_PERMISSION_DENIED`）；路径越界/不在写白名单 |
-| `not_found` | 404 | 未知方法、文件/备份/模板不存在 |
+| `forbidden` | 403 | 宿主来源判定拒绝；只读兼容闸拦截宿主写方法；宿主沙箱拒绝写（`FS_SANDBOX_DENIED`/`FS_PERMISSION_DENIED`）；路径越界/不在写白名单 |
+| `not_found` | 404 | 未知方法、文件/备份/模板不存在、`/pack` token 不匹配或任务未就绪 |
 | `conflict` | 409 | 保存/恢复时内容哈希或宿主版本不一致（磁盘未被覆盖） |
 | `too_large` | 413 | 请求体 >1 MiB；内容超过单文件上限 |
 | `unsupported_media_type` | 415 | `/api` 非 `application/json` |
@@ -162,7 +169,7 @@ DSH Web GUI (browser)
 | `not_supported` | 501 | 宿主缺少能力（如删除会话、宿主配置写入） |
 | `not_ready` | 503 | 依赖未就绪（备份失败拒绝写入、会话服务未加载等） |
 
-`method_not_allowed`（405）用于 `/api` 的非 POST 与 `/health` 的非 GET/HEAD。
+`method_not_allowed`（405）用于 `/api` 的非 POST、`/health` 的非 GET/HEAD 与 `/pack` 的非 GET。
 错误信封只带 `code/message/hint`；内部堆栈只进宿主日志（`[agent-control-center]` 前缀）。
 
 ## 4. Client 半区
@@ -171,13 +178,14 @@ DSH Web GUI (browser)
   `client.js`，外层是宿主要求的懒加载 CJS：`window.__ModuleLoader__.load({ id, factory })`；`factory` 内只允许
   `require('react')`。构建期做四件事：语法检查、执行一次 factory 自检、zh/en i18n key 集合一致性校验、体积上限
   （1.5 MiB）检查。**`client.js` 是产物，不手改**。
-- **插件对象**：`apply(ctx)` 里注册三件东西——locale 字典（`ctx.locale.register('acc', DICT)`）、
+- **插件对象**：`apply(ctx)` 里注册——locale 字典（`ctx.locale.register('acc', DICT)`）、
   样式（`<style data-plugin="dsh-agent-control-center">`，只用宿主 `--dsw-alias-*` token）、
-  设置分区（`ctx.slots.register({ name: 'settings.section', id: 'agent-control-center', order: 200, label })`）。
+  两个设置分区（`agent-control-center` order 200、`agent-control-usage` order 210）、对应 `settings.section.icon`、
+  侧栏今日用量 chip（`sidebar.footer.action`）与模型页底部的温度小条（`settings.models.footer`）。
   `label` 从 `ctx.locale.bind(NS)` 取得，语言切换时刷新。
-- **页面**：当前客户端只有 `pages/{overview,agents,diagnostics,usage}.js` 四个文件，每个都调 `ACC.registerPage({ id, titleKey, order, render })`；
-  外壳 `app.js` 负责一行页面导航（`acc-tabs`）、共享状态/卡片/按钮/徽标/弹窗组件，以及两个设置一级分区：`agent-control-center`（总览 / AGENTS.md / 诊断）与 `agent-control-usage`（使用统计）。
-  四个页面全部通过 `ACC.api()` 取数，不直接 `fetch` 其它地址；工具、Agent 信息、模板中心、指令预览、工作区、健康检查、远程访问的页面已从客户端移除，后端方法保留。
+- **页面**：当前客户端有 `pages/{overview,agents,diagnostics,usage,more}.js` 五个文件，每个都调 `ACC.registerPage({ id, titleKey, order, render })`；
+  外壳 `app.js` 负责单行页面导航（`acc-tabs`，控制台只列 `inConsole !== false` 的 4 个入口）、共享状态/卡片/按钮/徽标/弹窗组件、CSS 与两个设置一级分区。
+  五个页面全部通过 `ACC.api()` 取数（工作区 ZIP 通过 `/pack` 链接下载），不直接 `fetch` 其它地址；工具、会话、运行时、指令预览、工作区、远程在「更多」页的六个面板内按需加载；诊断「技术详情」按子视图调用健康方法。
 - **数据访问**：`ACC.api(method, params, {signal})` 使用**文档相对 URL**（`new URL('__agent-control-center/api', document.baseURI)`；
   宿主带 `<base href="./">`，绝对路径在子路径部署会 404），保留 `credentials: 'same-origin'`。
   页面必须实现 loading / error（可重试，显示 code+message）/ empty（给下一步动作）三态；卸载时清理定时器与
@@ -199,8 +207,9 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
 │       ├── <ISO 时间戳>.md            # 写前原文件内容
 │       └── <ISO 时间戳>.md.meta.json  # {version:1, file, sourcePath, hash, bytes, createdAt, note}
 ├── templates/              # 用户模板 <name>.json（名称限 [A-Za-z0-9._-]{1,80}）
+├── meta/imports/           # 运行时配置导入快照（meta.importApply，仅插件自有）
 ├── cache/                  # 派生数据预留目录，当前不写入；可安全删除
-└── tmp/                    # 原子写临时区 / 诊断探针；可安全清理
+└── tmp/                    # 原子写临时区 / 诊断探针 / 工作区压缩包 pack-<token>.zip；可安全清理
 ```
 
 | 文档 | 写入方式 | 版本与损坏处理 |
@@ -252,14 +261,14 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
 1. 新建 `lib/modules/<letter>-<id>.js`，默认导出 `createModule(core)`，返回 `{ id, title, order, requires, init?, probe?, methods }`；
    方法名必须 `<id>.<action>`，并提供一个 `<id>.summary` 供总览/诊断聚合（`docs/04-MODULE-AUTHORING.md` 的契约要求）。
 2. 在 `index.js` 的 `MODULE_MANIFEST` 追加一条 `{ id, load: () => import('./lib/modules/<letter>-<id>.js') }`。
-3. 客户端：新建 `src/client/pages/<id>.js`（`ACC.registerPage`）与 `src/client/i18n/<id>.js`（zh/en 同 key 集合）。
-4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id、Host 文件、测试路径；有 UI 的模块再填 page 与 i18n（后端-only 模块填 `null`）。
+3. 客户端：在现有页面（或新建 `src/client/pages/<id>.js`，`ACC.registerPage`）里接入，并更新对应 i18n 片段（`src/client/i18n/*.js`，zh/en 同 key 集合）；多个模块共用「更多」页或诊断页是当前约定。
+4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id、Host 文件、页面文件、i18n 文件与测试路径（当前 14 个模块均有页面归属；如新增纯后端模块可填 `null`）。
 5. 文档：若页面面向用户，更新 README 能力表与 `docs/07-GUIDE.md`。
 6. 门禁：`node scripts/build-client.mjs && node --test && node scripts/verify.mjs`。
 
 ### 7.2 新增一个页面
 
-1. 在 `src/client/pages/` 新建脚本，只调 `ACC.registerPage({ id, order, titleKey, render })`；页面内用 `ACC.api()` 取数。
+1. 在 `src/client/pages/` 新建脚本，调 `ACC.registerPage({ id, order, titleKey, render })`（需要独立一级分区时才用 `inConsole: false`）；页面内用 `ACC.api()` 取数。
 2. 在 `src/client/i18n/` 新增对应词条（`nav.<id>` 必须有，zh/en 对齐）。
 3. 不新增 `document`/`fetch`/第三方 `require`；样式优先复用 `app.js` 的 `acc-*` class 与宿主 token。
 4. 页面必须在 loading/error/empty 三态下都可读，并为破坏性操作加二次确认。
@@ -297,12 +306,12 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
 3. **真实数据纪律**：能力缺失返回 `{available:false, reason, hint?}`，**禁止**用 0/示例值冒充；统计口径必须与
    `TokenUsage` 真实字段一致（`inputTokens` 只是未缓存输入）。
 4. **不伪造能力**：没有删除 API 就不提供删除；没有宿主配置写路径就报 `not_supported`；没有 `shutdown` 钩子就写时持久化。
-5. **写入最小化**：除「用户显式保存/恢复指令文件」「归档/取消归档」「写自有存储」「模板应用」外不写任何状态；
+5. **写入最小化**：除「用户显式保存/恢复指令文件」「归档/取消归档」「写自有存储」「模板应用与用户模板管理」「导入快照（仅插件自有）」「确认后的 Cloudflare 隧道/DNS 应用」外不写任何状态；宿主写方法受只读兼容闸约束；
    不写会话日志、不写宿主配置、不写其它插件目录。
 6. **围栏优先**：任何路径先过 `core.paths`；任何写先过备份与版本守卫；任何 `ctx.get` 结果先做方法存在性守卫。
 7. **失败显式**：配置错误 fail loud；请求错误带稳定 code；内部错误只给短 message + hint，堆栈进日志/审计。
 8. **脱敏**：审计不写正文/凭据；导出与诊断不返回 `settings.describe()` 明文、不读凭据值；预设 YAML 遮蔽 secret 行。
-9. **无网络、无子进程**：插件自身不发起 HTTP 请求、不建子进程、不 `eval`；如需这类能力，走宿主服务而不是自己实现。
+9. **按需联网、无子进程**：用量统计不联网；网络只用于显式触发的额度查询、远程访问 Cloudflare 调用与一次性验证，以及只读回环来源探测；不建子进程、不 `eval`。
 10. **双语成对**：界面文案必须 zh/en 同 key；文档改动保持中文版与英文版同一事实。
 11. **生成物不手改**：`client.js` 由 `scripts/build-client.mjs` 生成；改 `src/client/**` 后必须重新构建。
 12. **缓存不是事实来源**：只用 `core/cache.js` 缓存只读派生结果；TTL 与条目数有硬上限，`available:false`/异常结果不入缓存，
@@ -326,7 +335,7 @@ node scripts/verify.mjs            # 契约门禁：必需文件、模块完整�
 
 ## 10. 版本、迁移与兼容
 
-- 插件版本 `0.1.0`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
+- 插件版本 `0.39.0`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
   在 `0.2.2-rc.5` 上开发与验收；Node `>=22.19`；支持 `web` 与 `desktop` profile（同一 Web 客户端）。
 - 版本窗口、能力依赖矩阵与升级检查清单见 [08-COMPATIBILITY.md](08-COMPATIBILITY.md)（兼容层模块 `lib/core/compat.js`，接线状态以当前 `index.js` 为准）。
 - DSH 公共 API 处于 pre-stable：插件通过能力表探测与模块降级保证「宿主缺服务时不炸整个插件」，

@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.39.0 — 2026-12-26
+
+**精简导航下恢复功能：控制台四个入口 + 「更多」六面板，界面密度、模板/指令预览/健康明细与用量维护全面补齐。**
+
+### 导航与壳层
+- 控制台单行导航变为 4 个入口：**总览 / AGENTS.md / 诊断 / 更多**（`more` 在 diagnostics 后）；`设置 → 使用统计` 仍为独立一级分区；`设置 → 模型` 底部仍是紧凑温度条。
+- 减少壳层/卡片垂直留白（root/content gap 12、卡片 padding 缩小）；控件高度统一 30px（窄屏 520/560px 提升至 32px）；`@media (max-width:560px)` 替代失效的 `[data-acc-layout="narrow"]` 规则；Disclosure 点击热区与 hover 改进。
+- `C.Notice` 增加 `role` / `aria-live`；温度条显示可见 warning 文案与通用保存失败文案，去掉无 CSS 的 `acc-btn-default`；侧栏 chip 改为 CSS 类并支持 `source:'none'` 映射。
+
+### 更多页
+- 新增「更多」页（`src/client/pages/more.js`）：页内 6 个紧凑分类面板，一次只挂载一个、按需加载，无侧栏/二级页签组；写操作统一确认。
+- **工具**：`tools.list` 搜索与来源/可见性/调用统计/成功率/最近调用；`tools.detail` schema、三层可见性、定义检查、历史与错误聚类；只读，不执行/探测工具。
+- **运行时**：`meta.agents` / `meta.presets` / `meta.preset` 展示 Agent、预设、默认模型、组合与脱敏 YAML；`meta.export` 下载脱敏 JSON；`meta.importPreview` 差异预览 + `meta.importApply`（确认；只写插件自有快照，不改宿主配置，受只读闸限制）。
+- **指令预览**：`instruction.summary/chain`（预算/文件链/生效/去重/省略/截断）、`instruction.preview`（文件侧近似文本）、`instruction.session/compare`（会话精确块与对比，需先加载会话列表）、`instruction.trend` 按需展开。
+- **会话**：`sessions.list` 搜索/仅看归档/刷新；`sessions.detail` stats/toolUsage/files/web/lineage；`sessions.archive/unarchive` 确认，运行中冲突如实显示；不提供删除。
+- **工作区**：`workspace.pack.info`（roots/ignore）、`scan` 干跑统计、`setIgnore` 保存、`start`（确认）后台打包、`status` 轮询、`cancel/clear`（确认）、从 `GET /__agent-control-center/pack?token=…` 下载 ZIP。
+- **远程访问**：`remote.status` 本地状态、token 保存/清除（密码框永不回显、清除确认）、`zones`/`tunnels` 按需点击、`preview` → 确认 → `apply`（Cloudflare Tunnel/DNS，受只读闸限制）、`connector`、`verify`；不启动本机进程。
+
+### AGENTS.md
+- 「范围与预算」新增指令文件链（路径/来源/字节/生效/重复/预算省略/截断 Badge，限高）、预算进度条与超预算提示；「查看生效指令」按需调用 `instruction.preview({})` 在弹窗展示文本/元数据（不写文件）；校验区显示校验项数与文件字节摘要。
+- `agents.diff` 的 `truncated` 在保存确认/备份 diff 上方提示「差异过长仅显示前 N 行」；语义文字对比度改用 `--acc-*-text` token；忽略行不再整行透明。
+- 模板弹窗扩展为「使用 / 管理」双模式：内置 + 用户模板列表（来源/分类/搜索）；必填或未声明占位符未填禁用插入（可选无默认不阻塞）；未保存草稿插入前确认替换；「预览写入」调用 `templates.preview`（diff/currentHash/writable/changed）→ 确认 → `templates.apply`（备份 + 乐观锁，成功刷新编辑器，冲突/只读/不支持如实显示）；管理视图支持用户模板新建/编辑/删除（确认）/导入（冲突覆盖）/导出下载；内置模板只读。
+
+### 总览
+- 非 FULL 模块计入首屏状态，展示 `diagnostics.worst` 最需关注项与唯一「查看诊断」入口。
+- 今日卡卡头放 `刷新` + `编辑 AGENTS.md`，展示紧凑指标（Tokens/调用次数/缓存命中率）、四桶、回放进度与更新时间。
+- 新增环境与状态 meta 条（模块 N/M、Profile · DSH 版本、会话/工具/预设、备份、能力缺失）；「技术详情」展开完整环境（installDir/cwd/storageRoot/readOnly）、能力缺失、计数与模块表（state/detail/methodCount）。加载仍只调用 `overview.summary`。
+
+### 诊断
+- 问题卡/全部检查对 instructions 组显示「打开 AGENTS.md」跳转；影响/建议改为两列弱标签；复制按钮加 `aria-live`；全部检查按组显示通过 `x/y`；导出预览超过 60,000 字符显示截断说明（复制/下载仍为全文）；提示词面板复用共享 `acc-input`/`acc-textarea`；去掉重复的重新检查 Notice/空态按钮。
+- 「技术详情」保持 `health.summary` 懒加载 + 聚合行，新增子视图 pills：概览/插件/设置/分区/漂移/兼容/来源；切换时按需调用 `health.plugins/settings/sections/drift/compat/origins`，缓存于本次展开、独立错误重试；漂移在 `checked=false` 时显示「未检查」并提供可选 bundle 深检按钮（点击才发 `includeBundles:true`）；来源支持可选只读探测按钮（点击才发 `probe`）。
+
+### 使用统计
+- 趋势与模型内新增「模型 / Provider」切换：Provider 首次切换懒加载 `usage.byProvider({days:30})`，独立错误重试，跟随刷新；记录表补 route/provider 与分桶明细列（入/缓存读/缓存写/出），50/200 条切换保留。
+- 高级新增台账自检（按钮触发 `usage.diagnose`）、台账重算（增量 `window` / 完整 `full`，必须确认后 `usage.recompute`，成功刷新总览/自检/上限，错误如实显示）、支持额度来源指南（展开高级时懒加载 `quota.catalog`）。
+- 顶部刷新同时刷新 usage 与 quota；`QuotaCard` 卡头显示来源数 + 刷新额度按钮；额度来源两行布局，短窗口名摘要（详情保留全名 + 进度条），文字对比度修复；主卡四指标网格、四桶四个小格、更新时间可见、峰谷徽标；日期/按钮高度统一、采集开关改为轻量 pill（保持 `role=switch` 与文案）；三折叠区收拢容器 + 趋势/高级 hint；DailyStrip 单焦点图表（`role=img`、`aria-label` 汇总）；保留不猜 USD、未定价徽标、多币种等既有修复。
+
+### 后端与清理
+- `health.origins` 最近访问 verdict/hint 映射真实 `admitted` / `host-rejected` code（旧 legacy code 保留标签），并在 notes 说明 `config.allowedOrigins` 仅为旧配置兼容保留、不再参与来源判定；`l-health` 不再提示把地址加入 `allowedOrigins`。
+- 清理死样式规则与无效 class，统一控件高度、响应式断点与文案语义。
+
+### 测试与门禁
+- `scripts/verify.mjs` 模块表更新为真实 UI 归属（tools/sessions/meta/instruction/workspace/remote → `pages/more.js` + `i18n/more.js`；templates → `pages/agents.js` + `i18n/templates.js`；health → `pages/diagnostics.js`；temperature → `app.js` + `i18n/common.js`；14 模块均 ready）；`REQUIRED` 加入 `pages/more.js`、`i18n/more.js`、`i18n/templates.js`。
+- i18n 片段 7 个（1684 keys，zh/en 对齐），bundle 约 865 KB < 1.5 MiB。
+
 ## 0.38.2 — 2026-12-26
 
 **修复使用统计「用量记录」在谷时计价时返回 500 的问题。**

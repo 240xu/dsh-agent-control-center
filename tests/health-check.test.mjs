@@ -717,7 +717,7 @@ test('health: the access allow-list explains host and plugin verdicts from real 
     method: 'POST',
     status: 403,
     layer: 'host',
-    code: 'origin_mismatch',
+    code: 'host-rejected',
     host: 'dsh.sepic.space:38085',
     origin,
     site: 'same-origin',
@@ -740,7 +740,7 @@ test('health: the access allow-list explains host and plugin verdicts from real 
   assert.equal(answer.recent.length, 1)
   assert.equal(answer.recent[0].status, 403)
   assert.equal(answer.recent[0].layer, 'host')
-  assert.match(answer.recent[0].verdict, /Origin/)
+  assert.match(answer.recent[0].verdict, /宿主/)
   assert.equal(answer.counts.rejected403, 1)
   assert.equal(answer.probes.length, 2)
   assert.equal(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')

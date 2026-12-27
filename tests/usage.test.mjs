@@ -1558,3 +1558,29 @@ test('usage.records: off-peak rows use the off-peak price without throwing', asy
   assert.equal(typeof answer.records[0].cost, 'number')
   assert.ok(answer.records[0].cost > 0, 'off-peak cost must be priced')
 })
+
+test('usage.records: a slow session log is skipped within the scan budget with an honest partial flag', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const events = [
+    routeEvent(1, 'deepseek', 'deepseek-flash', now - 60_000),
+    callEvent(2, now - 30_000, { inputTokens: 10, outputTokens: 2 }),
+  ]
+  const base = fakeSessionQuery({
+    s1: { createdAt: now, title: 'fast', events },
+    s2: { createdAt: now - 1, title: 'slow', events: [] },
+  })
+  const service = {
+    listSessions: () => base.listSessions(),
+    readSession: (id) => (id === 's2' ? new Promise(() => {}) : base.readSession(id)),
+  }
+  const env = buildUsage({ home, config: { usageBuiltinPrices: true }, services: { sessionQuery: service } })
+  await env.module.init()
+  const started = Date.now()
+  const answer = await env.module.methods['usage.records']({ days: 1, limit: 10 })
+  assert.equal(answer.available, true)
+  assert.equal(answer.partial, true)
+  assert.ok(answer.sessionsSkippedSlow >= 1)
+  assert.ok(Date.now() - started < 3500, 'the records view must stay responsive')
+  assert.equal(answer.records.length, 1, 'the fast session is scanned; the slow one is skipped, not invented')
+})

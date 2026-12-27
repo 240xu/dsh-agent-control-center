@@ -821,15 +821,24 @@ test('client page: no transport escape hatch, host primitives only, real theme t
   assert.match(source, /C\.Modal/)
   assert.match(source, /C\.Table/)
   assert.match(source, /C\.Notice/)
-  // Real host theme tokens (COMPAT-CLIENT §4.2); no invented names, no dark branch.
-  assert.match(source, /--dsw-alias-label-primary/)
-  assert.match(source, /--dsw-alias-settings-card-fill/)
-  assert.match(source, /--dsw-alias-state-error-primary/)
-  assert.match(source, /--ds-font-family-code/)
+  // Shared `--acc-*` tokens defined by app.js over the host aliases
+  // (COMPAT-CLIENT §4.2): no raw host aliases, no invented names, no hardcoded
+  // colours and no dark branch. The unreadable tertiary label alias must not be
+  // used directly; the readable `-text`/`-weak` variants carry contrast.
+  assert.match(source, /--acc-fg/)
+  assert.match(source, /--acc-fg-weak/)
+  assert.match(source, /--acc-accent/)
+  assert.match(source, /--acc-border/)
+  assert.match(source, /--acc-radius-sm/)
+  assert.match(source, /--acc-mono/)
+  assert.match(source, /--acc-font/)
+  assert.equal(/var\(--dsw-/.test(source), false, 'page must use the shared --acc-* tokens, not raw host aliases')
+  assert.equal(source.includes('label-tertiary'), false, 'must not use the unreadable tertiary label alias directly')
   assert.equal(source.includes('--dsw-static-'), false)
   assert.equal(source.includes('prefers-color-scheme'), false)
   assert.equal(source.includes('--dsw-alias-text-primary'), false)
   assert.equal(source.includes('--dsw-spacing-'), false)
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(source), false, 'no hardcoded hex colours')
   // The settings column already scrolls: the page root must not claim full height.
   assert.equal(source.includes("height: '100%'"), false)
   // Native undo is preserved through insertText; Tab must not be trapped otherwise.

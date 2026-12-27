@@ -1,5 +1,6 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
+> **历史与现行说明（0.39.0）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
 > 本文件是**实现契约**（不是规格）。规格来源：`/tmp/acc-spec-v2/dsh-agent-control-center/PROMPT-FINAL.md`（v2，2026-11-28 20:51）。
 > 所有模块实现必须与本文件一致；与规格冲突时以规格为准，并在 PR/交付报告里写明。
 > 工作目录：`/home/ova/dsh/.artifacts/dsh-plugins/dsh-agent-control-center`（git 仓库外，`.artifacts/` 已 gitignore）
@@ -17,12 +18,12 @@ dsh-agent-control-center/
 ├── client.js               # Client 半区【构建产物，勿手改】由 scripts/build-client.mjs 生成
 ├── lib/
 │   ├── core/               # 基础设施（原子写/存储/信封/围栏/能力表/路径围栏/diff/日期…）
-│   └── modules/            # 每个模块一个文件（a-agents … n-remote）
+│   └── modules/            # 每个模块一个文件（a-agents … o-temperature）
 ├── src/client/             # Client 源码（拼接式，无打包器）
 │   ├── kernel.js           # 内核：注册表 / i18n / fetch / css / 共享组件
-│   ├── app.js              # 页面外壳：二级导航 + 内容区
-│   ├── pages/<id>.js       # 每个模块一个页面脚本
-│   └── i18n/<id>.js        # 每个模块自己的 zh/en 词条片段
+│   ├── app.js              # 外壳：单行 4 入口导航 + 使用统计一级分区 + 模型页温度小条
+│   ├── pages/*.js          # 页面脚本：overview / agents / diagnostics / usage / more
+│   └── i18n/*.js           # zh/en 词条片段（7 个文件）
 ├── locale/{zh,en}.json     # 包元数据文案（meta.title / meta.description）
 ├── icon.svg
 ├── scripts/build-client.mjs
@@ -36,10 +37,10 @@ dsh-agent-control-center/
 | npm 包名 / client module id | `dsh-agent-control-center` |
 | loader row id | `agent-control-center` |
 | 设置分区 id | `agent-control-center`（order `200`） |
-| HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`） |
+| HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`，GET `/pack?token=…`） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.6.0` |
+| 版本 | `0.39.0` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（照抄，勿改语义）：
@@ -48,7 +49,7 @@ dsh-agent-control-center/
 {
   "type": "module",
   "main": "index.js",
-  "exports": { ".": "./index.js", "./client": "./client.js", "./icon": "./icon.svg", "./package.json": "./package.json" },
+  "exports": { ".": "./index.js", "./client": "./client.js", "./icon": "./icon.svg", "./locale/*.json": "./locale/*.json", "./package.json": "./package.json" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings"] },
@@ -80,19 +81,27 @@ dsh-agent-control-center/
 
 ```js
 export const name = 'dsh-agent-control-center'
-export const Config = z.object({ /* 见上，全部有默认值 */ })   // 无 schemastery 依赖时手写校验，失败抛错（fail loud）
+export const VERSION = '0.39.0'   // 与 package.json 同步
+export const HTTP_PREFIX = '/__agent-control-center'
 export const inject = []            // 不硬注入任何服务：任何服务缺失都不许阻止激活（规格 §7.3）
-export function apply(ctx, config) { /* 建 core → 建模块表 → 注册路由 → 注册命令（可选） */ }
+export function apply(ctx, rawConfig) { /* 手写 normalizeConfig（失败抛错）→ createCore → registry.begin → 挂路由 */ }
 ```
 
-- 路由注册（唯一事实来源，照抄 `dsh-reasoning-effort` 已验证 idiom）：
+- 路由注册（当前实现）：只注入 `webServer` 以挂载前缀路由；`connection` 通过 `routeCtx.get('connection')` 按需读取并交给 `createHttp({ getConnection })`，不把 `connection` 作为硬依赖：
 
 ```js
-ctx.inject(['connection', 'webServer'], (routeCtx) => {
-  const connection = routeCtx.get('connection')
+ctx.inject(['webServer'], (routeCtx) => {
   const webServer = routeCtx.get('webServer')
-  if (!connection || !webServer) return
-  routeCtx.effect(() => webServer.register({ kind: 'prefix', path: PREFIX, handler }), 'acc: route')
+  if (!webServer || typeof webServer.register !== 'function') return
+  const http = createHttp({
+    prefix: HTTP_PREFIX,
+    version: VERSION,
+    getConnection: () => { try { return routeCtx.get('connection') } catch { return undefined } },
+    dispatch, // 先检查 HOST_WRITE_METHODS 的只读兼容闸，再 registry.dispatch
+    download, // 委派给 workspace 模块的 ZIP 下载
+    health: async () => ({ version, compat, prefix, startedAt, storageRoot, config, capabilities, modules }),
+  })
+  routeCtx.effect(() => webServer.register({ kind: 'prefix', path: HTTP_PREFIX, handler: http.handler }), 'acc: route')
 })
 ```
 
@@ -105,10 +114,11 @@ ctx.inject(['connection', 'webServer'], (routeCtx) => {
 |---|---|
 | `GET <PREFIX>/health` | 200，`{ok:true,value:{version,compat:{...},capabilities:{...},modules:[...]}}`；`compat` 为兼容层结论：`{status:'ready'\|'detecting', level:'full'\|'degraded'\|'unsupported'\|'unknown', version, versionSource, versionKnown, tested, readOnly, limits, reasons[]}` |
 | `POST <PREFIX>/api` | 唯一写/读通道，body `{method:string, params?:object}` |
+| `GET <PREFIX>/pack?token=…` | 工作区打包 ZIP 下载；与 `/api` 共用宿主来源信任；仅当 workspace 当前任务 `ready` 且 token 匹配时返回 200，否则 404；其它方法 405 |
 | Content-Type | 必须含 `application/json`，否则 415 |
 | body 上限 | 1 MiB（超限 413） |
 | 方法白名单 | 未知 method → **404**（不落到参数校验） |
-| 围栏 | `connection.requestRejection(request)` 返回 401/403 时直接返回，不执行任何逻辑（注意：它**只看 headers**，不校验 peer 地址）；connection 缺失时回退：`request.socket.remoteAddress` 必须回环，且 `Origin` 缺失或与 Host 同源，`sec-fetch-site: cross-site` 一律 403 |
+| 来源信任与鉴权 | **由宿主负责**：`connection.requestRejection(request)` 或 `connection.admit(request)`（0.2.3+）返回 401/403 时直接返回，不执行任何模块逻辑；connection 调用抛错时只记录日志并按宿主已放行处理，不转成拒绝。插件不再自建 Host/Origin/回环回退围栏；`config.allowedOrigins` 仅为旧配置兼容保留并展示，不参与来源判定 |
 | 成功 | HTTP 200，`{ok:true,value}` |
 | 失败 | `{ok:false,error:{code,message,hint?}}`，HTTP 状态由 code 映射：`bad_request`400 / `forbidden`403 / `not_found`404 / `conflict`409 / `too_large`413 / `unsupported_media_type`415 / `unprocessable`422 / `internal`500 / `not_supported`501 / `not_ready`503 |
 | 其它方法 | 405 |
@@ -116,11 +126,11 @@ ctx.inject(['connection', 'webServer'], (routeCtx) => {
 
 - 所有 handler 返回**纯 JSON 可序列化值**；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
 - handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（`perm` 见 §3.3）。
-- **只读写闸**：`compat.readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save/restore`、`sessions.archive/unarchive`、`templates.apply/create/update/delete/import`、`meta.importApply`、`diagnostics.fix`）返回 403 `forbidden`；插件自有存储的只读页面不受影响。
+- **只读写闸（已接线）**：`index.js` 的 `HOST_WRITE_METHODS` 在 `dispatch` 前拦截；当兼容判定未就绪或 `readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save/restore`、`sessions.archive/unarchive`、`templates.apply/create/update/delete/import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`）返回 403 `forbidden`；插件自有存储与只读方法不受影响。
 
 ### 2.3 方法命名
 
-`<module>.<action>`，module ∈ `agents|tools|sessions|usage|meta|diagnostics|templates|overview|instruction|workspace|health|quota|remote`。
+`<module>.<action>`，module ∈ `agents|tools|sessions|usage|meta|diagnostics|templates|overview|instruction|workspace|health|quota|remote|temperature`。
 示例：`agents.list`、`agents.read`、`agents.save`、`sessions.list`、`usage.overview`、`diagnostics.run`。
 方法名全局唯一，注册表重复注册 → 激活时 fail loud（`throw`），但被 `try/catch` 收敛为模块 BLOCKED。
 
@@ -143,7 +153,7 @@ export default function createModule(core) {
 }
 ```
 
-- **只读优先**：除模块 A 的保存/备份/恢复、模块 G 的应用（均走 A1-4 保存流程）、E 的导入、F 的安全修复外，不得写宿主数据。
+- **只读优先**：除模块 A 的保存/备份/恢复、模块 G 的应用（均走 A1-4 保存流程）、C 的会话归档/取消归档（经宿主工作区原语）、E 的导入（只写插件自有 `meta/imports/` 快照）、F 的安全修复（仅插件自有存储）与 N 的 Cloudflare Tunnel/DNS 应用（确认后、受只读闸限制）外，不得写宿主或外部数据。
 - 所有外部调用必须 `typeof svc?.method === 'function'` 守卫；不满足 → 返回 `{unavailable:true, reason}`，**不得抛 500**。
 - 禁止：直接 `rm` 会话、改 `workspace.json`、写其它插件目录、`require()` 宿主 client 包（规格 §11）。
 
@@ -237,28 +247,37 @@ window.__ModuleLoader__.load({
 
 约束：
 - 每个 `src/client/*.js` 是**脚本**（无 import/export），共享同一闭包；如需跨文件符号，挂到内核对象 `ACC` 上。
-- 页面脚本只允许 `ACC.registerPage({ id, order, titleKey, render })`；`render(ACC, props)` 返回 React 元素。
-- `client.js` 单文件 ≤ 1.5 MiB；构建脚本必须 `node --check client.js` 自检。
+- 页面脚本只允许 `ACC.registerPage({ id, order, titleKey, render, inConsole? })`；`render` 接收 `{ t, navigate }` 并返回 React 元素。
+- `client.js` 单文件 ≤ 1.5 MiB；构建脚本会做语法检查、factory 执行自检、zh/en key 对齐与体积上限检查。
 - 禁止 `require()` 宿主 client 包（只允许 `require('react')`）、禁止操作 `document.body` 追加应用、禁止读其它插件 DOM。
 
 ### 4.2 插件对象（app.js 末尾）
 
 ```js
 function apply(ctx) {
-  const t = ctx.locale.bind(NS)
-  ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'acc: dictionaries')
+  const t = ctx.locale.bind(ACC.NS)
+  ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
   ctx.effect(() => { /* 注入 <style data-plugin="dsh-agent-control-center"> */ }, 'acc: styles')
+  // 控制台（4 入口）+ 使用统计一级分区 + 两者图标 + 模型页温度小条 + 侧栏今日用量 chip
+  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
+    { name: 'sidebar.footer.action', id: 'acc-daily-usage', order: 1, label: () => t('usage.chipLabel') },
+    (slotProps) => h(DailyUsageChip, { ...slotProps, t }),
+  ))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'agent-control-center', order: 200,
-    label: () => t('nav.title'), locale: NS,
-  }, Section))
-  return ...  // 不需要
+    label: () => t('nav.title'), locale: ACC.NS,
+  }, (slotProps) => h(AccSection, { ...slotProps, t })))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'agent-control-usage', order: 210,
+    label: () => t('usage.sectionLabel'), locale: ACC.NS,
+  }, (slotProps) => h(StandaloneSection, { ...slotProps, t, pageId: 'usage', titleKey: 'usage.sectionLabel', descriptionKey: 'usage.sectionDescription' })))
+  // settings.section.icon 按与 section 相同的 id 寻址；settings.models.footer 注册温度小条（id 'acc-temperature'）
 }
 return { inject: ['slots', 'locale'], apply }
 ```
 
 - 语言切换时 `label` 必须刷新：`t` 来自 `ctx.locale.bind`（响应式），不要缓存字符串。
-- 只有一个一级入口（settings.section）；内部二级导航由 `app.js` 自绘（宽屏左侧导航 / 窄屏顶部下拉）。
+- 当前注册两个一级设置分区（`agent-control-center` order 200 与 `agent-control-usage` order 210，各自带 `settings.section.icon`），以及 `settings.models.footer` 的温度小条与 `sidebar.footer.action` 的今日用量 chip。控制台内部是单行 4 入口导航（**总览 / AGENTS.md / 诊断 / 更多**）；使用统计页面带 `inConsole:false`，只在一级分区渲染，不在控制台导航重复出现。
 
 ### 4.3 数据访问
 
@@ -284,7 +303,7 @@ ACC.api(method, params, { signal })  // POST，文档相对 URL: new URL('__agen
   - 焦点环：`--dsw-focus-ring-color` / `--dsw-focus-ring-width`；浮层：`--dsw-elevation-panel|prominent|soft`
   - **不存在** `--dsw-spacing-*`/gap/padding token（官方一律写死 px：4/8/12/16/24）；**不存在** `--dsw-alias-text-primary` 这类名字
   - 亮暗色由宿主在 `<body>` 上覆盖同名 alias 变量 → **不要写 `@media (prefers-color-scheme: dark)` 分支**，也不要用 `--dsw-static-*`
-- **布局**：设置面板内容列已给 `padding: 0 24px 24px` 且 `overflow-y: auto`；页面根只做纵向节奏（`padding: 8px 0; display:flex; gap:16px`），**不要**再接管 `height/overflow`（会双滚动条）。
+- **布局**：设置面板内容列已给 `padding: 0 24px 24px` 且 `overflow-y: auto`；页面根只做纵向节奏（当前 `padding: 8px 0; display:flex; gap:12px`），**不要**再接管 `height/overflow`（会双滚动条）。
 - **二次确认**：一律用 `C.Modal`（内部优先用宿主 `Modal` 原语：portal 到 body、Esc 只关最上层、Tab 焦点圈定、关闭后还原；缺失时退回自绘）。不要自建 toast —— 宿主**没有全局 toast 服务**，临时反馈用行内 `C.Notice`。
 - 图/表：表格必须有 `<th>`；条形图必须有 `title` 或 `aria-label` 文本等价物。
 - 只允许 `require('react')`（kernel 已处理），页面文件里不得出现任何 `require`/fetch。
@@ -294,9 +313,9 @@ ACC.api(method, params, { signal })  // POST，文档相对 URL: new URL('__agen
 
 ### 4.5 i18n
 
-- `src/client/i18n/<module>.js` 形如：
+- `src/client/i18n/<module>.js` 形如（当前片段：agents / common / diagnostics / more / overview / templates / usage，共 7 个）：
 ```js
-ACC.i18n.add({ zh: { 'agents.title': 'AGENTS.md', ... }, en: { ... } })
+ACC.addI18n({ zh: { 'nav.agents': 'AGENTS.md', ... }, en: { ... } })
 ```
 - key 规范：`<module>.<...>`；`nav.*` 为导航标题；`common.*` 共享。
 - 构建脚本把 `ACC.i18n` 汇总为 `DICT` 交给 `ctx.locale.register(NS, DICT)`。
@@ -318,14 +337,20 @@ ACC.i18n.add({ zh: { 'agents.title': 'AGENTS.md', ... }, en: { ... } })
 | 模块 | Host | Client | i18n | 测试 |
 |---|---|---|---|---|
 | A 指令文件 | `lib/modules/a-agents.js`, `lib/core/markdown-checks.js`, `lib/core/diff.js`(共享，A 先建) | `src/client/pages/agents.js` | `src/client/i18n/agents.js` | `tests/agents.test.mjs` |
-| B 工具 | `lib/modules/b-tools.js` | `pages/tools.js` | `i18n/tools.js` | `tests/tools.test.mjs` |
-| C 会话 | `lib/modules/c-sessions.js`（页面由 `@240xu/dsh-message-ops` 提供，本插件无页） | — | — | `tests/sessions.test.mjs` |
+| B 工具 | `lib/modules/b-tools.js` | `pages/more.js`（工具面板） | `i18n/more.js` | `tests/tools.test.mjs` |
+| C 会话 | `lib/modules/c-sessions.js` | `pages/more.js`（会话面板） | `i18n/more.js` | `tests/sessions.test.mjs` |
 | D 统计 | `lib/modules/d-usage.js`, `lib/core/usage-ledger.js` | `pages/usage.js`（**只作设置的一级分区渲染，不进控制台导航**） | `i18n/usage.js` | `tests/usage.test.mjs` |
-| E Agent 信息 | `lib/modules/e-meta.js` | `pages/meta.js` | `i18n/meta.js` | `tests/meta.test.mjs` |
+| E Agent 信息 | `lib/modules/e-meta.js` | `pages/more.js`（运行时面板） | `i18n/more.js` | `tests/meta.test.mjs` |
 | F 诊断 | `lib/modules/f-diagnostics.js` | `pages/diagnostics.js` | `i18n/diagnostics.js` | `tests/diagnostics.test.mjs` |
-| G 模板 | `lib/modules/g-templates.js`, `templates/*.json` | `pages/templates.js` | `i18n/templates.js` | `tests/templates.test.mjs` |
+| G 模板 | `lib/modules/g-templates.js`, `templates/*.json` | `pages/agents.js`（模板弹窗） | `i18n/templates.js` | `tests/templates.test.mjs` |
 | H 总览 | `lib/modules/h-overview.js` | `pages/overview.js` | `i18n/overview.js` | `tests/overview.test.mjs` |
-| 内核 | `index.js`, `lib/core/*`(除上面两个) | `kernel.js`, `app.js`, `pages/shell.js` | `i18n/common.js` | `tests/core.test.mjs`, `tests/http.test.mjs` |
+| J 指令预览 | `lib/modules/j-instruction.js` | `pages/more.js`（指令预览面板）、`pages/agents.js`（生效预览调用） | `i18n/more.js` | `tests/instruction.test.mjs` |
+| K 工作区 | `lib/modules/k-workspace.js` | `pages/more.js`（工作区面板） | `i18n/more.js` | `tests/workspace.test.mjs` |
+| L 健康 | `lib/modules/l-health.js` | `pages/diagnostics.js`（技术详情） | `i18n/diagnostics.js` | `tests/health-check.test.mjs` |
+| M 额度 | `lib/modules/m-quota.js` | `pages/usage.js` | `i18n/usage.js` | `tests/quota.test.mjs` |
+| N 远程 | `lib/modules/n-remote.js` | `pages/more.js`（远程面板） | `i18n/more.js` | `tests/remote.test.mjs` |
+| O 温度 | `lib/modules/o-temperature.js` | `app.js`（模型页温度小条） | `i18n/common.js` | `tests/temperature.test.mjs` |
+| 内核 | `index.js`, `lib/core/*`(除上面专用文件) | `kernel.js`, `app.js` | `i18n/common.js` | `tests/core.test.mjs`, `tests/http.test.mjs` |
 
 **共享文件只由内核 owner（Lead）修改**：`index.js`、`lib/core/*`、`package.json`、`cordis.patch.yml`、`scripts/*`、`src/client/kernel.js`、`src/client/app.js`、`tests/core.test.mjs`。模块 agent 只能写自己那几列；如需改共享文件，先向 Lead 提需求。
 

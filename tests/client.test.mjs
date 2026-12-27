@@ -23,9 +23,20 @@ function element(type, props, ...children) {
   return { type, props: props ?? {}, children: children.flat(Infinity) }
 }
 
-/** A hook shim whose state is stored per render pass. */
+/**
+ * A hook shim with per-component state cells, mirroring React's instance
+ * ownership: a conditional component can mount without shifting the hook cells
+ * of its siblings. Component paths are derived from the render tree (key or
+ * sibling index), so re-renders find the same cells.
+ */
 function makeReact() {
-  const store = { cells: [], index: 0, effects: [], cleanups: [] }
+  const store = { scopes: new Map(), current: null, fallback: { cells: [], index: 0 }, effects: [], cleanups: [] }
+  function slot() {
+    const scope = store.current ?? store.fallback
+    const cell = scope.index
+    scope.index += 1
+    return [scope, cell]
+  }
   return {
     store,
     h: element,
@@ -33,73 +44,114 @@ function makeReact() {
       createElement: element,
       Fragment: 'fragment',
       useState: (initial) => {
-        const cell = store.index
-        store.index += 1
-        if (store.cells[cell] === undefined) store.cells[cell] = typeof initial === 'function' ? initial() : initial
-        return [store.cells[cell], (value) => { store.cells[cell] = typeof value === 'function' ? value(store.cells[cell]) : value }]
+        const [scope, cell] = slot()
+        if (scope.cells[cell] === undefined) scope.cells[cell] = typeof initial === 'function' ? initial() : initial
+        return [scope.cells[cell], (value) => { scope.cells[cell] = typeof value === 'function' ? value(scope.cells[cell]) : value }]
       },
       useRef: (initial) => {
-        const cell = store.index
-        store.index += 1
-        if (store.cells[cell] === undefined) store.cells[cell] = { current: initial }
-        return store.cells[cell]
+        const [scope, cell] = slot()
+        if (scope.cells[cell] === undefined) scope.cells[cell] = { current: initial }
+        return scope.cells[cell]
       },
       useCallback: (fn) => fn,
       useMemo: (fn) => fn(),
-      useEffect: (fn) => {
+      useEffect: (fn, deps) => {
         // Deferred so a render pass can collect them; the driver below flushes
-        // them and re-renders, which is what a real effects pass does.
-        store.effects.push(fn)
+        // them and re-renders, which is what a real effects pass does. The
+        // dependency list is honored like React's: an effect only re-runs when
+        // a dependency changes (or none were given), so a page's loader does
+        // not fire again on every render pass and error states stay observable.
+        const [scope, cell] = slot()
+        const previous = scope.cells[cell]
+        const nextDeps = Array.isArray(deps) ? [...deps] : undefined
+        const changed = previous === undefined
+          || previous === null
+          || typeof previous !== 'object'
+          || nextDeps === undefined
+          || !Array.isArray(previous.deps)
+          || previous.deps.length !== nextDeps.length
+          || nextDeps.some((value, index) => !Object.is(value, previous.deps[index]))
+        if (!changed) return
+        const entry = previous !== null && typeof previous === 'object' ? previous : { cleanup: undefined }
+        entry.deps = nextDeps
+        scope.cells[cell] = entry
+        store.effects.push(() => {
+          if (typeof entry.cleanup === 'function') entry.cleanup()
+          entry.cleanup = fn()
+          return entry.cleanup
+        })
       },
     },
   }
 }
 
-/** Flatten a rendered tree into its text, skipping null children. */
-/**
- * Render a component to its final text: draw, run the effects it registered, wait
- * for the promises they start, and draw again until nothing changes.
- * @param {any} component
- * @param {Record<string, unknown>} props
- * @param {{ cells: any[], effects: Array<Function> }} store
- * @returns {Promise<string>}
- */
-async function renderToText(component, props, store) {
-  let text = ''
-  for (let pass = 0; pass < 20; pass += 1) {
-    store.index = 0
-    store.effects = []
-    const next = textOf(component(props))
-    if (next === text) return text
-    text = next
-    // Run the effects, then let their promises settle before drawing again.
-    for (const effect of store.effects) {
-      const cleanup = effect()
-      if (typeof cleanup === 'function') store.cleanups.push(cleanup)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0))
+/** Stable path for one child in a render tree; keys win over sibling index. */
+function childPath(parentPath, child, index) {
+  const key = child !== null && typeof child === 'object' && child.props !== undefined && child.props !== null && child.props.key !== undefined
+    ? `#${String(child.props.key)}`
+    : `@${index}`
+  const kind = child !== null && typeof child === 'object' && child.type !== undefined
+    ? (typeof child.type === 'function' ? (child.type.name || 'Component') : child.type)
+    : 'text'
+  return `${parentPath}/${kind}${key}`
+}
+
+/** Render one function component under its own stable hook scope. */
+function renderComponent(node, path, store, renderNode) {
+  if (renderDepth > 60) throw new Error('render recursion: a component rendered itself')
+  const name = typeof node.type === 'function' ? (node.type.name || 'Component') : 'Component'
+  const key = `${path}::${name}`
+  let scope = store.scopes.get(key)
+  if (scope === undefined) {
+    scope = { cells: [], index: 0 }
+    store.scopes.set(key, scope)
   }
-  return text
+  const previous = store.current
+  store.current = scope
+  scope.index = 0
+  renderDepth += 1
+  try {
+    const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
+    return renderNode(node.type(props), `${key}/r`, store)
+  } finally {
+    renderDepth -= 1
+    store.current = previous
+  }
+}
+
+/** Render the root component (usually a page's `render` arrow) under its own scope. */
+function renderRoot(component, props, store, renderNode) {
+  const scopeKey = `root::${component.name || 'Root'}`
+  let scope = store.scopes.get(scopeKey)
+  if (scope === undefined) {
+    scope = { cells: [], index: 0 }
+    store.scopes.set(scopeKey, scope)
+  }
+  const previous = store.current
+  store.current = scope
+  scope.index = 0
+  renderDepth = 0
+  let tree
+  try {
+    tree = component(props ?? {})
+  } finally {
+    store.current = previous
+  }
+  return renderNode(tree, scopeKey, store)
 }
 
 /** Render depth guard: a component that renders itself would otherwise loop. */
 let renderDepth = 0
 
-/** Like textOf, but also collects every host element (with its live props). */
-function walkHosts(node, hosts) {
+/** Like textOf, but also collects every host element (with their live props). */
+function walkHosts(node, hosts, path = 'root', store = null) {
   if (node === null || node === undefined || node === false || node === true) return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map((child) => walkHosts(child, hosts)).join('')
+  if (Array.isArray(node)) return node.map((child, index) => walkHosts(child, hosts, childPath(path, child, index), store)).join('')
   if (typeof node !== 'object') return ''
   if (typeof node.type === 'function') {
-    if (renderDepth > 40) throw new Error('render recursion: a component rendered itself')
-    renderDepth += 1
-    try {
-      const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
-      return walkHosts(node.type(props), hosts)
-    } finally {
-      renderDepth -= 1
-    }
+    if (store === null) throw new Error('walkHosts: function components need the render store')
+    return renderComponent(node, path, store, (tree, nextPath, scopeStore) => walkHosts(tree, hosts, nextPath, scopeStore))
   }
   if (typeof node.type === 'string') {
     hosts.push(node)
@@ -113,7 +165,7 @@ function walkHosts(node, hosts) {
       }
     }
   }
-  return walkHosts(node.children, hosts)
+  return walkHosts(node.children, hosts, `${path}/c`, store)
 }
 
 /** Plain text of a host element's children (labels only; no hook re-entry expected). */
@@ -130,6 +182,31 @@ function plainText(node) {
 }
 
 /**
+ * Render a component to its final text: draw, run the effects it registered, wait
+ * for the promises they start, and draw again until nothing changes.
+ * @param {any} component
+ * @param {Record<string, unknown>} props
+ * @param {{ effects: Array<Function>, cleanups: Array<Function> }} store
+ * @returns {Promise<string>}
+ */
+async function renderToText(component, props, store) {
+  let text = ''
+  for (let pass = 0; pass < 20; pass += 1) {
+    store.effects = []
+    const next = renderRoot(component, props, store, (node, path, scopeStore) => textOf(node, path, scopeStore))
+    if (next === text) return text
+    text = next
+    // Run the effects, then let their promises settle before drawing again.
+    for (const effect of store.effects) {
+      const cleanup = effect()
+      if (typeof cleanup === 'function') store.cleanups.push(cleanup)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  return text
+}
+
+/**
  * Render a page and return its final text plus its current host elements, so a
  * test can invoke a real onClick/onChange handler and render again.
  */
@@ -138,11 +215,10 @@ async function renderInteractive(component, props, store) {
   let lastText = null
   let stable = 0
   for (let pass = 0; pass < 30; pass += 1) {
-    store.index = 0
     store.effects = []
     renderDepth = 0
     hostList = []
-    const nextText = walkHosts(component(props), hostList)
+    const nextText = renderRoot(component, props, store, (node, path, scopeStore) => walkHosts(node, hostList, path, scopeStore))
     if (nextText === lastText) stable += 1
     else stable = 0
     lastText = nextText
@@ -167,28 +243,25 @@ function findButton(view, label) {
   return findButtons(view, label)[0]
 }
 
+/** Buttons whose accessible text equals the label (e.g. a confirm CTA). */
+function findExactButtons(view, label) {
+  return view.hosts.filter((node) => node.type === 'button' && plainText(node.children).trim() === label)
+}
+
 function findCollapsedDisclosure(view, label) {
   return view.hosts.find((node) => node.type === 'button' && node.props['aria-expanded'] === false && plainText(node.children).includes(label))
 }
 
-function textOf(node) {
+function textOf(node, path = 'root', store = null) {
   if (node === null || node === undefined || node === false || node === true) return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (Array.isArray(node)) return node.map((child, index) => textOf(child, childPath(path, child, index), store)).join('')
   if (typeof node !== 'object') return ''
   if (typeof node.type === 'function') {
-    if (renderDepth > 40) throw new Error('render recursion: a component rendered itself')
-    renderDepth += 1
-    try {
-      // React puts element children into `props.children`; a host component
-      // reads them from there, so the shim has to do the same.
-      const props = node.children.length > 0 ? { ...node.props, children: node.children } : node.props
-      return textOf(node.type(props))
-    } finally {
-      renderDepth -= 1
-    }
+    if (store === null) throw new Error('textOf: function components need the render store')
+    return renderComponent(node, path, store, (tree, nextPath, scopeStore) => textOf(tree, nextPath, scopeStore))
   }
-  return textOf(node.children)
+  return textOf(node.children, `${path}/c`, store)
 }
 
 /**
@@ -592,7 +665,7 @@ test('design: the temperature card registers in the official Models page footer'
   assert.equal(typeof rendered, 'object')
 })
 
-test('console: three pages in a single navigation row, usage stays its own section', async () => {
+test('console: four pages in a single navigation row, usage stays its own section', async () => {
   const app = await loadApp({
     'overview.summary': {
       usageToday: { available: true, calls: 2, totalTokens: 1234, enabled: true, pending: false },
@@ -602,21 +675,40 @@ test('console: three pages in a single navigation row, usage stays its own secti
       modules: [],
     },
   })
-  const ids = app.ACC.consolePages().map((page) => page.id)
-  assert.deepEqual(ids, ['overview', 'agents', 'diagnostics'], 'only the three front pages are in the console')
+  const pages = app.ACC.consolePages().map((page) => ({ id: page.id, order: page.order }))
+  assert.deepEqual(pages, [
+    { id: 'overview', order: 10 },
+    { id: 'agents', order: 20 },
+    { id: 'diagnostics', order: 70 },
+    { id: 'more', order: 80 },
+  ], 'the four front pages stay ordered overview, agents, diagnostics and the More hub')
   const sections = app.slots.filter((slot) => slot.descriptor.name === 'settings.section')
   assert.deepEqual(sections.map((slot) => slot.descriptor.id).sort(), ['agent-control-center', 'agent-control-usage'], 'two first-level settings sections remain')
   const consoleSlot = sections.find((slot) => slot.descriptor.id === 'agent-control-center')
-  const text = await renderToText(consoleSlot.component, { t: app.translate }, app.react.store)
-  assert.match(text, /总览/)
-  assert.match(text, /AGENTS\.md/)
-  assert.match(text, /诊断/)
-  assert.match(text, /运行正常/)
-  assert.doesNotMatch(text, /工具管理|Agent 信息|远程访问|健康检查|指令预览|工作区打包|模板中心/)
-  assert.doesNotMatch(text, /使用统计/, 'usage is not duplicated inside the console navigation')
+  let view = await renderInteractive(consoleSlot.component, { t: app.translate }, app.react.store)
+  assert.match(view.text, /总览/)
+  assert.match(view.text, /AGENTS\.md/)
+  assert.match(view.text, /诊断/)
+  assert.match(view.text, /更多/)
+  assert.match(view.text, /运行正常/)
+  assert.doesNotMatch(view.text, /使用统计/, 'usage is not duplicated inside the console navigation')
+  // Clicking the More tab mounts the new hub page and its default panel.
+  const moreTab = findButton(view, '更多')
+  assert.ok(moreTab, `the More tab must be a button in the console nav; got: ${view.text.slice(0, 300)}`)
+  moreTab.props.onClick()
+  view = await renderInteractive(consoleSlot.component, { t: app.translate }, app.react.store)
+  const pageId = view.hosts.find((node) => node.props && node.props['data-acc-page'] !== undefined)
+  assert.equal(pageId.props['data-acc-page'], 'more', 'the More page owns the content area after switching')
+  // The shared hook shim stores cells by traversal index, not per mounted
+  // component, so only the page registration is asserted through the shell;
+  // the panels themselves are rendered directly in the More tests below.
+  for (const label of ['工具', '运行时', '指令预览', '会话', '工作区', '远程']) {
+    assert.ok(findButton(view, label), `MorePage tab ${label} must render after switching`)
+  }
+  for (const cleanup of app.react.store.cleanups.splice(0)) cleanup()
 })
 
-test('overview: only the calm status, today line and shortcuts are on the first screen', async () => {
+test('overview: only the calm status, today card and meta strip are on the first screen', async () => {
   const client = await loadClient({})
   client.answers['overview.summary'] = {
     pluginVersion: '0.0.0-test',
@@ -629,11 +721,22 @@ test('overview: only the calm status, today line and shortcuts are on the first 
   const page = client.pages.get('overview')
   const text = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.match(text, /运行正常/)
-  assert.match(text, /调用 7 次/)
-  assert.match(text, /编辑 AGENTS\.md/)
+  assert.match(text, /没有需要处理的问题/)
   assert.match(text, /查看诊断/)
+  assert.match(text, /今日用量/)
+  assert.match(text, /Tokens/)
+  assert.match(text, /4\.3K/)
+  assert.match(text, /调用次数/)
+  assert.match(text, /7/)
+  assert.match(text, /缓存命中/)
+  assert.match(text, /编辑 AGENTS\.md/)
+  assert.match(text, /环境与状态/)
+  assert.match(text, /3\/3 个模块就绪/)
+  assert.match(text, /Profile web · DSH 9\.9\.9/)
   assert.match(text, /技术详情/)
-  assert.doesNotMatch(text, /宿主原始|个接口|工作目录|数据目录|FULL ×/)
+  assert.match(text, /环境与模块状态/)
+  // Folded technical details do not print the verbose environment paths yet.
+  assert.doesNotMatch(text, /宿主原始|个接口|工作目录|数据目录|安装目录|FULL ×/)
 })
 
 test('overview: real problems replace the calm line and point at the owning page', async () => {
@@ -670,9 +773,9 @@ test('kernel: ACC.fmt.bytes localizes its unavailable fallback and kernel owns A
   assert.equal(agents.includes('ACC.l10n = (function createL10n()'), false, 'pages must not define the shared l10n helper')
 })
 
-test('i18n: only the five active fragments exist', async () => {
+test('i18n: only the seven active fragments exist', async () => {
   const files = (await readdir(path.join(SRC, 'i18n'))).filter((name) => name.endsWith('.js')).sort()
-  assert.deepEqual(files, ['agents.js', 'common.js', 'diagnostics.js', 'overview.js', 'usage.js'])
+  assert.deepEqual(files, ['agents.js', 'common.js', 'diagnostics.js', 'more.js', 'overview.js', 'templates.js', 'usage.js'])
 })
 
 test('overview: unavailable sources render unknown state, never the green all-good line', async () => {
@@ -691,7 +794,8 @@ test('overview: unavailable sources render unknown state, never the green all-go
   assert.match(unknownText, /部分状态未知/, 'the unknown state must be named')
   assert.match(unknownText, /模块仍在初始化/, 'the unavailable reason must stay visible')
 
-  client.answers['overview.summary'] = {
+  const healthy = await loadClient({})
+  healthy.answers['overview.summary'] = {
     pluginVersion: '0.0.0-test',
     environment: {},
     modules: [],
@@ -699,7 +803,7 @@ test('overview: unavailable sources render unknown state, never the green all-go
     diagnostics: { available: true, error: 0, warn: 0 },
     agents: { available: true, issues: { error: 0, warn: 0 } },
   }
-  const goodText = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const goodText = await renderToText(healthy.pages.get('overview').render, { t: healthy.translate, navigate() {} }, healthy.react.store)
   assert.match(goodText, /运行正常/)
 })
 
@@ -1269,4 +1373,1188 @@ test('templates modal: the freshly selected template resets previous variable va
   view = await renderAgents(client)
   const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === '项目名')
   assert.equal(inputAfter.props.value, '', 'switching templates resets the variable input')
+})
+
+/* -------------------------------------------------------------------------- */
+/* More page (tools, runtime, instruction preview, sessions, workspace, remote) */
+/* -------------------------------------------------------------------------- */
+
+/** Minimal tools.list answer so the default More panel mounts cleanly. */
+function primeMoreTools(client) {
+  client.answers['tools.list'] = {
+    available: true,
+    items: [],
+    registry: { globalCount: 0, liveAgents: [] },
+    currentAgent: { available: false },
+    truncated: false,
+  }
+}
+
+/** Render the More page and switch to one named panel through its real tab. */
+async function openMoreTab(client, tabKey) {
+  const page = client.pages.get('more')
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const tab = view.hosts.find((node) => node.type === 'button' && node.props.role === 'tab' && node.props.id === `acc-more-tab-${tabKey}`)
+  assert.ok(tab, `More tab ${tabKey} must render`)
+  tab.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  return view
+}
+
+test('more: tool inventory lists, filters, opens detail and retries after an error', async () => {
+  const client = await loadClient({})
+  let listAttempts = 0
+  client.answers['tools.list'] = () => {
+    listAttempts += 1
+    if (listAttempts === 1) throw new Error('temporary tools failure')
+    return {
+      available: true,
+      items: [
+        {
+          name: 'alpha_tool',
+          description: 'Alpha description',
+          source: { kind: 'global' },
+          status: { visibleToCurrentAgent: 'yes', called: 'yes' },
+          history: { available: true, calls: 3, successRate: { available: true, value: 0.75 }, lastCallAt: '2026-12-06T10:00:00.000Z' },
+        },
+        {
+          name: 'beta_mcp',
+          description: 'Beta description',
+          source: { kind: 'mcp', server: 'srv' },
+          status: { visibleToCurrentAgent: 'no', called: 'no' },
+          history: { available: true, calls: 0 },
+        },
+      ],
+      registry: { globalCount: 2, liveAgents: ['a1', 'a2'] },
+      currentAgent: { available: true, id: 'agent-one' },
+      truncated: false,
+    }
+  }
+  let detailParams = null
+  client.answers['tools.detail'] = (params) => {
+    detailParams = params
+    return {
+      available: true,
+      name: 'alpha_tool',
+      description: 'Alpha description',
+      source: { kind: 'global' },
+      status: { registered: 'yes', visibleToCurrentAgent: 'yes', called: 'yes' },
+      registeredWhere: ['toolRegistry'],
+      schemaSource: 'zod',
+      definition: {
+        available: true, parameterCount: 2, timeoutMs: 1500,
+        definitionComplete: true, schemaParsable: true, hasExecute: true, hasOutput: true,
+      },
+      schema: { available: true, parameters: { text: '{"type":"object","properties":{"q":{"type":"string"}}}', truncated: false } },
+      visibility: {
+        agents: [{ id: 'agent-one', visible: true, conditional: false }],
+        presets: [{ id: 'preset-a', visible: true }],
+      },
+      checks: { issues: [] },
+      history: {
+        available: true, calls: 3, successes: 2, failures: 1, unpaired: 0,
+        successRate: { available: true, value: 0.6667 },
+        lastCallAt: '2026-12-06T10:00:00.000Z',
+        lastFailureAt: null,
+        duration: { available: true, medianMs: 12, samples: 3, avgMs: 14, minMs: 8, maxMs: 20 },
+        errorClusters: [], failureSamples: [],
+      },
+    }
+  }
+  const page = client.pages.get('more')
+  assert.equal(page.id, 'more')
+  assert.equal(page.order, 80)
+  assert.equal(page.titleKey, 'nav.more')
+  assert.equal(page.descriptionKey, 'nav.desc.more')
+  assert.equal(client.translate(page.titleKey), '更多')
+  assert.ok(client.translate(page.descriptionKey).length > 0)
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.deepEqual(client.apiCalls, ['tools.list'], 'only the default tools panel loads on mount')
+  assert.match(view.text, /工具清单不可用/)
+  assert.match(view.text, /temporary tools failure/)
+  const retry = findButton(view, client.translate('common.retry'))
+  assert.ok(retry, 'the tool list error offers retry')
+  retry.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.equal(listAttempts, 2)
+  assert.deepEqual(client.apiCalls, ['tools.list', 'tools.list'], 'no other panel is prefetched')
+  assert.match(view.text, /全局工具 2/)
+  assert.match(view.text, /当前 Agent agent-one/)
+  assert.match(view.text, /活跃 Agent 2/)
+  assert.match(view.text, /alpha_tool/)
+  assert.match(view.text, /beta_mcp/)
+  assert.match(view.text, /MCP · srv/)
+  assert.match(view.text, /可见/)
+  assert.match(view.text, /不可见/)
+
+  // Filtering is client-side: no extra RPC, rows and count update.
+  const search = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('more.tools.searchLabel'))
+  assert.ok(search, 'the tool search input must render')
+  search.props.onChange({ target: { value: 'beta' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /beta_mcp/)
+  assert.doesNotMatch(view.text, /alpha_tool/)
+  assert.match(view.text, /1 \/ 2/)
+  assert.deepEqual(client.apiCalls, ['tools.list', 'tools.list'], 'filtering must not call the host')
+  const cleared = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('more.tools.searchLabel'))
+  cleared.props.onChange({ target: { value: '' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /alpha_tool/)
+
+  // Detail modal fetches tools.detail for the row that was opened.
+  const detailButton = findButtons(view, client.translate('common.detail'))[0]
+  assert.ok(detailButton, 'each row must offer a detail action')
+  detailButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.equal(detailParams.name, 'alpha_tool')
+  assert.equal(detailParams.includePresets, true)
+  assert.match(view.text, /工具详情：alpha_tool/)
+  assert.match(view.text, /\{"type":"object","properties":\{"q":\{"type":"string"\}\}\}/)
+  assert.match(view.text, /agent-one/)
+  assert.match(view.text, /preset-a/)
+  assert.match(view.text, /66\.7%/)
+  assert.match(view.text, /12 ms/)
+  assert.match(view.text, /没有静态检查问题/)
+  const close = findButtons(view, client.translate('common.close')).at(-1)
+  close.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.equal(view.text.includes('工具详情：alpha_tool'), false, 'closing removes the detail modal')
+})
+
+test('more: runtime panel renders agents and presets, opens preset detail, exports config and previews import diff', async () => {
+  const client = await loadClient({})
+  primeMoreTools(client)
+  let presetParams = null
+  client.answers['meta.agents'] = {
+    agents: {
+      available: true,
+      items: [{
+        id: 'agent-1',
+        name: { available: true, value: 'Agent One' },
+        status: 'running',
+        preset: { available: true, value: 'default' },
+        model: { available: true, value: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' } },
+        sessions: { available: true, value: 2 },
+        toolCount: { available: true, value: 5 },
+        agentsMd: { available: true, present: true, inChain: true },
+      }],
+    },
+    models: { default: { available: true, value: { provider: 'deepseek', model: 'chat' } } },
+    sessions: { available: true, total: 4 },
+  }
+  client.answers['meta.presets'] = {
+    available: true,
+    total: 1,
+    truncated: false,
+    items: [{
+      id: 'default',
+      name: 'Default',
+      isDefault: true,
+      broken: null,
+      model: { available: true, value: { provider: 'deepseek', model: 'chat' } },
+      tools: { available: true, visible: 3, conditional: 1 },
+      sessions: { available: true, value: 2 },
+      composition: { available: true, rowCount: 2 },
+    }],
+  }
+  client.answers['meta.preset'] = (params) => {
+    presetParams = params
+    return {
+      available: true,
+      preset: {
+        id: 'default',
+        name: 'Default',
+        description: 'Default preset description',
+        model: { available: true, value: { provider: 'deepseek', model: 'chat' } },
+        tools: { available: true, value: 3 },
+        sessions: { available: true, value: 2 },
+        composition: {
+          available: true, rowCount: 1, truncated: false,
+          rows: [{ moduleName: 'mod-a', entryId: 'entry-1', enabled: true, condition: null }],
+        },
+      },
+      document: { available: true, content: 'name: default\nrows:\n  - mod-a\n', bytes: 28, truncated: false },
+    }
+  }
+  client.answers['meta.export'] = {
+    schemaVersion: 1,
+    exportedAt: '2026-12-06T10:00:00.000Z',
+    presets: [{ id: 'p1' }],
+    agents: [{ id: 'a1' }],
+    warnings: [],
+    truncated: false,
+  }
+  let previewParams = null
+  client.answers['meta.importPreview'] = (params) => {
+    previewParams = params
+    return {
+      available: true,
+      documentSummary: { presetCount: 2, agentCount: 1, schemaVersion: 1, bytes: 120 },
+      diff: {
+        presets: {
+          added: [{ id: 'new-one', name: 'New One' }],
+          removed: [],
+          modified: [{
+            id: 'old-one',
+            name: 'Old One',
+            fields: [{ field: 'model', current: 'm-old', target: 'm-new' }],
+            composition: {
+              changed: true,
+              removed: [{ text: 'removed row' }],
+              added: [{ text: 'added row' }],
+              truncated: false,
+            },
+          }],
+          unchanged: 1,
+        },
+        models: { changed: true, fields: [{ field: 'default', current: 'm1', target: 'm2', changed: true }] },
+        agents: { added: ['a2'], removed: [] },
+      },
+      writeability: {
+        pluginState: { available: true, target: '/snap/state.json' },
+        hostPresets: { available: false, reason: 'read-only host config' },
+        hostModels: { available: false, reason: 'read-only host config' },
+        hostAgents: { available: false, reason: 'read-only host config' },
+      },
+      applySupported: { pluginState: true },
+    }
+  }
+  let view = await openMoreTab(client, 'runtime')
+  assert.ok(client.apiCalls.includes('meta.agents'))
+  assert.ok(client.apiCalls.includes('meta.presets'))
+  assert.equal(client.apiCalls.includes('meta.preset'), false, 'preset detail is not fetched until opened')
+  assert.match(view.text, /Agent One/)
+  assert.match(view.text, /deepseek\/chat · high/)
+  assert.match(view.text, /活跃 Agent 1/)
+  assert.match(view.text, /预设 1/)
+  assert.match(view.text, /会话总数 4/)
+  assert.match(view.text, /Default/)
+  assert.match(view.text, /默认/)
+  assert.match(view.text, /3（条件 1）/)
+
+  const presetDetail = findButtons(view, client.translate('common.detail'))[0]
+  assert.ok(presetDetail, 'presets must offer a detail action')
+  presetDetail.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(presetParams.presetId, 'default')
+  assert.match(view.text, /预设详情：default/)
+  assert.match(view.text, /Default preset description/)
+  assert.match(view.text, /name: default/)
+  assert.match(view.text, /mod-a/)
+  assert.match(view.text, /entry-1/)
+  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(view.text.includes('预设详情：default'), false)
+
+  // Export is explicit; the missing Blob/URL in the test shim shows copy fallback.
+  const exportButton = findButton(view, client.translate('more.runtime.exportAction'))
+  assert.ok(exportButton, 'the export button must render')
+  exportButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.ok(client.apiCalls.includes('meta.export'))
+  assert.match(view.text, /已导出：1 个预设、1 个 Agent/)
+  assert.match(view.text, /当前环境无法自动下载/)
+  assert.match(view.text, /Schema 版本/)
+
+  // Import preview parses the pasted JSON and renders the diff without writing.
+  const importArea = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-more-import-text')
+  assert.ok(importArea, 'the import textarea must render')
+  const document_ = { schemaVersion: 1, presets: [{ id: 'new-one' }, { id: 'old-one' }], agents: [] }
+  importArea.props.onChange({ target: { value: JSON.stringify(document_) } })
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  const previewButton = findButton(view, client.translate('more.runtime.importPreview'))
+  assert.ok(previewButton && previewButton.props.disabled !== true)
+  previewButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(JSON.stringify(previewParams.document), JSON.stringify(document_))
+  assert.match(view.text, /新增预设/)
+  assert.match(view.text, /New One/)
+  assert.match(view.text, /修改预设（1）/)
+  assert.match(view.text, /model：m-old → m-new/)
+  assert.match(view.text, /models\.default：m1 → m2/)
+  assert.match(view.text, /removed row/)
+  assert.match(view.text, /added row/)
+  assert.match(view.text, /写入范围/)
+  assert.match(view.text, /插件自有快照/)
+  assert.match(view.text, /可写/)
+  assert.match(view.text, /不可写/)
+  assert.ok(findButton(view, client.translate('more.runtime.importApply')), 'a previewed import can be applied with confirmation')
+  assert.equal(client.apiCalls.includes('meta.importApply'), false, 'previewing must not write anything')
+})
+
+test('more: instruction panel renders the chain, file-side preview and session comparison', async () => {
+  const client = await loadClient({})
+  primeMoreTools(client)
+  let previewParams = null
+  let sessionParams = null
+  let compareParams = null
+  client.answers['instruction.summary'] = { moduleA: true, budgetMissing: false, exactView: 'session', approximationView: 'file' }
+  client.answers['instruction.chain'] = {
+    available: true,
+    cwd: '/work/proj',
+    projectRoot: '/work/proj',
+    cwdSource: 'session',
+    budget: { maxBytes: 65536, source: 'config-editor' },
+    chains: {
+      userGlobal: { bytes: 100, renderedBytes: 120, files: 1, fits: true },
+      project: { bytes: 200, renderedBytes: 190, files: 2, fits: true },
+    },
+    files: [
+      { path: '/work/proj/AGENTS.md', displayPath: 'AGENTS.md', source: 'project', bytes: 200, inEffectiveChain: true, deduped: false },
+      { path: '/work/proj/CLAUDE.md', displayPath: 'CLAUDE.md', source: 'project', bytes: 80, inEffectiveChain: false, deduped: true, dedupedBy: '/work/proj/AGENTS.md' },
+    ],
+    warnings: [],
+    truncated: false,
+  }
+  client.answers['instruction.preview'] = (params) => {
+    previewParams = params
+    return {
+      available: true,
+      exact: false,
+      bytes: 123,
+      sections: [{ title: 'a' }, { title: 'b' }],
+      omitted: ['CLAUDE.md'],
+      truncated: [],
+      responseTruncated: false,
+      note: '',
+      text: '# Effective preview\n- rule one',
+    }
+  }
+  client.answers['sessions.list'] = { items: [{ id: 'sess-1234567890', title: 'Session One' }], total: 1 }
+  client.answers['instruction.session'] = (params) => {
+    sessionParams = params
+    return {
+      available: true,
+      items: [{ seq: 1, bytes: 20, at: '2026-12-06T10:00:00.000Z', baseline: true, truncated: false, text: 'EXACT BLOCK TEXT' }],
+    }
+  }
+  client.answers['instruction.compare'] = (params) => {
+    compareParams = params
+    return {
+      available: true,
+      filesBytes: 100,
+      sessionBytes: 120,
+      deltaBytes: 20,
+      sameText: false,
+      exactFiles: false,
+      sessionItems: 1,
+      sessionSeq: 1,
+      sessionAt: '2026-12-06T10:00:00.000Z',
+      explanations: ['line differs'],
+      note: '',
+    }
+  }
+  let view = await openMoreTab(client, 'instruction')
+  assert.ok(client.apiCalls.includes('instruction.summary'))
+  assert.ok(client.apiCalls.includes('instruction.chain'))
+  assert.equal(client.apiCalls.includes('instruction.preview'), false, 'file preview waits for a click')
+  assert.equal(client.apiCalls.includes('sessions.list'), false, 'the session list waits for a click')
+  assert.match(view.text, /AGENTS\.md 模块/)
+  assert.match(view.text, /精确视图: session/)
+  assert.match(view.text, /AGENTS\.md/)
+  assert.match(view.text, /CLAUDE\.md/)
+  assert.match(view.text, /生效/)
+  assert.match(view.text, /去重/)
+  assert.match(view.text, /预算内/)
+
+  const previewButton = findButton(view, client.translate('more.instruction.previewAction'))
+  assert.ok(previewButton, 'the file-side preview button must render')
+  previewButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(JSON.stringify(previewParams), '{}')
+  assert.match(view.text, /近似/)
+  assert.match(view.text, /# Effective preview/)
+  assert.match(view.text, /预算省略 1 个文件/)
+  assert.match(view.text, /分节: 2/)
+
+  const loadSessions = findButton(view, client.translate('more.instruction.loadSessions'))
+  assert.ok(loadSessions, 'the session list loader must render')
+  loadSessions.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  const select = view.hosts.find((node) => node.type === 'select' && node.props['aria-label'] === client.translate('more.instruction.sessionLabel'))
+  assert.ok(select, 'the session selector must render after loading sessions')
+  assert.equal(select.props.value, 'sess-1234567890')
+  const loadExact = findButton(view, client.translate('more.instruction.sessionLoad'))
+  assert.ok(loadExact && loadExact.props.disabled !== true)
+  loadExact.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(sessionParams.sessionId, 'sess-1234567890')
+  assert.match(view.text, /EXACT BLOCK TEXT/)
+  assert.match(view.text, /基线/)
+  assert.match(view.text, /指令块 #1/)
+  const compare = findButton(view, client.translate('more.instruction.compareAction'))
+  assert.ok(compare && compare.props.disabled !== true)
+  compare.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(compareParams.sessionId, 'sess-1234567890')
+  assert.match(view.text, /文本不同/)
+  assert.match(view.text, /文件侧近似/)
+  assert.match(view.text, /line differs/)
+})
+
+test('more: sessions panel lists, opens detail and archives only after confirmation', async () => {
+  const client = await loadClient({})
+  primeMoreTools(client)
+  let archiveParams = null
+  let listCalls = 0
+  const rows = [
+    {
+      id: 'sess-1', title: 'Session One', updatedAt: '2026-12-06T10:00:00.000Z', sizeBytes: 1024, eventCount: 12,
+      running: 'idle', archived: false, live: true, workspace: { id: 'w1', title: 'Work One' },
+    },
+    {
+      id: 'sess-2', title: 'Session Two', updatedAt: '2026-12-05T10:00:00.000Z', sizeBytes: 2048, eventCount: 20,
+      running: 'running', archived: true,
+    },
+  ]
+  client.answers['sessions.list'] = () => {
+    listCalls += 1
+    return { items: rows, total: 2 }
+  }
+  client.answers['sessions.detail'] = {
+    available: true,
+    session: {
+      id: 'sess-1', title: 'Session One', archived: false, pinned: true, running: 'idle', live: true, persisted: true,
+      formatStatus: 'ok', origin: 'subagent', parentSessionId: 'parent-1', isSeeded: false, delegationDepth: 2,
+      sizeBytes: 1024, eventCount: 12, createdAt: '2026-12-06T09:00:00.000Z', updatedAt: '2026-12-06T10:00:00.000Z',
+      cwd: '/work/proj', workspace: { id: 'w1', title: 'Work One' },
+    },
+    stats: {
+      available: true, turns: 3, steps: 5, userMessages: 2, humanUserMessages: 2, injectedUserMessages: 0, replies: 3,
+      interruptedReplies: 0, toolCalls: 4, toolResults: 4, toolErrors: 1, source: 'live',
+      attachments: { available: true, images: 1, files: 0, total: 1 },
+    },
+    toolUsage: { available: true, items: [{ name: 'read_file', count: 3 }], total: 1, truncated: false },
+    files: { available: true, items: [{ path: '/work/proj/A.md', tool: 'write_file', time: '2026-12-06T10:00:00.000Z', confirmed: true }], truncated: false },
+    web: { available: true, items: [{ tool: 'search', query: 'hello world', time: '2026-12-06T10:00:00.000Z' }], truncated: false },
+    lineage: {
+      available: true, complete: true,
+      target: { id: 'sess-1', title: 'Session One' },
+      root: { id: 'root-1', title: 'Root One' },
+      parents: [],
+      children: [{ id: 'child-1', title: 'Child One', kind: 'subagent', depth: 1 }],
+      counts: { parents: 0, children: 1, forks: 0, subagents: 1 },
+      truncated: false,
+    },
+    caveats: [],
+  }
+  client.answers['sessions.archive'] = (params) => {
+    archiveParams = params
+    return { results: [{ ok: true, id: 'sess-1' }], failed: 0 }
+  }
+  let view = await openMoreTab(client, 'sessions')
+  assert.ok(listCalls >= 1)
+  assert.match(view.text, /Session One/)
+  assert.match(view.text, /sess-1/)
+  assert.match(view.text, /Work One/)
+  assert.match(view.text, /12 事件/)
+  assert.match(view.text, /在线/)
+  assert.match(view.text, /已归档/)
+
+  // Detail modal is read-only and loads sessions.detail.
+  const detailButton = findButtons(view, client.translate('common.detail'))[0]
+  assert.ok(detailButton)
+  detailButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.ok(client.apiCalls.includes('sessions.detail'))
+  assert.match(view.text, /会话详情/)
+  assert.match(view.text, /read_file/)
+  assert.match(view.text, /\/work\/proj\/A\.md/)
+  assert.match(view.text, /hello world/)
+  assert.match(view.text, /Root One/)
+  assert.match(view.text, /Child One/)
+  assert.match(view.text, /子代理/)
+  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(view.text.includes('会话详情'), false)
+
+  // Opening the confirmation must not write; cancelling also writes nothing.
+  const archiveButton = findExactButtons(view, client.translate('more.sessions.archive'))[0]
+  assert.ok(archiveButton, 'the row archive action must render')
+  archiveButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /确认归档会话/)
+  assert.equal(archiveParams, null, 'opening the confirmation must not archive')
+  const cancel = findExactButtons(view, client.translate('common.cancel')).at(-1)
+  cancel.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(archiveParams, null, 'cancelling the confirmation must not archive')
+  assert.equal(view.text.includes('确认归档会话'), false)
+
+  // Confirming archives the row and reloads the list.
+  findExactButtons(view, client.translate('more.sessions.archive'))[0].props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  const listCallsBeforeConfirm = listCalls
+  const confirms = findExactButtons(view, client.translate('more.sessions.archiveCta'))
+  assert.ok(confirms.length > 0)
+  confirms.at(-1).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(JSON.stringify(archiveParams.ids), JSON.stringify(['sess-1']))
+  assert.equal(archiveParams.stopActivity, false)
+  assert.match(view.text, /已归档会话/)
+  assert.ok(listCalls > listCallsBeforeConfirm, 'successful archive reloads the session list')
+})
+
+test('more: workspace panel shows info, scans, confirms packaging and renders the download link', async () => {
+  const client = await loadClient({})
+  primeMoreTools(client)
+  let scanParams = null
+  let startParams = null
+  client.answers['workspace.pack.info'] = {
+    roots: [{ path: '/w/proj', sessions: 2 }],
+    ignore: ['.git', 'node_modules'],
+    limits: { files: 1000, bytes: 10485760, fileBytes: 1048576, depth: 8, entries: 1000 },
+    job: {
+      state: 'ready', token: 'tok-ready', root: '/w/proj', done: 5, total: 5, bytes: 100,
+      archiveBytes: 1000, files: 5, error: null, skipped: {}, truncated: false,
+    },
+  }
+  client.answers['workspace.pack.scan'] = (params) => {
+    scanParams = params
+    return {
+      ok: true, root: '/w/proj', files: 12, bytes: 4096,
+      skipped: { ignored: 3, oversize: 1 },
+      limits: { files: 1000, bytes: 10485760, fileBytes: 1048576, depth: 8, entries: 1000 },
+      truncated: false,
+    }
+  }
+  client.answers['workspace.pack.start'] = (params) => {
+    startParams = params
+    return { state: 'ready', token: 'tok-new' }
+  }
+  let view = await openMoreTab(client, 'workspace')
+  assert.ok(client.apiCalls.includes('workspace.pack.info'))
+  assert.equal(client.apiCalls.includes('workspace.pack.scan'), false, 'scan waits for a click')
+  assert.equal(client.apiCalls.includes('workspace.pack.status'), false, 'a finished job is not polled')
+  assert.match(view.text, /\/w\/proj/)
+  assert.match(view.text, /2 个会话/)
+  const ignoreArea = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-more-ws-ignore')
+  assert.ok(ignoreArea)
+  assert.equal(ignoreArea.props.value, '.git\nnode_modules')
+  assert.match(view.text, /打包完成/)
+  const initialLink = view.hosts.find((node) => node.type === 'a' && String(node.props.href || '').includes('__agent-control-center/pack?token=tok-ready'))
+  assert.ok(initialLink, 'a ready job exposes its token download link')
+
+  const scanButton = findExactButtons(view, client.translate('more.workspace.scanAction'))[0]
+  assert.ok(scanButton)
+  scanButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(scanParams.root, '/w/proj')
+  assert.equal(JSON.stringify(scanParams.ignore), JSON.stringify(['.git', 'node_modules']))
+  assert.match(view.text, /扫描结果/)
+  assert.match(view.text, /文件数: 12/)
+  assert.match(view.text, /忽略 3/)
+  assert.match(view.text, /单文件过大 1/)
+
+  const startButton = findExactButtons(view, client.translate('more.workspace.packAction'))[0]
+  assert.ok(startButton && startButton.props.disabled !== true)
+  startButton.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /确认开始打包/)
+  assert.equal(startParams, null, 'opening the confirmation must not start packaging')
+  const confirmStart = findExactButtons(view, client.translate('more.workspace.packAction')).at(-1)
+  confirmStart.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(startParams.root, '/w/proj')
+  assert.equal(JSON.stringify(startParams.ignore), JSON.stringify(['.git', 'node_modules']))
+  const newLink = view.hosts.find((node) => node.type === 'a' && String(node.props.href || '').includes('__agent-control-center/pack?token=tok-new'))
+  assert.ok(newLink, 'the newly started ready job renders its download link')
+  assert.equal(client.apiCalls.includes('workspace.pack.status'), false, 'a ready job never auto-polls')
+})
+
+test('more: remote panel never prefetches, protects the token and confirms apply/clear', async () => {
+  const client = await loadClient({})
+  primeMoreTools(client)
+  let statusCalls = 0
+  client.answers['remote.status'] = () => {
+    statusCalls += 1
+    return {
+      available: true,
+      listener: { host: '127.0.0.1', port: 38080 },
+      advertisedUrl: 'https://dsh.example.com',
+      target: 'http://127.0.0.1:38080',
+      token: { configured: true, source: 'state' },
+      proxy: null,
+      loopbackListener: true,
+    }
+  }
+  let setTokenParams = null
+  client.answers['remote.setToken'] = (params) => { setTokenParams = params; return { ok: true } }
+  let clearCalls = 0
+  client.answers['remote.clearToken'] = () => { clearCalls += 1; return { configured: false } }
+  client.answers['remote.zones'] = {
+    available: true,
+    accounts: [{ id: 'acc-1', name: 'Account One' }],
+    zones: [{ id: 'zone-1', name: 'example.com', status: 'active', accountId: 'acc-1', accountName: 'Account One' }],
+  }
+  let previewParams = null
+  client.answers['remote.preview'] = (params) => {
+    previewParams = params
+    return {
+      available: true,
+      publicUrl: 'https://dsh.example.com',
+      tunnel: { mode: 'create', name: 'dsh-example', id: '' },
+      targetPort: 38080,
+      steps: [{ action: 'create-tunnel', detail: 'create tunnel' }],
+      warnings: [],
+      ingress: [{ hostname: 'dsh.example.com', service: 'http://127.0.0.1:38080' }],
+      dns: { type: 'CNAME', name: 'dsh.example.com', content: 'tun.cfargotunnel.com' },
+    }
+  }
+  let applyParams = null
+  client.answers['remote.apply'] = (params) => {
+    applyParams = params
+    return {
+      available: true,
+      hostname: 'dsh.example.com',
+      publicUrl: 'https://dsh.example.com',
+      tunnelName: 'dsh-example',
+      tunnelId: 'tid-1',
+      targetPort: 38080,
+      accountId: 'acc-1',
+      connector: {
+        token: 'conn-token',
+        command: 'cloudflared tunnel run',
+        dockerCommand: 'docker run cloudflare/cloudflared',
+        systemdUnit: '[Unit]',
+      },
+      steps: ['done'],
+      nextSteps: ['open url'],
+    }
+  }
+  let verifyParams = null
+  client.answers['remote.verify'] = (params) => {
+    verifyParams = params
+    return { available: true, reachable: true, status: 200, url: 'https://dsh.example.com' }
+  }
+  let view = await openMoreTab(client, 'remote')
+  const remoteCalls = () => client.apiCalls.filter((name) => name.startsWith('remote.'))
+  assert.deepEqual(remoteCalls(), ['remote.status'], 'only the local status is read on open')
+  assert.equal(remoteCalls().includes('remote.zones'), false)
+  assert.equal(remoteCalls().includes('remote.tunnels'), false)
+  assert.match(view.text, /127\.0\.0\.1:38080/)
+  assert.match(view.text, /已配置（插件存储）/)
+  assert.match(view.text, /回环监听/)
+
+  // The token input is a password field and never echoes a saved token.
+  const tokenInput = view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-token')
+  assert.ok(tokenInput)
+  assert.equal(tokenInput.props.type, 'password')
+  assert.equal(tokenInput.props.value, '')
+  tokenInput.props.onChange({ target: { value: 'cf-secret-token-1234567890' } })
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  const beforeSave = statusCalls
+  findButton(view, client.translate('more.remote.tokenSave')).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(setTokenParams.token, 'cf-secret-token-1234567890')
+  assert.equal(view.text.includes('cf-secret-token-1234567890'), false, 'the saved token must not be echoed')
+  assert.match(view.text, /令牌已保存/)
+  assert.ok(statusCalls > beforeSave, 'saving a token reloads the status')
+  assert.equal(view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-token').props.value, '')
+
+  // Clearing the token needs confirmation.
+  findButton(view, client.translate('more.remote.tokenClear')).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /确认清除 Cloudflare 令牌/)
+  assert.equal(clearCalls, 0, 'opening the clear confirmation must not call the host')
+  findExactButtons(view, client.translate('more.remote.tokenClear')).at(-1).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(clearCalls, 1)
+  assert.match(view.text, /已清除存储的令牌/)
+
+  // Zones load only on an explicit click.
+  findButton(view, client.translate('more.remote.loadZones')).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.ok(remoteCalls().includes('remote.zones'))
+  assert.match(view.text, /example\.com/)
+  findExactButtons(view, client.translate('more.remote.zoneSelect'))[0].props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  const hostname = view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-hostname')
+  hostname.props.onChange({ target: { value: 'dsh.example.com' } })
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  findExactButtons(view, client.translate('more.remote.preview'))[0].props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(previewParams.zoneId, 'zone-1')
+  assert.equal(previewParams.hostname, 'dsh.example.com')
+  assert.equal(previewParams.targetPort, 38080)
+  assert.match(view.text, /预览不会写入 Cloudflare/)
+  assert.match(view.text, /create tunnel/)
+  assert.match(view.text, /CNAME/)
+  assert.equal(applyParams, null)
+
+  // Applying is confirmed first.
+  findExactButtons(view, client.translate('more.remote.apply'))[0].props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /确认应用到 Cloudflare/)
+  assert.equal(applyParams, null, 'opening the apply confirmation must not write')
+  findExactButtons(view, client.translate('more.remote.applyConfirmCta')).at(-1).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(applyParams.confirm, true)
+  assert.equal(applyParams.zoneId, 'zone-1')
+  assert.match(view.text, /应用结果/)
+  assert.match(view.text, /conn-token/)
+  assert.match(view.text, /cloudflared tunnel run/)
+  assert.match(view.text, /open url/)
+
+  // Verification is an explicit read of the applied hostname.
+  findButton(view, client.translate('more.remote.verify')).props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.equal(verifyParams.hostname, 'dsh.example.com')
+  assert.match(view.text, /可访问：HTTP 200/)
+})
+
+/* -------------------------------------------------------------------------- */
+/* AGENTS.md page: scope chain, diff truncation, template center and write flow */
+/* -------------------------------------------------------------------------- */
+
+test('agents: scope disclosure renders the file chain and previews effective instructions', async () => {
+  const client = await loadClient({})
+  const file = primeAgentsClient(client)
+  client.answers['agents.files'] = {
+    ...client.answers['agents.files'],
+    chains: {
+      userGlobal: { bytes: 100, renderedBytes: 120, files: 1, fits: true },
+      project: { bytes: 200, renderedBytes: 190, files: 2, fits: true },
+    },
+    items: [
+      { path: file.path, displayPath: 'AGENTS.md', source: 'project', available: true, deduped: false, inEffectiveChain: true, bytes: 200 },
+      { path: '/home/u/AGENTS.md', displayPath: '~/.dsh/AGENTS.md', source: 'user-global', available: true, deduped: true, dedupedBy: file.path, inEffectiveChain: false, budgetOmitted: true, bytes: 100 },
+    ],
+  }
+  let previewParams = null
+  client.answers['instruction.preview'] = (params) => {
+    previewParams = params
+    return {
+      available: true,
+      exact: true,
+      bytes: 321,
+      sections: [{ id: 's1' }, { id: 's2' }],
+      omitted: [],
+      truncated: [],
+      responseTruncated: false,
+      text: 'EFFECTIVE PREVIEW TEXT',
+    }
+  }
+  let view = await renderAgents(client)
+  const scope = findCollapsedDisclosure(view, client.translate('agents.scopeTitle'))
+  assert.ok(scope, 'scope and budget starts collapsed')
+  scope.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /\/tmp\/proj/)
+  assert.match(view.text, /用户全局链/)
+  assert.match(view.text, /项目链/)
+  assert.match(view.text, /AGENTS\.md/)
+  assert.match(view.text, /~\/\.dsh\/AGENTS\.md/)
+  assert.match(view.text, /生效/)
+  assert.match(view.text, /重复/)
+  assert.match(view.text, /预算省略/)
+
+  const previewButton = findButton(view, client.translate('agents.previewInstruction'))
+  assert.ok(previewButton && previewButton.props.disabled !== true, 'view effective instructions must be available')
+  previewButton.props.onClick()
+  view = await renderAgents(client)
+  assert.equal(JSON.stringify(previewParams), '{}')
+  assert.match(view.text, /生效指令预览/)
+  assert.match(view.text, /EFFECTIVE PREVIEW TEXT/)
+  assert.match(view.text, /精确/)
+  assert.match(view.text, /总字节/)
+  assert.match(view.text, /生效片段/)
+  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(view.text.includes('生效指令预览'), false, 'closing dismisses the preview modal')
+})
+
+test('agents: a truncated save diff is labeled in the confirmation', async () => {
+  const client = await loadClient({})
+  const initial = primeAgentsClient(client, {
+    diff: {
+      diff: '--- 磁盘当前内容\n+++ 编辑器内容\n-old\n+new\n',
+      stats: { added: 1, removed: 1 },
+      nextBytes: 9,
+      truncated: true,
+    },
+  })
+  client.answers['agents.save'] = { hash: 'h2', bytes: 9, backup: { name: 'b2' } }
+  let view = await renderAgents(client)
+  const textarea = view.hosts.find((node) => node.type === 'textarea')
+  textarea.props.ref.current.value = '# Edited\n'
+  textarea.props.onChange({ target: { value: '# Edited\n' } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('agents.save')).props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /确认保存/)
+  assert.match(view.text, /差异过长，已截断；仅显示前 \d+ 行/)
+  assert.match(view.text, /新增 1 行 · 删除 1 行/)
+  const cancel = findButtons(view, client.translate('common.cancel')).at(-1)
+  cancel.props.onClick()
+  view = await renderAgents(client)
+  const saveCalls = client.apiCalls.filter((name) => name === 'agents.save').length
+  assert.equal(saveCalls, 0, 'cancelling the confirmation must not save')
+  assert.equal(view.hosts.find((node) => node.type === 'textarea').props.ref.current.value, '# Edited\n')
+  assert.equal(client.answers['agents.files'].items[0].hash, initial.hash)
+
+  // The same truncation notice applies to a backup diff.
+  client.answers['agents.diff'] = {
+    diff: '--- 备份 b1\n+++ 磁盘当前内容\n-old\n+new\n',
+    stats: { added: 1, removed: 1 },
+    truncated: true,
+  }
+  findButton(view, client.translate('agents.backups')).props.onClick()
+  view = await renderAgents(client)
+  const diffButton = findButton(view, client.translate('agents.backupDiff'))
+  assert.ok(diffButton)
+  diffButton.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /差异过长，已截断；仅显示前 \d+ 行/)
+})
+
+test('templates modal: lists built-in and user templates, then manages CRUD, import and export', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  const templateItems = [
+    { id: 'builtin-one', source: 'builtin', category: 'agents', title: { zh: '内置一', en: 'Builtin One' }, description: { zh: '', en: '' } },
+    { id: 'user-one', source: 'user', category: 'convention', title: { zh: '用户一', en: 'User One' }, description: { zh: '描述', en: 'Description' }, target: 'AGENTS.md', variableCount: 0 },
+  ]
+  client.answers['templates.list'] = { items: templateItems, total: 2, builtin: 1, user: 1, categories: ['agents', 'convention'], truncated: false }
+  let getParams = []
+  client.answers['templates.get'] = (params) => {
+    getParams.push({ ...params })
+    return {
+      id: params.id,
+      source: params.id === 'user-one' ? 'user' : 'builtin',
+      category: 'agents',
+      target: 'AGENTS.md',
+      tags: ['tag-a'],
+      variables: [],
+      content: '# Template body',
+      preview: { text: '# Template body', missing: [] },
+    }
+  }
+  client.answers['templates.preview'] = { text: '# Template body', diff: '', added: 0, removed: 0, nextBytes: 15, variables: { provided: [], missing: [] } }
+  let createParams = null
+  client.answers['templates.create'] = (params) => { createParams = params; return { id: params.template.id } }
+  let updateParams = null
+  client.answers['templates.update'] = (params) => { updateParams = params; return { ok: true } }
+  let importParams = null
+  client.answers['templates.import'] = (params) => { importParams = params; return { imported: params.document.id } }
+  let exportParams = null
+  client.answers['templates.export'] = (params) => {
+    exportParams = params
+    return { document: { id: params.id, content: '# Exported body' }, filename: `${params.id}.json` }
+  }
+  let deleteParams = null
+  client.answers['templates.delete'] = (params) => { deleteParams = params; return { ok: true } }
+
+  let view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /内置一/)
+  assert.match(view.text, /用户一/)
+  assert.match(view.text, /全部 2/)
+  assert.match(view.text, /内置 1/)
+  assert.match(view.text, /我的 1/)
+  const select = view.hosts.find((node) => node.type === 'select' && node.props.id === 'acc-agents-template-select')
+  assert.ok(select, 'the template selector must render')
+  assert.deepEqual(select.children.map((option) => option.props.value), ['builtin-one', 'user-one'])
+
+  // Manage view lists user templates only.
+  findButton(view, client.translate('templates.modeManage')).props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /我的模板/)
+  assert.match(view.text, /用户一/)
+  assert.match(view.text, /user-one/)
+  assert.equal(view.text.includes('内置一'), false, 'built-in templates stay out of the manage list')
+
+  // Create a user template.
+  findButton(view, client.translate('templates.create')).props.onClick()
+  view = await renderAgents(client)
+  const setInput = (id, value) => {
+    const input = view.hosts.find((node) => (node.type === 'input' || node.type === 'textarea') && node.props.id === id)
+    assert.ok(input, `form field ${id} must render`)
+    input.props.onChange({ target: { value } })
+  }
+  setInput('acc-template-form-id', 'my-template')
+  setInput('acc-template-form-title-zh', '我的模板')
+  setInput('acc-template-form-title-en', 'My Template')
+  setInput('acc-template-form-content', '# Hello {{name}}')
+  view = await renderAgents(client)
+  findButton(view, client.translate('templates.saveCreate')).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(createParams.template.id, 'my-template')
+  assert.equal(createParams.template.title.zh, '我的模板')
+  assert.equal(createParams.template.content, '# Hello {{name}}')
+  assert.equal(JSON.stringify(createParams.template.variables), JSON.stringify([{ name: 'name' }]))
+  assert.match(view.text, /已保存/)
+
+  // Edit an existing user template.
+  findExactButtons(view, client.translate('templates.edit'))[0].props.onClick()
+  view = await renderAgents(client)
+  assert.ok(getParams.some((entry) => entry.id === 'user-one' && entry.path === undefined), 'edit loads the template without a path')
+  const editContent = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-template-form-content')
+  assert.equal(editContent.props.value, '# Template body')
+  editContent.props.onChange({ target: { value: '# Updated body' } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('templates.saveEdit')).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(updateParams.id, 'user-one')
+  assert.equal(updateParams.template.content, '# Updated body')
+  assert.match(view.text, /已保存/)
+
+  // Import a pasted template JSON.
+  findButton(view, client.translate('templates.import')).props.onClick()
+  view = await renderAgents(client)
+  const importArea = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-template-import')
+  assert.ok(importArea)
+  const importedDocument = { schemaVersion: 1, id: 'imported-one', category: 'agents', title: { zh: '导入', en: 'Imported' }, content: '# Imported' }
+  importArea.props.onChange({ target: { value: JSON.stringify(importedDocument) } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('templates.importRun')).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(importParams.document.id, 'imported-one')
+  assert.equal(importParams.overwrite, false)
+  assert.match(view.text, /导入成功: imported-one/)
+
+  // Export shows the JSON payload.
+  findExactButtons(view, client.translate('templates.export'))[0].props.onClick()
+  view = await renderAgents(client)
+  assert.equal(exportParams.id, 'user-one')
+  assert.match(view.text, /模板 JSON/)
+  assert.match(view.text, /"content": "# Exported body"/)
+
+  // Delete only calls the host after the confirmation CTA.
+  findExactButtons(view, client.translate('templates.delete'))[0].props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /删除模板/)
+  assert.match(view.text, /此操作不可撤销/)
+  assert.equal(deleteParams, null, 'opening the delete confirmation must not call templates.delete')
+  findExactButtons(view, client.translate('templates.deleteCta')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(deleteParams.id, 'user-one')
+  assert.equal(deleteParams.confirm, true)
+  assert.match(view.text, /已删除/)
+})
+
+test('templates modal: inserting into a dirty draft requires confirmation', async () => {
+  const client = await loadClient({})
+  primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{ id: 't1', source: 'builtin', category: 'agents', title: { zh: '模板一', en: 'Template one' }, description: { zh: '', en: '' } }],
+    total: 1,
+    builtin: 1,
+    user: 0,
+    categories: ['agents'],
+    truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 't1', source: 'builtin', category: 'agents', target: 'AGENTS.md', tags: [],
+    variables: [], content: '# From Template', preview: { text: '# From Template', missing: [] },
+  }
+  client.answers['templates.preview'] = {
+    text: '# From Template', diff: '', added: 0, removed: 0, nextBytes: 17, variables: { provided: [], missing: [] },
+  }
+  let view = await renderAgents(client)
+  const editor = view.hosts.find((node) => node.type === 'textarea' && node.props['aria-label'] === client.translate('agents.editor'))
+  assert.ok(editor, 'the editor textarea must render')
+  editor.props.ref.current.value = '# Edited draft\n'
+  editor.props.onChange({ target: { value: '# Edited draft\n' } })
+  view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  const insert = findButtons(view, client.translate('agents.templateInsert')).at(-1)
+  assert.ok(insert && insert.props.disabled !== true)
+  insert.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /编辑器里有未保存的修改/)
+  assert.equal(view.hosts.find((node) => node.type === 'textarea' && node.props['aria-label'] === client.translate('agents.editor')).props.ref.current.value, '# Edited draft\n', 'inserting must not overwrite the draft before confirmation')
+  // Cancel keeps the draft and the modal open.
+  const cancel = findExactButtons(view, client.translate('common.cancel'))[0]
+  cancel.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /模板/)
+  assert.equal(view.text.includes('编辑器里有未保存的修改'), false, 'cancelling the insert confirmation keeps the modal open')
+  assert.equal(view.hosts.find((node) => node.type === 'textarea' && node.props['aria-label'] === client.translate('agents.editor')).props.ref.current.value, '# Edited draft\n')
+  assert.equal(view.text.includes('模板'), true)
+  // Confirming replaces the editor content.
+  findButtons(view, client.translate('agents.templateInsert')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  findExactButtons(view, client.translate('templates.insertConfirmReplace')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  const updated = view.hosts.find((node) => node.type === 'textarea' && node.props['aria-label'] === client.translate('agents.editor'))
+  assert.equal(updated.props.ref.current.value, '# From Template')
+  assert.equal(view.text.includes('替换编辑器内容'), false, 'confirming insert closes the template modal')
+})
+
+test('templates modal: write-to-file previews, confirms and applies with expectedHash', async () => {
+  const client = await loadClient({})
+  const file = primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{ id: 't1', source: 'builtin', category: 'agents', target: 'AGENTS.md', title: { zh: '模板一', en: 'Template one' }, description: { zh: '', en: '' } }],
+    total: 1, builtin: 1, user: 0, categories: ['agents'], truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 't1', source: 'builtin', category: 'agents', target: 'AGENTS.md', tags: [],
+    variables: [], content: '# Rendered', preview: { text: '# Rendered', missing: [] },
+  }
+  const previews = []
+  client.answers['templates.preview'] = (params) => {
+    previews.push({ ...params })
+    return {
+      text: '# Rendered',
+      diff: '--- 磁盘当前内容\n+++ 模板内容\n-old\n+new\n',
+      added: 1, removed: 1, nextBytes: 20, exact: true,
+      currentBytes: 12, currentHash: 'hash-1', exists: true, writable: true, changed: true,
+      variables: { provided: [], missing: [] },
+    }
+  }
+  let applyParams = null
+  client.answers['templates.apply'] = (params) => {
+    applyParams = params
+    return {
+      available: true,
+      path: file.path,
+      resolvedPath: file.path,
+      before: { bytes: 12, hash: 'hash-1' },
+      after: { bytes: 20, hash: 'hash-2' },
+      backup: { name: 'b-applied' },
+    }
+  }
+  let view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(client.apiCalls.includes('templates.apply'), false, 'opening the modal must not write')
+  assert.match(view.text, /# Rendered/)
+  const previewWrite = findButton(view, client.translate('templates.preview'))
+  assert.ok(previewWrite, 'the write preview button must render after the template previews')
+  previewWrite.props.onClick()
+  view = await renderAgents(client)
+  assert.ok(previews.length >= 2, 'write preview calls templates.preview with the target path')
+  const lastPreview = previews.at(-1)
+  assert.equal(lastPreview.id, 't1')
+  assert.equal(lastPreview.path, file.path)
+  assert.match(view.text, /-old/)
+  assert.match(view.text, /\+new/)
+  assert.match(view.text, /可写入/)
+  assert.equal(applyParams, null, 'previewing must not call templates.apply')
+  const applyButton = findButton(view, client.translate('templates.apply'))
+  assert.ok(applyButton && applyButton.props.disabled !== true)
+  applyButton.props.onClick()
+  view = await renderAgents(client)
+  assert.match(view.text, /确认写入文件/)
+  assert.equal(applyParams, null, 'opening the confirmation must not call templates.apply')
+  findExactButtons(view, client.translate('templates.confirmApplyCta')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(applyParams.id, 't1')
+  assert.equal(applyParams.path, file.path)
+  assert.equal(applyParams.expectedHash, 'hash-1')
+  assert.equal(JSON.stringify(applyParams.variables), '{}')
+  assert.match(view.text, /已写入/)
+  assert.match(view.text, /b-applied/)
+})
+
+test('templates modal: a write conflict shows the 409 message and hint', async () => {
+  const client = await loadClient({})
+  const file = primeAgentsClient(client)
+  client.answers['templates.list'] = {
+    items: [{ id: 't1', source: 'builtin', category: 'agents', target: 'AGENTS.md', title: { zh: '模板一', en: 'Template one' }, description: { zh: '', en: '' } }],
+    total: 1, builtin: 1, user: 0, categories: ['agents'], truncated: false,
+  }
+  client.answers['templates.get'] = {
+    id: 't1', source: 'builtin', category: 'agents', target: 'AGENTS.md', tags: [],
+    variables: [], content: '# Rendered', preview: { text: '# Rendered', missing: [] },
+  }
+  client.answers['templates.preview'] = {
+    text: '# Rendered',
+    diff: '--- 磁盘当前内容\n+++ 模板内容\n-old\n+new\n',
+    added: 1, removed: 1, nextBytes: 20, exact: true,
+    currentBytes: 12, currentHash: 'hash-1', exists: true, writable: true, changed: true,
+    variables: { provided: [], missing: [] },
+  }
+  let applyCalls = 0
+  client.answers['templates.apply'] = () => {
+    applyCalls += 1
+    throw Object.assign(new Error('disk changed after preview'), { code: 'conflict' })
+  }
+  let view = await renderAgents(client)
+  findButton(view, client.translate('agents.templates')).props.onClick()
+  view = await renderAgents(client)
+  findButton(view, client.translate('templates.preview')).props.onClick()
+  view = await renderAgents(client)
+  findButton(view, client.translate('templates.apply')).props.onClick()
+  view = await renderAgents(client)
+  findExactButtons(view, client.translate('templates.confirmApplyCta')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(applyCalls, 1)
+  assert.match(view.text, /写入冲突（409）/)
+  assert.match(view.text, /disk changed after preview/)
+  assert.match(view.text, /目标文件在预览之后被其它进程修改了/)
+  assert.ok(file.path.length > 0)
+})
+
+test('kernel: English ErrorBox hides a Chinese host message and keeps the original folded', async () => {
+  const client = await loadClient({})
+  client.document.documentElement.lang = 'en'
+  const view = await renderInteractive(
+    () => client.ACC.components.ErrorBox({ error: { code: 'not_ready', message: '宿主返回中文错误', hint: '中文提示' }, label: 'Could not load' }),
+    {},
+    client.react.store,
+  )
+  const message = view.hosts.find((node) => node.props.className === 'acc-state-message')
+  assert.ok(message, 'the error message node renders')
+  assert.doesNotMatch(plainText(message.children), /宿主/)
+  assert.match(plainText(message.children), /host reported an error/)
+  const raw = view.hosts.find((node) => node.type === 'pre' && node.props.lang === 'zh')
+  assert.ok(raw, 'the original host text is kept in a folded raw block')
+  assert.ok(plainText(raw.children).includes('宿主返回中文错误'))
+})
+
+test('usage page: pending replay polls do not restart an open records request', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  let stamp = 0
+  const overview = () => {
+    stamp += 1
+    return {
+      available: true,
+      enabled: true,
+      pending: true,
+      generatedAt: `2026-12-06T10:00:0${stamp}.000Z`,
+      day: { date: '2026-12-06', hasData: true, totals: zero },
+      today: { date: '2026-12-06' },
+      availableDays: [],
+      trend: { providers: [], days: [] },
+    }
+  }
+  let recordCalls = 0
+  client.answers['usage.overview'] = overview
+  client.answers['usage.records'] = () => {
+    recordCalls += 1
+    return {
+      available: true,
+      records: [{ at: '2026-12-06T10:00:00.000Z', provider: 'deepseek', model: 'm', uncachedInputTokens: 200, cacheReadTokens: 50, cacheWriteTokens: 0, outputTokens: 20, totalTokens: 270, cost: 0.0012, currency: 'USD' }],
+      total: 1,
+      truncated: false,
+      calls: 1,
+      tokens: 270,
+      cost: 0.0012,
+      currency: 'USD',
+      currencies: ['USD'],
+    }
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const records = findCollapsedDisclosure(view, client.translate('usage.recordsTitle'))
+  records.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const openedCalls = recordCalls
+  assert.ok(openedCalls >= 1, 'opening the records section loads once')
+  const refresh = view.hosts.find((node) => node.type === 'button' && node.props['aria-label'] === client.translate('usage.refreshUsage'))
+  assert.ok(refresh, 'the top refresh button renders')
+  refresh.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.equal(recordCalls, openedCalls, 'a pending overview poll must not restart the records request')
+  assert.match(view.text, /正在回放历史用量/, 'the pending state remains visible')
+  assert.match(view.text, /deepseek · m/, 'the already-loaded records stay on screen')
 })
