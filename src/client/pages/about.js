@@ -200,12 +200,12 @@
       { className: 'acc-about-hero', 'aria-label': t('nav.about') },
       h(
         'div',
-        { className: 'acc-about-hero-main' },
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px 12px', flexWrap: 'wrap', minWidth: 0 } },
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 } },
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 } },
           h('span', { className: 'acc-about-logo', 'aria-hidden': 'true' }, h(C.Icon, { name: 'console', size: 16 })),
-          h('span', { style: { fontSize: 13, fontWeight: 500, color: 'var(--acc-fg)' } }, t('nav.title')),
+          h('span', { style: { fontSize: 13, fontWeight: 500, color: 'var(--acc-fg)', whiteSpace: 'nowrap' } }, t('nav.title')),
           version ? h(C.Badge, { tone: 'info' }, `v${version}`) : null,
           modules.length > 0
             ? h(
@@ -218,17 +218,17 @@
             ? h(C.Badge, { tone: 'warn' }, t('about.readOnly'))
             : h(C.Badge, { tone: 'neutral' }, t('about.readWrite')),
         ),
-        parts.length > 0
-          ? h('div', { style: { fontSize: 11, lineHeight: '16px', color: 'var(--acc-fg-weak)', marginTop: '4px' } }, parts.join(' · '))
-          : null,
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap', flexShrink: 0 } },
+          h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('about.refresh'), title: t('about.refresh') }, t('common.refresh')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('agents') }, t('about.openAgents')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('about.openDiag')),
+        ),
       ),
-      h(
-        'div',
-        { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap', flexShrink: 0 } },
-        h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('about.refresh'), title: t('about.refresh') }, t('common.refresh')),
-        h(C.Btn, { tone: 'ghost', onClick: () => navigate('agents') }, t('about.openAgents')),
-        h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('about.openDiag')),
-      ),
+      parts.length > 0
+        ? h('div', { style: { fontSize: 11, lineHeight: '16px', color: 'var(--acc-fg-weak)' } }, parts.join(' · '))
+        : null,
     )
   }
 

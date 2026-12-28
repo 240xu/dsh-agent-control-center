@@ -2,7 +2,7 @@
 
 > 当前状态：**11 个后端模块、56 个 RPC 方法**；客户端 **4 个活动页面**（`src/client/pages/` 下 `about` / `agents` / `diagnostics` / `usage`）+ **1 个共享页面组件** `src/client/components/tools-panel.js`（工具清单）。
 > 控制台 3 个一级入口（**设置与关于**、AGENTS.md、诊断）+ 设置左侧一级入口 **使用统计**（纯看板）+ 侧栏底部今日用量 chip。
-> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,245 个键**（zh/en 完全对齐）；`client.js` 约 **685 KB**（684,891 字节，较 0.40.0 的 983,177 字节下降约 30.3%）。
+> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,238 个键**（zh/en 完全对齐）；`client.js` 约 **685 KB**（683,329 字节，较 0.40.0 的 983,177 字节下降约 30.3%）。
 > 复核方式：`node scripts/build-client.mjs && node scripts/verify.mjs` + `node --test tests/*.test.mjs` + `/__agent-control-center/health`。
 
 ---
@@ -144,7 +144,7 @@
 
 ## 七、测试与门禁
 
-- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,245 键，产物 684,891 字节（远低于 1.5 MiB 上限）。
+- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,238 键，产物 683,329 字节（远低于 1.5 MiB 上限）。
 - `node scripts/verify.mjs`：11 个模块在 `MODULES` 表中逐一登记 Host 文件、客户端页面/组件、i18n 文件与测试文件；`tools` 指向 `src/client/components/tools-panel.js` + `src/client/i18n/tools.js`；`temperature`/`timezone`/`prefs`/`overview` 指向 `pages/about.js` + `i18n/about.js`；`quota` 指向 `pages/usage.js` + `i18n/usage.js`；`templates` 指向 `pages/agents.js` + `i18n/templates.js`；`health` 指向 `pages/diagnostics.js` + `i18n/diagnostics.js`。校验范围覆盖 `components/` 目录的字面 `t('key')` 扫描、zh/en parity、禁用模式与视觉规范（字重 ≤ 500 等）。
 - `TMPDIR=/home/dsh/.tmp-acc-tests node --test tests/*.test.mjs`：行为测试（含 `client.test.mjs` 中 About 多字段+暂存重置单次保存、范围错误不发请求、切分类确认 Modal 等集成用例）。
 - `scripts/interaction-regression.py`：已按 0.41.0 新 UI（About 7 分类、工具栏生效预览、诊断无 AI 追问、使用统计数据维护与 3 列模型表）同步更新（真机回归由发布流程执行）。

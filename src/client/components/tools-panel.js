@@ -80,7 +80,6 @@
       { id: 'global', label: t('tools.filterGlobal') },
       { id: 'mcp', label: t('tools.filterMcp') },
       { id: 'scoped', label: t('tools.filterScoped') },
-      { id: 'unknown', label: t('tools.filterUnknown') },
     ]
   }
 

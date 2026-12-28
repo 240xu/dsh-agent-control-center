@@ -284,9 +284,16 @@ def click_settings_nav(page, label):
               b.click();
               return true;
             }""", label)
-        btn.scroll_into_view_if_needed(timeout=3000)
-        btn.click(timeout=5000)
-        page.wait_for_timeout(1000)
+        try:
+            btn.click(timeout=6000)
+        except Exception:
+            # Use exact JS click on a freshly queried element as fallback
+            page.evaluate("""(label) => {
+              const dlg = [...document.querySelectorAll('[role=dialog]')].find(d => (d.innerText || '').includes('Open configuration file'));
+              const b = dlg ? [...dlg.querySelectorAll('button')].find(x => x.textContent.trim() === label) : null;
+              if (b) b.click();
+            }""", label)
+        page.wait_for_timeout(1200)
         return True
     except Exception:
         return False
@@ -331,15 +338,30 @@ def close_nested_dialog(page):
 
 
 def console_tab(page, label):
-    if not settings_open(page):
-        ensure_settings_open(page)
-    """Click one of the three single-row console tabs (Settings & About/AGENTS.md/Diagnostics)."""
-    item = page.locator('.acc-root nav.acc-tabs button').filter(has_text=label)
+    """Click one of the three single-row console tabs; self-heals after external HMR reloads."""
+    for _ in range(3):
+        if not settings_open(page):
+            ensure_settings_open(page)
+        item = page.locator('.acc-root nav.acc-tabs button').filter(has_text=re.compile(r"^" + re.escape(label) + r"$"))
+        if item.count() > 0:
+            try:
+                item.first.click(timeout=8000)
+                page.wait_for_timeout(1000)
+                return True
+            except Exception:
+                pass
+        # Dialog may have reopened onto another settings section (e.g. Usage); switch back.
+        click_settings_nav(page, "Agent Control Center")
+        page.wait_for_timeout(1600)
+    item = page.locator('.acc-root nav.acc-tabs button').filter(has_text=re.compile(r"^" + re.escape(label) + r"$"))
     if item.count() == 0:
         return False
-    item.first.click(timeout=5000)
-    page.wait_for_timeout(900)
-    return True
+    try:
+        item.first.click(timeout=10000)
+        page.wait_for_timeout(1000)
+        return True
+    except Exception:
+        return False
 
 
 def click_root_button(page, label):
@@ -673,9 +695,14 @@ try:
             raise LanguageDriftError(f"navigation tabs switched to Chinese: {tabs}")
         rec("navigation", "single-row tabs are Settings & About / AGENTS.md / Diagnostics", tabs == EXPECTED_TABS, tabs)
         rec("navigation", "removed More/Overview tabs are absent", "More" not in tabs and "Overview" not in tabs, tabs)
-        # Models page must not duplicate the footer temperature/timezone strips.
-        models_strips = page.evaluate("() => [...document.querySelectorAll('button[aria-label]')].filter(b => /^(启用温度|Override time zone|Time zone|采样温度)/.test(b.getAttribute('aria-label') || '')).length")
-        rec("navigation", "Models page has no duplicate footer strips in console DOM", models_strips == 0, f"matches={models_strips}")
+        # Open host Models settings page and verify our old footer strips are absent there.
+        click_settings_nav(page, "Models")
+        page.wait_for_timeout(1500)
+        models_dialog = page.evaluate("() => { const d = [...document.querySelectorAll('[role=dialog]')].find(x => (x.innerText || '').includes('Open configuration file')); return d ? d.innerText : ''; }")
+        has_strip = ('Model time zone' in models_dialog and 'Sampling temperature and model time zone' in models_dialog)
+        rec("navigation", "Models page has no duplicate footer strips", not has_strip, "checked Models settings section")
+        click_settings_nav(page, "Agent Control Center")
+        page.wait_for_timeout(1500)
 
     run_block("navigation", navigation_block)
 
@@ -1289,8 +1316,19 @@ try:
                 run_check = page.locator('.acc-root button').filter(has_text="Run check")
                 if run_check.count() > 0 and not run_check.first.is_disabled():
                     run_check.first.click(timeout=6000)
-                    found = wait_for_any(page, ["Ledger OK", "notice(s)", "Ledger unreadable", "Ledger self-check failed"], 30)
-                    rec("Usage", "ledger self-check runs usage.diagnose read-only", method_requests("usage.diagnose") > diag_before and found in ("Ledger OK", "notice(s)"), found or "none")
+                    found = wait_for_any(page, ["Ledger OK", "notice(s)", "Ledger unreadable", "Ledger self-check failed"], 20)
+                    if found is None:
+                        # A concurrent render may have remounted the panel; retry once on a fresh button.
+                        retry_btn = page.locator('.acc-root button').filter(has_text=re.compile(r"Run (check|again)"))
+                        if retry_btn.count() > 0 and not retry_btn.first.is_disabled():
+                            try:
+                                retry_btn.first.click(timeout=5000)
+                            except Exception:
+                                pass
+                        found = wait_for_any(page, ["Ledger OK", "notice(s)", "Ledger unreadable", "Ledger self-check failed"], 20)
+                    cur = text(page)
+                    idx = cur.find("Ledger self-check")
+                    rec("Usage", "ledger self-check runs usage.diagnose read-only", method_requests("usage.diagnose") > diag_before and found in ("Ledger OK", "notice(s)"), f"found={found} snippet={cur[idx:idx+160]!r}" if found not in ("Ledger OK", "notice(s)") else "")
                 else:
                     rec("Usage", "ledger self-check runs usage.diagnose read-only", False, "Run check button missing")
             else:

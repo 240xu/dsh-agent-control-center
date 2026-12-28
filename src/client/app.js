@@ -415,7 +415,7 @@ body, .acc-root {
 .acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
 /* ---- Settings & About integrated hub ---------------------------------- */
-.acc-about-hero { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
+.acc-about-hero { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
 .acc-about-hero-main { min-width: 0; flex: 1 1 260px; }
 .acc-about-logo { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--acc-radius-sm); background: var(--acc-hover); color: var(--acc-fg); flex-shrink: 0; }
 .acc-about-pane { min-width: 0; }

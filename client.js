@@ -2811,7 +2811,6 @@ ACC.addI18n({
       'tools.filterGlobal': '全局',
       'tools.filterMcp': 'MCP',
       'tools.filterScoped': '作用域',
-      'tools.filterUnknown': '仅历史',
       'tools.summaryTotal': '共 {count} 个工具',
       'tools.truncatedBadge': '已截断',
       'tools.filterCount': '{shown} / {total}',
@@ -2856,7 +2855,6 @@ ACC.addI18n({
       'tools.filterGlobal': 'Global',
       'tools.filterMcp': 'MCP',
       'tools.filterScoped': 'Scoped',
-      'tools.filterUnknown': 'History only',
       'tools.summaryTotal': '{count} tools',
       'tools.truncatedBadge': 'Truncated',
       'tools.filterCount': '{shown} / {total}',
@@ -3827,7 +3825,6 @@ ACC.addI18n({
       { id: 'global', label: t('tools.filterGlobal') },
       { id: 'mcp', label: t('tools.filterMcp') },
       { id: 'scoped', label: t('tools.filterScoped') },
-      { id: 'unknown', label: t('tools.filterUnknown') },
     ]
   }
 
@@ -4320,12 +4317,12 @@ ACC.addI18n({
       { className: 'acc-about-hero', 'aria-label': t('nav.about') },
       h(
         'div',
-        { className: 'acc-about-hero-main' },
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px 12px', flexWrap: 'wrap', minWidth: 0 } },
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 } },
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 } },
           h('span', { className: 'acc-about-logo', 'aria-hidden': 'true' }, h(C.Icon, { name: 'console', size: 16 })),
-          h('span', { style: { fontSize: 13, fontWeight: 500, color: 'var(--acc-fg)' } }, t('nav.title')),
+          h('span', { style: { fontSize: 13, fontWeight: 500, color: 'var(--acc-fg)', whiteSpace: 'nowrap' } }, t('nav.title')),
           version ? h(C.Badge, { tone: 'info' }, `v${version}`) : null,
           modules.length > 0
             ? h(
@@ -4338,17 +4335,17 @@ ACC.addI18n({
             ? h(C.Badge, { tone: 'warn' }, t('about.readOnly'))
             : h(C.Badge, { tone: 'neutral' }, t('about.readWrite')),
         ),
-        parts.length > 0
-          ? h('div', { style: { fontSize: 11, lineHeight: '16px', color: 'var(--acc-fg-weak)', marginTop: '4px' } }, parts.join(' · '))
-          : null,
+        h(
+          'div',
+          { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap', flexShrink: 0 } },
+          h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('about.refresh'), title: t('about.refresh') }, t('common.refresh')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('agents') }, t('about.openAgents')),
+          h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('about.openDiag')),
+        ),
       ),
-      h(
-        'div',
-        { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap', flexShrink: 0 } },
-        h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('about.refresh'), title: t('about.refresh') }, t('common.refresh')),
-        h(C.Btn, { tone: 'ghost', onClick: () => navigate('agents') }, t('about.openAgents')),
-        h(C.Btn, { tone: 'ghost', onClick: () => navigate('diagnostics') }, t('about.openDiag')),
-      ),
+      parts.length > 0
+        ? h('div', { style: { fontSize: 11, lineHeight: '16px', color: 'var(--acc-fg-weak)' } }, parts.join(' · '))
+        : null,
     )
   }
 
@@ -13677,7 +13674,7 @@ body, .acc-root {
 .acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
 /* ---- Settings & About integrated hub ---------------------------------- */
-.acc-about-hero { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
+.acc-about-hero { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
 .acc-about-hero-main { min-width: 0; flex: 1 1 260px; }
 .acc-about-logo { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--acc-radius-sm); background: var(--acc-hover); color: var(--acc-fg); flex-shrink: 0; }
 .acc-about-pane { min-width: 0; }

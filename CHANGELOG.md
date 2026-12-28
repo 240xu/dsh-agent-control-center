@@ -62,6 +62,8 @@
 - 修复 `usageMaxLogBytes`（MiB 输入）对非整 MiB 配置值的无损草稿换算（不再因截断小数误报未保存修改）；修复未出现在 `fields` 中的字段误判 dirty。
 - 修复峰谷窗口 `days` 去重（前端 `Set` 与后端对齐）；`price-table.js` 改为循环有界读取防短读截断 UTF-8，接通未找到文件的 30 秒失败缓存避免反复 stat 并防止挤占成功缓存；清理 `CACHE_TTL_KEYS` 死键与 `kernel.js` 的 `packPath` 死常量。
 
+- **会话日志轻量读取与事件循环防阻塞**：`sessionQuery.readSession` 每次会全量校验日志、计算投影并逐事件深拷贝，在大日志宿主上拖垮主线程。新增 `readSessionSnapshotLite` 优先使用 `sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })` 零拷贝观察租约（立即释放租约、支持 `AbortSignal` 真取消，宿主不支持时回退 `readSession` 并保留超时保护），接入冷启动回放、`recompute` 与 `usage.records`。`usage.records` 增加单飞请求合并 + 15 秒记忆缓存（5 个并发请求共享同一次扫描，并发扫描期间 `usage.byProvider` 从 30s+ 超时降到 0.26s）、峰谷分类器提升到扫描循环外复用、每 2,000 条事件 `setImmediate` 让出主线程，并记录超时慢会话 60 秒避免重复叠加读取。
+- **诊断全量自检永不整页超时**：`diagnostics.run` 的单项检查（5s）与兄弟模块 RPC（5s）增加带 `finally clearTimeout` 的超时保护，`runAll` 从串行改为 6 路受控并发，最坏耗时严格低于外层 30s 缓存工厂超时，慢检查降级为 `unknown` 项而不是整份报告 500。
 ### 性能、缓存与安全强化
 
 - **动态 `cacheTtlMs` 立即作用于存量条目**：`lib/core/cache.js` 的 `entryOf` 与 `pruneExpired` 同时按当前生效 `currentTtl()` 判断 `ttl <= 0 || expiresAt <= at || at - storedAt >= ttl`，将 TTL 调小或设为 0 后旧缓存立即失效（0.40.0 只改写入 TTL 导致旧条目继续命中最多 5 分钟）。

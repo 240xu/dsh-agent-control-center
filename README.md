@@ -133,7 +133,7 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![Settings & About](docs/assets/about.png) | ![Model & time zone](docs/assets/about-model.png) |
+| ![Settings & About](docs/assets/about.png) | ![Usage settings](docs/assets/about-usage.png) |
 | **Settings & About** — compact identity card, horizontal category tabs and unified settings rows. | **Model & time zone** — temperature and time-context zone in one place, off the Models footer. |
 | ![Pricing & peak](docs/assets/about-pricing.png) | ![Tool inventory](docs/assets/tools.png) |
 | **Pricing & peak** — off-peak ratio, peak windows (UTC with Beijing preview), holidays and overrides. | **Tool inventory** — search, source filter and description/Schema/visibility details, read-only. |

@@ -133,7 +133,7 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![设置与关于](docs/assets/about.png) | ![模型与时区](docs/assets/about-model.png) |
+| ![设置与关于](docs/assets/about.png) | ![用量采集](docs/assets/about-usage.png) |
 | **设置与关于** —— 顶部紧凑身份名片、横向分类标签与统一设置行。 | **模型与时区** —— 温度与模型 time-context 时区集中管理，不再放在模型页底部。 |
 | ![价格与峰谷](docs/assets/about-pricing.png) | ![工具清单](docs/assets/tools.png) |
 | **价格与峰谷** —— 谷时比例、峰谷时段（UTC/北京时间对照）、节假日与价格覆盖入口。 | **工具清单** —— 工具搜索、来源筛选与描述/Schema/可见性详情，只读不执行工具。 |
