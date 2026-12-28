@@ -13,7 +13,6 @@ const ACC = {
   version: typeof ACC_VERSION === 'string' ? ACC_VERSION : '0.0.0',
   /** transport prefixes (document-relative, subpath-safe) */
   apiPath: '__agent-control-center/api',
-  packPath: '__agent-control-center/pack',
   pages: [],
   i18n: { zh: Object.create(null), en: Object.create(null) },
 }

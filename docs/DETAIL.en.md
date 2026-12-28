@@ -48,7 +48,7 @@ Backend modules drop from 16 to **11** and RPC methods from 105 to **56**:
 - Usage accounting makes **no** network requests. Quota checks contact only explicit `quotaProviders` or auto-detected routes (set `quotaAutoDetect: false` and leave `quotaProviders: []` for complete offline mode). The plugin never issues model calls.
 - Price precedence: `usagePrices` (YAML) > plugin price overrides (*Pricing & peak → Manage overrides…*) > local LiteLLM table (YAML `usagePriceTablePath`, capped at 20 MiB) > built-in dated DeepSeek rates.
 - Templates apply only to existing instruction files through the backup + optimistic-lock save pipeline; built-in templates are read-only.
-- When compatibility is `readOnly`, the 14 `HOST_WRITE_METHODS` (`agents.save`/`agents.restore`, `templates.apply`/`create`/`update`/`delete`/`import`, `diagnostics.fix`, `usage.prices.set`, `timezone.set`, `prefs.set`, `quota.opendesign.start`/`poll`/`signOut`) return 403 `forbidden`; read-only pages still work.
+- When compatibility is `readOnly`, the 16 `HOST_WRITE_METHODS` (`agents.save`/`agents.restore`, `templates.apply`/`create`/`update`/`delete`/`import`, `diagnostics.fix`, `usage.prices.set`, `timezone.set`, `temperature.set`, `usage.setEnabled`, `prefs.set`, `quota.opendesign.start`/`poll`/`signOut`) return 403 `forbidden`; read-only pages still work.
 - Host range: `dsh >=0.2.1-rc.1 <0.3.0`.
 
 ## Uninstall

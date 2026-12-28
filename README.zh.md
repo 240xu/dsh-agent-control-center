@@ -182,7 +182,7 @@ dsh plugin --profile web why dsh-agent-control-center
 
 `EDITABLE_CONFIG_FIELDS` 共 **16 项**：`maxBackups`、`usageMaxLogBytes`、`usageRetentionDays`、`usageReplayDays`、`usageReplaySessions`、`usageRecordsSessions`、`usageBuiltinPrices`、`usageOutlierFactor`、`usageOffPeakRatio`、`usagePeakWindows`、`usagePeakHolidays`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy`、`quotaProviders`。界面修改存于 `state.json` 的 `settings.configOverrides`；`core.config` 原地更新生效值，下一轮读取立即生效。
 
-**只读闸 `HOST_WRITE_METHODS`（14 项）**：`agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。兼容判定未就绪或为 `readOnly` 时，这 14 个方法返回 403 `forbidden`。
+**只读闸 `HOST_WRITE_METHODS`（16 项）**：`agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。兼容判定未就绪或为 `readOnly` 时，这 16 个方法返回 403 `forbidden`。
 
 ---
 
@@ -206,7 +206,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | 用量一直为空 | 插件启用后台账才开始记录；新安装要到产生一次模型调用后才有数据。 |
 | 模型大量显示「未定价」 | 检查「设置与关于 → 价格与峰谷」的内置 DeepSeek 官方价是否被关闭；或在「管理价格覆盖…」补价。 |
 | 没有「订阅额度」卡 | 未配置或未检测到额度来源；在「设置与关于 → 订阅额度」开启自动发现或添加来源。 |
-| 写操作被以只读模式拒绝 | 兼容判定为 `readOnly`（未测或未知 DSH 版本）：`HOST_WRITE_METHODS` 中的 14 个方法被拦截；在诊断的「技术详情 → 兼容」里确认。 |
+| 写操作被以只读模式拒绝 | 兼容判定为 `readOnly`（未测或未知 DSH 版本）：`HOST_WRITE_METHODS` 中的 16 个方法被拦截；在诊断的「技术详情 → 兼容」里确认。 |
 | 启动日志警告已移除配置字段 | `exposeDelete` / `aiAnalysisEnabled` / `allowedOrigins` / `remoteProxy` 或旧 `autoContinue*` 字段已退役；警告不影响运行，可顺手从 `cordis.patch.yml` 删掉。 |
 
 ---

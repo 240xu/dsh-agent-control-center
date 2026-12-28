@@ -1843,3 +1843,23 @@ test('usage.limits.set writes configOverrides.usageMaxLogBytes (same store as pr
   const afterReset = await module.usage.methods['usage.limits.get']({})
   assert.notEqual(afterReset.maxLogBytes, 96 * 1024 * 1024)
 })
+
+test('usage.today: reports real enabled flag and invalidates cache on usage.setEnabled', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: { sessionQuery: fakeSessionQuery({}) } })
+  await env.module.init()
+  const before = await env.module.methods['usage.today']({})
+  assert.equal(before.enabled, true)
+  await env.module.methods['usage.setEnabled']({ enabled: false })
+  const afterOff = await env.module.methods['usage.today']({})
+  assert.equal(afterOff.enabled, false)
+  await env.module.methods['usage.setEnabled']({ enabled: true })
+  const afterOn = await env.module.methods['usage.today']({})
+  assert.equal(afterOn.enabled, true)
+})
+
+test('peak-window: duplicate weekday numbers in custom windows are deduplicated', async () => {
+  const { normalisePeakWindows } = await import('../lib/core/peak-window.js')
+  const out = normalisePeakWindows([{ days: [1, 1, 2], fromMinutes: 60, toMinutes: 120 }])
+  assert.deepEqual(out[0].days, [1, 2])
+})

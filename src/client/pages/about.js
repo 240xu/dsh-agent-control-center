@@ -60,7 +60,7 @@
         return value === true
       case 'mib-int': {
         const amount = Number(value)
-        return Number.isFinite(amount) ? String(Math.round(amount / 1048576)) : ''
+        return Number.isFinite(amount) ? String(amount / 1048576) : ''
       }
       case 'date-list':
         return Array.isArray(value) ? value.join('\n') : ''
@@ -107,7 +107,17 @@
       }
       return { ok: true, value }
     }
-    if (item.kind === 'int' || item.kind === 'mib-int') {
+    if (item.kind === 'mib-int') {
+      const text = String(draft ?? '').trim()
+      const value = Number(text)
+      if (text === '' || !Number.isFinite(value) || value < (item.min ?? 1) || value > (item.max ?? 4096)) {
+        return { ok: false, message: t('about.errIntRange', { min: item.min, max: item.max }) }
+      }
+      const bytes = Math.round(value * 1048576)
+      if (item.minBytes !== undefined && bytes < item.minBytes) return { ok: false, message: t('about.errIntRange', { min: item.min, max: item.max }) }
+      return { ok: true, value: bytes }
+    }
+    if (item.kind === 'int') {
       const text = String(draft ?? '').trim()
       const value = Number(text)
       if (text === '' || !Number.isInteger(value) || (typeof item.min === 'number' && value < item.min) || (typeof item.max === 'number' && value > item.max)) {
@@ -418,6 +428,7 @@
     const parsedOf = (item) => defaultFromDraft(item, draftOf(item), t)
     const rowDirty = (item) => {
       if (pendingReset[item.key] === true) return true
+      if (!Object.prototype.hasOwnProperty.call(edits, item.key) && metaOf(item).value === undefined) return false
       const parsed = parsedOf(item)
       if (!parsed.ok) return true
       return !valuesEqual(parsed.value, metaOf(item).value)
@@ -513,7 +524,12 @@
       const reset = []
       spec.forEach((item) => {
         if (pendingReset[item.key] === true) {
-          reset.push(item.key)
+          const meta = metaOf(item)
+          if (meta.source === 'config' && !meta.hasOverride && !valuesEqual(meta.defaultValue, meta.value)) {
+            entries[item.key] = meta.defaultValue
+          } else {
+            reset.push(item.key)
+          }
           return
         }
         if (!rowDirty(item)) return

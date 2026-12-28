@@ -173,4 +173,4 @@
 所有后端模块都有明确用途：设置与关于（`overview`、`prefs`、`temperature`、`timezone`，工具清单 `tools`）、AGENTS.md（`agents`、`templates`）、诊断（`diagnostics`、`health`）、使用统计（`usage`、`quota`）。
 
 - 浏览器统一通过 `POST /__agent-control-center/api` 调用；`GET /__agent-control-center/health` 提供无鉴权只读状态（含 `compat`、`capabilities`、11 个 `modules`）。旧 `/pack` ZIP 下载路由已删除（404）。
-- 只读写闸 `HOST_WRITE_METHODS` 共 **14 项**：`agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。兼容判定未就绪或 `readOnly` 时全部返回 403 `forbidden`，只读页面与查询不受影响。
+- 只读写闸 `HOST_WRITE_METHODS` 共 **16 项**：`agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。兼容判定未就绪或 `readOnly` 时全部返回 403 `forbidden`，只读页面与查询不受影响。

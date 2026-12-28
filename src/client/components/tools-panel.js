@@ -48,10 +48,6 @@
     return error
   }
 
-  function formatPercent(rate) {
-    if (typeof rate !== 'number' || !Number.isFinite(rate)) return '—'
-    return `${(rate * 100).toFixed(1)}%`
-  }
 
   function listJoin(list) {
     if (!Array.isArray(list) || list.length === 0) return '—'
@@ -78,24 +74,6 @@
     return h(C.Badge, { tone: 'neutral' }, t('tools.visibleUnknown'))
   }
 
-  /** @param {unknown} row @param {Function} t */
-  function callsCell(row, t) {
-    const value = isRecord(row) ? row : {}
-    const history = isRecord(value.history) ? value.history : {}
-    if (history.available !== true) return h('span', { className: 'acc-muted' }, '—')
-    const calls = typeof history.calls === 'number' && Number.isFinite(history.calls) ? history.calls : 0
-    if (calls <= 0) return h('span', { className: 'acc-muted' }, '—')
-    const rate = isRecord(history.successRate) && history.successRate.available === true
-      ? formatPercent(history.successRate.value)
-      : null
-    return h(
-      'span',
-      { style: { display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: 0 } },
-      h('span', { style: { fontSize: '12px', fontVariantNumeric: 'tabular-nums' } }, ACC.fmt.num(calls)),
-      rate !== null ? h('span', { style: SMALL_MUTED }, t('tools.successRate', { rate })) : null,
-    )
-  }
-
   function filterOptions(t) {
     return [
       { id: 'all', label: t('tools.filterAll') },
@@ -115,7 +93,7 @@
     const state = ACC.useAsync((context) => {
       const refresh = refreshRef.current
       refreshRef.current = false
-      return ACC.api('tools.list', { includeHistory: true, limit: 300, days: 7, ...(refresh ? { refresh: true } : {}) }, context)
+      return ACC.api('tools.list', { includeHistory: false, includePresets: true, limit: 500, ...(refresh ? { refresh: true } : {}) }, context)
     }, [])
     const reload = useCallback(() => {
       refreshRef.current = true
@@ -156,7 +134,6 @@
       const source = isRecord(value.source) ? `${String(value.source.kind ?? '')} ${String(value.source.server ?? '')}`.toLowerCase() : ''
       return name.includes(needle) || description.includes(needle) || source.includes(needle)
     })
-    const calledCount = items.filter((item) => isRecord(item) && isRecord(item.status) && item.status.called === 'yes').length
     const openDetail = (name) => setDetailName(String(name))
     const options = filterOptions(t)
 
@@ -180,7 +157,6 @@
             'div',
             { className: 'acc-row', style: { gap: '6px 16px' } },
             h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, t('tools.summaryTotal', { count: ACC.fmt.num(items.length) })),
-            h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, t('tools.summaryCalled', { count: ACC.fmt.num(calledCount) })),
             data.truncated === true
               ? h(C.Badge, { tone: 'warn', title: t('common.truncated', { shown: String(items.length), total: String(data.total ?? items.length) }) }, t('tools.truncatedBadge'))
               : null,
@@ -246,12 +222,6 @@
                   return h('span', { title: description.length > 0 ? description : undefined, style: { display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, description.length > 0 ? description : h('span', { className: 'acc-muted' }, '—'))
                 },
               },
-              {
-                key: 'calls',
-                label: t('tools.colCalls'),
-                align: 'right',
-                render: (row) => callsCell(row, t),
-              },
             ],
             rows: filtered,
             rowKey: 'name',
@@ -286,7 +256,7 @@
 
   function ToolDetailModal(props) {
     const t = props.t
-    const state = ACC.useAsync((context) => ACC.api('tools.detail', { name: props.name, includePresets: true }, context), [props.name])
+    const state = ACC.useAsync((context) => ACC.api('tools.detail', { name: props.name, includePresets: true, includeHistory: false }, context), [props.name])
     const data = isRecord(state.data) ? state.data : null
     const title = t('tools.detailTitle', { name: props.name })
     let body
@@ -331,7 +301,6 @@
     const description = typeof detail.description === 'string' ? detail.description : ''
     const visibleAgents = agents.filter((row) => isRecord(row) && row.available !== false && row.visible === true)
     const visiblePresets = presets.filter((row) => isRecord(row) && row.available !== false && row.visible === true)
-    const calledKey = status.called === 'yes' ? 'tools.calledYes' : status.called === 'no' ? 'tools.calledNo' : 'tools.calledUnknown'
     return h(
       'div',
       { style: STACK },
@@ -341,7 +310,6 @@
         sourceBadge(detail.source, t),
         h(C.Badge, { tone: status.registered === 'no' ? 'warn' : 'success' }, status.registered === 'no' ? t('tools.notRegistered') : t('tools.registered')),
         visibilityBadge(status, t),
-        h(C.Badge, { tone: status.called === 'yes' ? 'success' : 'neutral' }, t(calledKey)),
       ),
       h(
         'p',

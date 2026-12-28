@@ -525,7 +525,7 @@ test('tools.list: init warms the first page load without blocking activation', a
   assert.ok(initMs < 500, `init must return without waiting for the scan (took ${initMs.toFixed(1)}ms)`)
   await waitFor(() => module.caches.inventory.stats().entries > 0, 'tools warm-up')
   const definitionsAfterWarm = counters.definitions
-  const warmed = await module.methods['tools.list']({ days: 7, includePresets: true })
+  const warmed = await module.methods['tools.list']({ days: 7, includePresets: true, includeHistory: false, limit: 500 })
   assert.equal(warmed.cached, true)
   assert.equal(counters.definitions, definitionsAfterWarm, 'the warmed entry must answer the first page load')
 })

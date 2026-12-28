@@ -23,7 +23,6 @@ const ACC = {
   version: typeof ACC_VERSION === 'string' ? ACC_VERSION : '0.0.0',
   /** transport prefixes (document-relative, subpath-safe) */
   apiPath: '__agent-control-center/api',
-  packPath: '__agent-control-center/pack',
   pages: [],
   i18n: { zh: Object.create(null), en: Object.create(null) },
 }
@@ -2804,7 +2803,7 @@ ACC.addI18n({
   ACC.addI18n({
     zh: {
       'tools.title': '工具清单',
-      'tools.subtitle': '宿主工具注册表与近 7 天调用情况；只读，不执行工具',
+      'tools.subtitle': '宿主工具注册表 · 来源与可见性；只读，不执行工具',
       'tools.searchPlaceholder': '按名称或描述筛选…',
       'tools.searchLabel': '筛选工具',
       'tools.filterLabel': '来源筛选',
@@ -2814,14 +2813,11 @@ ACC.addI18n({
       'tools.filterScoped': '作用域',
       'tools.filterUnknown': '仅历史',
       'tools.summaryTotal': '共 {count} 个工具',
-      'tools.summaryCalled': '窗口内调用 {count} 个',
       'tools.truncatedBadge': '已截断',
       'tools.filterCount': '{shown} / {total}',
       'tools.colName': '工具',
       'tools.colSource': '来源',
       'tools.colDescription': '描述',
-      'tools.colCalls': '调用',
-      'tools.successRate': '成功率 {rate}',
       'tools.visibleYes': '可见',
       'tools.visibleNo': '不可见',
       'tools.visibleUnknown': '可见性未知',
@@ -2848,14 +2844,11 @@ ACC.addI18n({
       'tools.visibilityEmpty': '没有可读取的 Agent 或预设视图',
       'tools.registered': '已注册',
       'tools.notRegistered': '未注册',
-      'tools.calledYes': '窗口内已调用',
-      'tools.calledNo': '窗口内未调用',
-      'tools.calledUnknown': '调用情况未知',
       'tools.registeredWhere': '注册位置',
     },
     en: {
       'tools.title': 'Tool inventory',
-      'tools.subtitle': 'Host tool registry and calls in the last 7 days; read-only, no execution',
+      'tools.subtitle': 'Host tool registry · source and visibility; read-only, never executes tools',
       'tools.searchPlaceholder': 'Filter by name or description…',
       'tools.searchLabel': 'Filter tools',
       'tools.filterLabel': 'Source filter',
@@ -2865,14 +2858,11 @@ ACC.addI18n({
       'tools.filterScoped': 'Scoped',
       'tools.filterUnknown': 'History only',
       'tools.summaryTotal': '{count} tools',
-      'tools.summaryCalled': '{count} called in window',
       'tools.truncatedBadge': 'Truncated',
       'tools.filterCount': '{shown} / {total}',
       'tools.colName': 'Tool',
       'tools.colSource': 'Source',
       'tools.colDescription': 'Description',
-      'tools.colCalls': 'Calls',
-      'tools.successRate': '{rate} success',
       'tools.visibleYes': 'Visible',
       'tools.visibleNo': 'Hidden',
       'tools.visibleUnknown': 'Visibility unknown',
@@ -2899,9 +2889,6 @@ ACC.addI18n({
       'tools.visibilityEmpty': 'No agent or preset views available',
       'tools.registered': 'Registered',
       'tools.notRegistered': 'Not registered',
-      'tools.calledYes': 'Called in window',
-      'tools.calledNo': 'Not called in window',
-      'tools.calledUnknown': 'Call status unknown',
       'tools.registeredWhere': 'Registered in',
     },
   })
@@ -3808,10 +3795,6 @@ ACC.addI18n({
     return error
   }
 
-  function formatPercent(rate) {
-    if (typeof rate !== 'number' || !Number.isFinite(rate)) return '—'
-    return `${(rate * 100).toFixed(1)}%`
-  }
 
   function listJoin(list) {
     if (!Array.isArray(list) || list.length === 0) return '—'
@@ -3838,24 +3821,6 @@ ACC.addI18n({
     return h(C.Badge, { tone: 'neutral' }, t('tools.visibleUnknown'))
   }
 
-  /** @param {unknown} row @param {Function} t */
-  function callsCell(row, t) {
-    const value = isRecord(row) ? row : {}
-    const history = isRecord(value.history) ? value.history : {}
-    if (history.available !== true) return h('span', { className: 'acc-muted' }, '—')
-    const calls = typeof history.calls === 'number' && Number.isFinite(history.calls) ? history.calls : 0
-    if (calls <= 0) return h('span', { className: 'acc-muted' }, '—')
-    const rate = isRecord(history.successRate) && history.successRate.available === true
-      ? formatPercent(history.successRate.value)
-      : null
-    return h(
-      'span',
-      { style: { display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: 0 } },
-      h('span', { style: { fontSize: '12px', fontVariantNumeric: 'tabular-nums' } }, ACC.fmt.num(calls)),
-      rate !== null ? h('span', { style: SMALL_MUTED }, t('tools.successRate', { rate })) : null,
-    )
-  }
-
   function filterOptions(t) {
     return [
       { id: 'all', label: t('tools.filterAll') },
@@ -3875,7 +3840,7 @@ ACC.addI18n({
     const state = ACC.useAsync((context) => {
       const refresh = refreshRef.current
       refreshRef.current = false
-      return ACC.api('tools.list', { includeHistory: true, limit: 300, days: 7, ...(refresh ? { refresh: true } : {}) }, context)
+      return ACC.api('tools.list', { includeHistory: false, includePresets: true, limit: 500, ...(refresh ? { refresh: true } : {}) }, context)
     }, [])
     const reload = useCallback(() => {
       refreshRef.current = true
@@ -3916,7 +3881,6 @@ ACC.addI18n({
       const source = isRecord(value.source) ? `${String(value.source.kind ?? '')} ${String(value.source.server ?? '')}`.toLowerCase() : ''
       return name.includes(needle) || description.includes(needle) || source.includes(needle)
     })
-    const calledCount = items.filter((item) => isRecord(item) && isRecord(item.status) && item.status.called === 'yes').length
     const openDetail = (name) => setDetailName(String(name))
     const options = filterOptions(t)
 
@@ -3940,7 +3904,6 @@ ACC.addI18n({
             'div',
             { className: 'acc-row', style: { gap: '6px 16px' } },
             h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, t('tools.summaryTotal', { count: ACC.fmt.num(items.length) })),
-            h('span', { className: 'acc-muted', style: { fontSize: '12px' } }, t('tools.summaryCalled', { count: ACC.fmt.num(calledCount) })),
             data.truncated === true
               ? h(C.Badge, { tone: 'warn', title: t('common.truncated', { shown: String(items.length), total: String(data.total ?? items.length) }) }, t('tools.truncatedBadge'))
               : null,
@@ -4006,12 +3969,6 @@ ACC.addI18n({
                   return h('span', { title: description.length > 0 ? description : undefined, style: { display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, description.length > 0 ? description : h('span', { className: 'acc-muted' }, '—'))
                 },
               },
-              {
-                key: 'calls',
-                label: t('tools.colCalls'),
-                align: 'right',
-                render: (row) => callsCell(row, t),
-              },
             ],
             rows: filtered,
             rowKey: 'name',
@@ -4046,7 +4003,7 @@ ACC.addI18n({
 
   function ToolDetailModal(props) {
     const t = props.t
-    const state = ACC.useAsync((context) => ACC.api('tools.detail', { name: props.name, includePresets: true }, context), [props.name])
+    const state = ACC.useAsync((context) => ACC.api('tools.detail', { name: props.name, includePresets: true, includeHistory: false }, context), [props.name])
     const data = isRecord(state.data) ? state.data : null
     const title = t('tools.detailTitle', { name: props.name })
     let body
@@ -4091,7 +4048,6 @@ ACC.addI18n({
     const description = typeof detail.description === 'string' ? detail.description : ''
     const visibleAgents = agents.filter((row) => isRecord(row) && row.available !== false && row.visible === true)
     const visiblePresets = presets.filter((row) => isRecord(row) && row.available !== false && row.visible === true)
-    const calledKey = status.called === 'yes' ? 'tools.calledYes' : status.called === 'no' ? 'tools.calledNo' : 'tools.calledUnknown'
     return h(
       'div',
       { style: STACK },
@@ -4101,7 +4057,6 @@ ACC.addI18n({
         sourceBadge(detail.source, t),
         h(C.Badge, { tone: status.registered === 'no' ? 'warn' : 'success' }, status.registered === 'no' ? t('tools.notRegistered') : t('tools.registered')),
         visibilityBadge(status, t),
-        h(C.Badge, { tone: status.called === 'yes' ? 'success' : 'neutral' }, t(calledKey)),
       ),
       h(
         'p',
@@ -4225,7 +4180,7 @@ ACC.addI18n({
         return value === true
       case 'mib-int': {
         const amount = Number(value)
-        return Number.isFinite(amount) ? String(Math.round(amount / 1048576)) : ''
+        return Number.isFinite(amount) ? String(amount / 1048576) : ''
       }
       case 'date-list':
         return Array.isArray(value) ? value.join('\n') : ''
@@ -4272,7 +4227,17 @@ ACC.addI18n({
       }
       return { ok: true, value }
     }
-    if (item.kind === 'int' || item.kind === 'mib-int') {
+    if (item.kind === 'mib-int') {
+      const text = String(draft ?? '').trim()
+      const value = Number(text)
+      if (text === '' || !Number.isFinite(value) || value < (item.min ?? 1) || value > (item.max ?? 4096)) {
+        return { ok: false, message: t('about.errIntRange', { min: item.min, max: item.max }) }
+      }
+      const bytes = Math.round(value * 1048576)
+      if (item.minBytes !== undefined && bytes < item.minBytes) return { ok: false, message: t('about.errIntRange', { min: item.min, max: item.max }) }
+      return { ok: true, value: bytes }
+    }
+    if (item.kind === 'int') {
       const text = String(draft ?? '').trim()
       const value = Number(text)
       if (text === '' || !Number.isInteger(value) || (typeof item.min === 'number' && value < item.min) || (typeof item.max === 'number' && value > item.max)) {
@@ -4583,6 +4548,7 @@ ACC.addI18n({
     const parsedOf = (item) => defaultFromDraft(item, draftOf(item), t)
     const rowDirty = (item) => {
       if (pendingReset[item.key] === true) return true
+      if (!Object.prototype.hasOwnProperty.call(edits, item.key) && metaOf(item).value === undefined) return false
       const parsed = parsedOf(item)
       if (!parsed.ok) return true
       return !valuesEqual(parsed.value, metaOf(item).value)
@@ -4678,7 +4644,12 @@ ACC.addI18n({
       const reset = []
       spec.forEach((item) => {
         if (pendingReset[item.key] === true) {
-          reset.push(item.key)
+          const meta = metaOf(item)
+          if (meta.source === 'config' && !meta.hasOverride && !valuesEqual(meta.defaultValue, meta.value)) {
+            entries[item.key] = meta.defaultValue
+          } else {
+            reset.push(item.key)
+          }
           return
         }
         if (!rowDirty(item)) return

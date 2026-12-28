@@ -182,7 +182,7 @@ Written in the profile's `cordis.patch.yml` entry. Unknown keys or invalid types
 
 `EDITABLE_CONFIG_FIELDS` contains **16** entries: `maxBackups`, `usageMaxLogBytes`, `usageRetentionDays`, `usageReplayDays`, `usageReplaySessions`, `usageRecordsSessions`, `usageBuiltinPrices`, `usageOutlierFactor`, `usageOffPeakRatio`, `usagePeakWindows`, `usagePeakHolidays`, `quotaAutoDetect`, `quotaDetectLocalLogins`, `quotaCacheSeconds`, `quotaProxy`, `quotaProviders`. Overrides are stored in `state.json` under `settings.configOverrides` and applied in place on `core.config`, so the next read sees the new value.
 
-**Read-only gate `HOST_WRITE_METHODS` (14 entries)**: `agents.save`, `agents.restore`, `templates.apply`, `templates.create`, `templates.update`, `templates.delete`, `templates.import`, `diagnostics.fix`, `usage.prices.set`, `timezone.set`, `prefs.set`, `quota.opendesign.start`, `quota.opendesign.poll`, `quota.opendesign.signOut`. All 14 return HTTP 403 `forbidden` when compatibility is not ready or `readOnly === true`.
+**Read-only gate `HOST_WRITE_METHODS` (16 entries)**: `agents.save`, `agents.restore`, `templates.apply`, `templates.create`, `templates.update`, `templates.delete`, `templates.import`, `diagnostics.fix`, `usage.prices.set`, `timezone.set`, `temperature.set`, `usage.setEnabled`, `prefs.set`, `quota.opendesign.start`, `quota.opendesign.poll`, `quota.opendesign.signOut`. All 16 return HTTP 403 `forbidden` when compatibility is not ready or `readOnly === true`.
 
 ---
 
@@ -206,7 +206,7 @@ Written in the profile's `cordis.patch.yml` entry. Unknown keys or invalid types
 | Usage stays empty | The ledger starts when the plugin is enabled; nothing shows until a model call happens. |
 | Many models show unpriced | Check whether *Built-in DeepSeek rates* is turned off in *Settings & About → Pricing & peak*, or add overrides via *Manage overrides…*. |
 | Quota card is missing | No quota source is configured or detected; enable auto-detect or add sources under *Settings & About → Quotas*. |
-| A write is refused as read-only | Compatibility verdict is `readOnly` (untested/unknown DSH version): the 14 `HOST_WRITE_METHODS` are blocked; check *Diagnostics → Technical details → Compatibility*. |
+| A write is refused as read-only | Compatibility verdict is `readOnly` (untested/unknown DSH version): the 16 `HOST_WRITE_METHODS` are blocked; check *Diagnostics → Technical details → Compatibility*. |
 | Startup log warns about removed config keys | `exposeDelete` / `aiAnalysisEnabled` / `allowedOrigins` / `remoteProxy` (or legacy `autoContinue*`) are retired. The warning is harmless; you can delete those lines from `cordis.patch.yml`. |
 
 ---

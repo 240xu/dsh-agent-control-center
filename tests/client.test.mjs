@@ -1321,14 +1321,13 @@ test('tools: unified tools panel lists, filters, opens detail with schema and re
   view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.equal(listAttempts, 2)
   assert.match(view.text, /共 2 个工具/)
-  assert.match(view.text, /窗口内调用 1 个/)
+  assert.doesNotMatch(view.text, /成功率 75\.0%/)
   assert.match(view.text, /alpha_tool/)
   assert.match(view.text, /Alpha description for the compact row/)
   assert.match(view.text, /beta_mcp/)
   assert.match(view.text, /MCP · srv/)
   assert.match(view.text, /可见/)
   assert.match(view.text, /不可见/)
-  assert.match(view.text, /成功率 75\.0%/)
 
   // Source filter and search are client-side; no extra RPC.
   const mcpFilter = view.hosts.find((node) => node.type === 'button' && node.props['aria-pressed'] !== undefined && plainText(node.children).trim() === client.translate('tools.filterMcp'))
@@ -2306,9 +2305,12 @@ test('settings & About: multiple edits and a staged reset submit once through pr
   saveButtons[0].props.onClick()
   for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.equal(savedCalls.length, 1, 'one prefs.set carries every edit and reset')
+  // usageReplayDays comes from profile config (45 vs default 30), so restoring the
+  // built-in default writes an override entry = 30 instead of reset (which would
+  // fall back to YAML 45). Other non-config resets go through reset.
   assert.deepEqual(savedCalls[0], {
-    entries: { usageRetentionDays: 365, usageMaxLogBytes: 256 * 1048576 },
-    reset: ['usageReplayDays'],
+    entries: { usageRetentionDays: 365, usageMaxLogBytes: 256 * 1048576, usageReplayDays: 30 },
+    reset: [],
   })
   assert.match(view.text, /已保存/)
   assert.doesNotMatch(view.text, /保存失败/)
@@ -2375,4 +2377,37 @@ test('settings & About: switching categories with unsaved edits asks for confirm
   assert.match(view.text, /价格与峰谷规则/)
   assert.equal(view.hosts.some((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays')), false)
   assert.equal(savedCalls.length, 0, 'switching never writes settings')
+})
+
+test('settings & About: non-integer MiB log limits do not show false dirty, and YAML-source reset overrides back to default', async () => {
+  const client = await loadClient({})
+  const { savedCalls } = primeAboutClient(client, {
+    fields: {
+      usageRetentionDays: { value: 180, defaultValue: 180, hasOverride: false, source: 'default' },
+      usageMaxLogBytes: { value: 150000000, defaultValue: 134217728, hasOverride: false, source: 'config' },
+      usageReplayDays: { value: 45, defaultValue: 30, hasOverride: false, source: 'config' },
+    },
+  })
+  const page = client.pages.get('about')
+  let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  findExactButtons(view, '用量采集')[0].props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const saveButtons = findExactButtons(view, client.translate('about.save'))
+  assert.equal(saveButtons.length, 1)
+  assert.equal(saveButtons[0].props.disabled, true, 'non-integer MiB config value must not look dirty on open')
+
+  const advanced = findCollapsedDisclosure(view, client.translate('about.usageAdvanced'))
+  if (advanced) { advanced.props.onClick(); view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store) }
+  // Stage reset on the YAML-configured usageReplayDays (value 45, default 30):
+  // it must save entries.usageReplayDays = 30 (not reset which would restore YAML 45).
+  const resetBtn = view.hosts.find((node) => node.type === 'button' && node.props['aria-label'] === `${client.translate('about.reset')}: ${client.translate('about.f.usageReplayDays')}`)
+  assert.ok(resetBtn)
+  resetBtn.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const saveAfter = findExactButtons(view, client.translate('about.save'))[0]
+  assert.ok(saveAfter.props.disabled !== true)
+  saveAfter.props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.equal(savedCalls.length, 1)
+  assert.deepEqual(savedCalls[0], { entries: { usageReplayDays: 30 }, reset: [] })
 })

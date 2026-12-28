@@ -74,9 +74,9 @@
 ### HTTP 与只读闸
 
 - HTTP 入口：`GET`/`HEAD` `/__agent-control-center/health`、`POST` `/__agent-control-center/api`。不再有任何下载 ZIP 的路由。
-- 只读写闸 `HOST_WRITE_METHODS` **14 项**（`index.js` 原样）：
-  `agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。
-  兼容判定未就绪或 `readOnly` 时这 14 个方法返回 403 `forbidden`。（0.40.0 的 18 项里移除了 `sessions.archive`、`sessions.unarchive`、`meta.importApply`、`remote.apply` 四项，均为随模块退役的写方法。）
+- 只读写闸 `HOST_WRITE_METHODS` **16 项**（`index.js` 原样）：
+  `agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。
+  兼容判定未就绪或 `readOnly` 时这 16 个方法返回 403 `forbidden`。（0.40.0 的 18 项里移除了 `sessions.archive`、`sessions.unarchive`、`meta.importApply`、`remote.apply` 四项，均为随模块退役的写方法。）
 
 ---
 

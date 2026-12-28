@@ -38,6 +38,8 @@ export const HOST_WRITE_METHODS = Object.freeze([
   'diagnostics.fix',
   'usage.prices.set',
   'timezone.set',
+  'temperature.set',
+  'usage.setEnabled',
   'prefs.set',
   'quota.opendesign.start',
   'quota.opendesign.poll',

@@ -21,8 +21,8 @@
 - **死 RPC 清理（RPC 总数 105 → 56，净减 49 个）**：
   - 随上述 5 个退役模块消失的 RPC：`workspace.*`、`remote.*`、`meta.*`、`sessions.*`（含 `sessions.archive`/`unarchive`）与 `instruction.*`。
   - 单独删除的死 RPC：`agents.list`（改用 `agents.files`）、`agents.summary`（改用 `agents.files` 或 `overview.summary`）、`agents.ignored`、`diagnostics.summary`、`diagnostics.prompt`、`overview.summary.short`、`templates.render`（内部函数 `renderTemplate` 保留给 `templates.get`/`preview`/`apply` 使用），以及无人调用的样板 summary：`tools.summary`、`quota.summary`、`prefs.summary`、`temperature.summary`、`timezone.summary`、`templates.summary`（`templates.list` 已直接返回 `builtin`/`user`/`problem` 计数）。同步取消「每个模块必须有 `<id>.summary`」的旧契约规则。
-- **`HOST_WRITE_METHODS` 从 18 项精简为 14 项**（移除 `sessions.archive`、`sessions.unarchive`、`meta.importApply`、`remote.apply`）：
-  `agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。
+- **`HOST_WRITE_METHODS` 从 18 项精简为 16 项**（移除 `sessions.archive`、`sessions.unarchive`、`meta.importApply`、`remote.apply`）：
+  `agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。
 - **死配置字段移除**：`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy` 从 `CONFIG_DEFAULTS` 与 `normalizeConfig` 中移除（并删除 `validateAllowedOrigins`），加入 `REMOVED_FIELDS`（共 15 项，含旧 `autoContinue*` 11 项）。根 `cordis.patch.yml` 示例同步去掉 `exposeDelete` 与 `aiAnalysisEnabled`。
 - **`EDITABLE_CONFIG_FIELDS` 从 19 项收为 16 项**：移除 `usagePriceTablePath`、`remoteProxy`、`cacheTtlMs` 的界面覆盖权。其中 `cacheTtlMs` 与 `usagePriceTablePath` 仍可在 `cordis.patch.yml` 中配置；`remoteProxy` 随 `remote` 模块彻底删除。
 - **客户端文件清理**：删除 `src/client/pages/more.js`、`src/client/pages/overview.js` 及 `src/client/i18n/more.js`、`src/client/i18n/overview.js`；删除 `LimitsEditor`（前端不再调用 `usage.limits.get/set`，保留后端兼容 RPC）。
@@ -54,6 +54,13 @@
 - **AGENTS.md**：「查看生效指令」提升到编辑器工具栏（不再藏在折叠底部），直接调 `agents.render({cwd})`；删除「忽略检查项」功能，校验区始终完整报告 11 条规则；「范围与预算」折叠只保留链与预算信息，移除 0.40.0 内嵌进来的会话精确对比卡（`InstructionSessionCard`）和体积趋势表（`TrendBody`）。模板导入导出（`templates.import`/`templates.export`）完整保留。
 - **诊断**：删除「AI 追问」（`PromptPanel`），保留导出报告（Markdown / JSON，`diagnostics.export`）；问题卡（`ProblemCard`）按 `error`/`warn` 增加左侧色条强调；`ImpactActionGrid` 影响/建议两列改用紧凑自适应标签宽度；技术详情子视图 tabs 改为可换行 `.acc-subtabs`；来源子视图适配无自探测的 `health.origins` 字段。
 - **使用统计**：主指标与四桶分别使用固定 4 列网格 `.acc-metric-grid` / `.acc-bucket-grid`，并在根容器 `.acc-usage-page` 上启用 `container-type: inline-size` 容器查询（窄容器回退 2×2），彻底修复 564px 宿主设置列宽下的 3+1 掉行问题；模型表从 5 列合并为 **3 列**（模型名 + Provider 与 `$/M` 均价副行 / tokens 与调用次数副行 / 成本金额 + 环比 + 异常价徽标）；热力图选日滑块改为紧凑 `.acc-heatmap-range`（与选中日期读数同一行展示），不再整行宽蓝条；高级区更名为「数据维护」，移除已迁出的日志上限与价格设置。
+
+### 审查与真机加固（0.41.0 定稿前）
+- 工具清单默认只读宿主注册表（`tools.list`/`tools.detail` 支持 `includeHistory: false`），不再为查看工具列表扫描会话日志：消除冷启动 30 秒缓存工厂超时与详情 6.6 秒等待；预热参数同步改为纯注册表读取，列表补全作用域工具的兜底描述。
+- 修复用量采集开关状态：`usage.today` 返回真实 `enabled` 字段并在 `usage.setEnabled` 时清 `todayCache`（此前 About 顶部采集开关因缺少该字段恒显示开启）；`usage.setEnabled` 与 `temperature.set` 一并纳入只读写闸 `HOST_WRITE_METHODS`（现 **16 项**）。
+- 修复恢复默认对 YAML 配置来源字段的语义：当字段来自 `cordis.patch.yml` 且值不同于内置默认时，「恢复默认」写入 `entries[key] = defaultValue` 覆盖回内置默认（纯 `reset` 只会回退到 YAML 值）。
+- 修复 `usageMaxLogBytes`（MiB 输入）对非整 MiB 配置值的无损草稿换算（不再因截断小数误报未保存修改）；修复未出现在 `fields` 中的字段误判 dirty。
+- 修复峰谷窗口 `days` 去重（前端 `Set` 与后端对齐）；`price-table.js` 改为循环有界读取防短读截断 UTF-8，接通未找到文件的 30 秒失败缓存避免反复 stat 并防止挤占成功缓存；清理 `CACHE_TTL_KEYS` 死键与 `kernel.js` 的 `packPath` 死常量。
 
 ### 性能、缓存与安全强化
 
@@ -310,7 +317,7 @@
 
 ### 测试
 
-- 新增 `tests/temperature.test.mjs`（5 个用例）与 `tests/time-context.test.mjs`（7 个用例，含真实 cordis + 宿主 time-context 的两种注册顺序集成测试），测试自包含；`node --test` 514 项通过，`scripts/verify.mjs` 通过。
+- 新增 `tests/temperature.test.mjs`（5 个用例）与 `tests/time-context.test.mjs`（7 个用例，含真实 cordis + 宿主 time-context 的两种注册顺序集成测试），测试自包含；`node --test` 516 项通过，`scripts/verify.mjs` 通过。
 
 ## 0.36.0 — 2026-12-18
 

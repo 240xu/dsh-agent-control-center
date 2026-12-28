@@ -1,6 +1,6 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
-> **现行说明（0.41.0）**：本文记录当前生效的实现契约（模块清单、HTTP 路由与来源信任、只读闸、客户端页面归属与存储布局）。0.41.0 起插件收敛为 **11 个后端模块、56 个 RPC、14 项只读写闸方法**；已退役的 `sessions`、`meta`、`instruction`、`workspace`、`remote` 五个模块、`/pack` 下载路由及旧配置字段不在现行契约内（历史依据见早期验收存档，升级差异见 [README.zh.md](../README.zh.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。与代码冲突时以 `index.js`、`lib/**`、`src/client/**` 及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+> **现行说明（0.41.0）**：本文记录当前生效的实现契约（模块清单、HTTP 路由与来源信任、只读闸、客户端页面归属与存储布局）。0.41.0 起插件收敛为 **11 个后端模块、56 个 RPC、16 项只读写闸方法**；已退役的 `sessions`、`meta`、`instruction`、`workspace`、`remote` 五个模块、`/pack` 下载路由及旧配置字段不在现行契约内（历史依据见早期验收存档，升级差异见 [README.zh.md](../README.zh.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。与代码冲突时以 `index.js`、`lib/**`、`src/client/**` 及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
 > 目标宿主：DSH `>=0.2.1-rc.1 <0.3.0`（实测基线 `0.2.2-rc.5` / `0.2.3-alpha.3`），Node `>=22.19`。
 
 ---
@@ -11,7 +11,7 @@
 dsh-agent-control-center/
 ├── package.json            # name=dsh-agent-control-center, type=module, exports{., ./client, ./icon, ...}
 ├── cordis.patch.yml        # 只 insert 本插件自己的 row（不含已退役字段）
-├── index.js                # Host 入口（VERSION='0.41.0'，HOST_WRITE_METHODS 14 项）
+├── index.js                # Host 入口（VERSION='0.41.0'，HOST_WRITE_METHODS 16 项）
 ├── client.js               # Client 半区【构建产物，勿手改】由 scripts/build-client.mjs 生成
 ├── lib/
 │   ├── core/               # 基础设施（原子写/存储/信封/路径围栏/diff/配置/缓存/价格表…）
@@ -110,7 +110,7 @@ ctx.inject(['webServer'], (routeCtx) => {
 - 所有 handler 返回纯 JSON 可序列化值；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
 - handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（外部 HTTP 构造的 `context` 不含 `internal` 字段，调用方无法伪造内部旁路）。
 
-#### 2.2.1 只读写闸 `HOST_WRITE_METHODS`（14 项，原样摘自 `index.js`）
+#### 2.2.1 只读写闸 `HOST_WRITE_METHODS`（16 项，原样摘自 `index.js`）
 
 ```js
 export const HOST_WRITE_METHODS = Object.freeze([
@@ -124,6 +124,8 @@ export const HOST_WRITE_METHODS = Object.freeze([
   'diagnostics.fix',
   'usage.prices.set',
   'timezone.set',
+  'temperature.set',
+  'usage.setEnabled',
   'prefs.set',
   'quota.opendesign.start',
   'quota.opendesign.poll',
@@ -131,7 +133,7 @@ export const HOST_WRITE_METHODS = Object.freeze([
 ])
 ```
 
-当 `compat.status !== 'ready'` 或 `compat.readOnly === true` 时，以上 14 个方法在 `registry.dispatch` 之前直接返回 403 `forbidden`；只读方法与插件自有存储的普通读取不受影响。（`usage.limits.set` 与 `usage.setEnabled` 写入插件自有 state，保留为后端兼容方法，不在 `HOST_WRITE_METHODS` 中；前端已不再调用 `usage.limits.*`。）
+当 `compat.status !== 'ready'` 或 `compat.readOnly === true` 时，以上 16 个方法在 `registry.dispatch` 之前直接返回 403 `forbidden`；只读方法与插件自有存储的普通读取不受影响。（`usage.limits.set` 与 `usage.setEnabled` 写入插件自有 state，保留为后端兼容方法，不在 `HOST_WRITE_METHODS` 中；前端已不再调用 `usage.limits.*`。）
 
 ### 2.3 模块 id 与方法前缀
 
@@ -169,7 +171,7 @@ export default function createModule(core) {
 ```
 
 - 不再要求每个模块暴露 `<id>.summary`：0.41.0 只保留被真实消费者使用的 `usage.summary` 与 `health.summary`，其余样板 summary 已清理。
-- **只读优先**：写宿主文件仅限 `agents.save` / `agents.restore` / `templates.apply`（统一走写前备份 + 乐观锁 + `fs` `sandboxPolicy` 管线）；写插件自有存储的 `templates.import`、`diagnostics.fix`（仅插件自有存储）、`usage.prices.set`、`timezone.set`、`prefs.set` 与 `quota.opendesign.*` 登录凭据同样显式触发。`temperature.set` 写插件 `state.json`。
+- **只读优先**：写宿主文件仅限 `agents.save` / `agents.restore` / `templates.apply`（统一走写前备份 + 乐观锁 + `fs` `sandboxPolicy` 管线）；写插件自有存储的 `templates.import`、`diagnostics.fix`（仅插件自有存储）、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set` 与 `quota.opendesign.*` 登录凭据同样显式触发。`temperature.set` 写插件 `state.json`。
 - 所有外部服务调用必须 `typeof svc?.method === 'function'` 守卫；不满足返回 `{available:false, reason, hint?}` 或按契约抛出受控错误，**不得裸抛 500**。
 
 ### 2.5 模块归属表（11 个模块，与 `scripts/verify.mjs` 的 `MODULES` 一致）
@@ -237,7 +239,7 @@ $DSH_HOME/dsh-agent-control-center/        # config.storageDir 可覆盖；目�
 
 ### 3.3 权限与来源
 
-`core.http` 构造 `perm = { loopback: true, authenticated: true, readOnly: false }`；写指令文件和模板应用另需兼容闸放行（在 14 项 `HOST_WRITE_METHODS` 内）。
+`core.http` 构造 `perm = { loopback: true, authenticated: true, readOnly: false }`；写指令文件和模板应用另需兼容闸放行（在 16 项 `HOST_WRITE_METHODS` 内）。
 
 ---
 

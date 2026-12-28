@@ -303,7 +303,7 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
 3. **真实数据纪律**：能力缺失返回 `{available:false, reason, hint?}`，**禁止**用 0/示例值冒充；统计口径必须与
    `TokenUsage` 真实字段一致（`inputTokens` 只是未缓存输入）。
 4. **不伪造能力**：没有删除 API 就不提供删除；没有宿主配置写路径就报 `not_supported`；没有 `shutdown` 钩子就写时持久化。
-5. **写入最小化**：写宿主文件仅限用户确认过的指令文件保存/恢复（`agents.save`/`agents.restore`）与模板应用（`templates.apply`），均走备份 + 版本守卫；其余写入仅限插件自有存储（偏好覆盖 `prefs.set`、价格覆盖 `usage.prices.set`、时区 `timezone.set`、采集开关 `usage.setEnabled`、温度状态、用户模板增删改/导入、`diagnostics.fix` 自有存储修复、OpenDesign 登录凭据 `quota.opendesign.*`），其中 `HOST_WRITE_METHODS`（14 项）受只读兼容闸约束；不写会话日志、不改 `cordis.patch.yml`、不改外部 Cloudflare 设施。
+5. **写入最小化**：写宿主文件仅限用户确认过的指令文件保存/恢复（`agents.save`/`agents.restore`）与模板应用（`templates.apply`），均走备份 + 版本守卫；其余写入仅限插件自有存储（偏好覆盖 `prefs.set`、价格覆盖 `usage.prices.set`、时区 `timezone.set`、采集开关 `usage.setEnabled`、温度状态、用户模板增删改/导入、`diagnostics.fix` 自有存储修复、OpenDesign 登录凭据 `quota.opendesign.*`），其中 `HOST_WRITE_METHODS`（16 项）受只读兼容闸约束；不写会话日志、不改 `cordis.patch.yml`、不改外部 Cloudflare 设施。
 6. **围栏优先**：任何路径先过 `core.paths`；任何写先过备份与版本守卫；任何 `ctx.get` 结果先做方法存在性守卫。
 7. **失败显式**：配置错误 fail loud；请求错误带稳定 code；内部错误只给短 message + hint，堆栈进日志/审计。
 8. **脱敏**：审计不写正文/凭据；导出与诊断不返回 `settings.describe()` 明文、不读凭据值；预设 YAML 遮蔽 secret 行。

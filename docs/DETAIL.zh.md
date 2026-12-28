@@ -48,7 +48,7 @@
 - 用量统计不发任何网络请求；额度检查只访问显式 `quotaProviders` 或自动发现的路由（设 `quotaAutoDetect: false` 且清空 `quotaProviders` 即完全离线）。插件自身从不调用大模型。
 - 成本计价优先级：`usagePrices`（YAML 配置）> 插件内价格覆盖（「价格与峰谷 → 管理价格覆盖…」维护）> 本地 LiteLLM 表（YAML `usagePriceTablePath`，限 20 MiB）> 内置 DeepSeek 日期化费率；内置价开关被关掉后未命中的模型会显示未定价（界面有警告）。
 - 模板只能经备份 + 乐观锁管线写入已存在的指令文件；内置模板只读。
-- 兼容判定为只读时，14 项 `HOST_WRITE_METHODS`（`agents.save`/`agents.restore`、`templates.apply`/`create`/`update`/`delete`/`import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`poll`/`signOut`）会被拒绝（403 `forbidden`），只读页面不受影响。
+- 兼容判定为只读时，16 项 `HOST_WRITE_METHODS`（`agents.save`/`agents.restore`、`templates.apply`/`create`/`update`/`delete`/`import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set`、`quota.opendesign.start`/`poll`/`signOut`）会被拒绝（403 `forbidden`），只读页面不受影响。
 - 宿主兼容 `dsh >=0.2.1-rc.1 <0.3.0`。
 
 ## 卸载
