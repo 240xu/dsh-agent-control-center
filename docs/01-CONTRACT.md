@@ -1,6 +1,6 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
-> **历史与现行说明（0.39.2）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
+> **历史与现行说明（0.40.0）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
 > 本文件是**实现契约**（不是规格）。规格来源：`/tmp/acc-spec-v2/dsh-agent-control-center/PROMPT-FINAL.md`（v2，2026-11-28 20:51）。
 > 所有模块实现必须与本文件一致；与规格冲突时以规格为准，并在 PR/交付报告里写明。
 > 工作目录：`/home/ova/dsh/.artifacts/dsh-plugins/dsh-agent-control-center`（git 仓库外，`.artifacts/` 已 gitignore）
@@ -21,7 +21,7 @@ dsh-agent-control-center/
 │   └── modules/            # 每个模块一个文件（a-agents … o-temperature）
 ├── src/client/             # Client 源码（拼接式，无打包器）
 │   ├── kernel.js           # 内核：注册表 / i18n / fetch / css / 共享组件
-│   ├── app.js              # 外壳：单行 4 入口导航 + 使用统计一级分区 + 模型页温度与时区小条
+│   ├── app.js              # 外壳：单行 4 入口导航 + 使用统计一级分区 + 设置与关于中的温度与时区
 │   ├── pages/*.js          # 页面脚本：overview / agents / diagnostics / usage / more
 │   └── i18n/*.js           # zh/en 词条片段（7 个文件）
 ├── locale/{zh,en}.json     # 包元数据文案（meta.title / meta.description）
@@ -40,7 +40,7 @@ dsh-agent-control-center/
 | HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`，GET `/pack?token=…`） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.39.2` |
+| 版本 | `0.40.0` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（照抄，勿改语义）：
@@ -81,7 +81,7 @@ dsh-agent-control-center/
 
 ```js
 export const name = 'dsh-agent-control-center'
-export const VERSION = '0.39.2'   // 与 package.json 同步
+export const VERSION = '0.40.0'   // 与 package.json 同步
 export const HTTP_PREFIX = '/__agent-control-center'
 export const inject = []            // 不硬注入任何服务：任何服务缺失都不许阻止激活（规格 §7.3）
 export function apply(ctx, rawConfig) { /* 手写 normalizeConfig（失败抛错）→ createCore → registry.begin → 挂路由 */ }
@@ -126,7 +126,7 @@ ctx.inject(['webServer'], (routeCtx) => {
 
 - 所有 handler 返回**纯 JSON 可序列化值**；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
 - handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（`perm` 见 §3.3）。
-- **只读写闸（已接线）**：`index.js` 的 `HOST_WRITE_METHODS` 在 `dispatch` 前拦截；当兼容判定未就绪或 `readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 403 `forbidden`；插件自有存储与只读方法不受影响。
+- **只读写闸（已接线）**：`index.js` 的 `HOST_WRITE_METHODS` 在 `dispatch` 前拦截；当兼容判定未就绪或 `readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 403 `forbidden`；插件自有存储与只读方法不受影响。
 
 ### 2.3 方法命名
 
@@ -258,7 +258,7 @@ function apply(ctx) {
   const t = ctx.locale.bind(ACC.NS)
   ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
   ctx.effect(() => { /* 注入 <style data-plugin="dsh-agent-control-center"> */ }, 'acc: styles')
-  // 控制台（4 入口）+ 使用统计一级分区 + 两者图标 + 模型页温度与时区小条 + 侧栏今日用量 chip
+  // 控制台（4 入口）+ 使用统计一级分区 + 两者图标 + 设置与关于中的温度与时区 + 侧栏今日用量 chip
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
     { name: 'sidebar.footer.action', id: 'acc-daily-usage', order: 1, label: () => t('usage.chipLabel') },
     (slotProps) => h(DailyUsageChip, { ...slotProps, t }),
@@ -277,7 +277,7 @@ return { inject: ['slots', 'locale'], apply }
 ```
 
 - 语言切换时 `label` 必须刷新：`t` 来自 `ctx.locale.bind`（响应式），不要缓存字符串。
-- 当前注册两个一级设置分区（`agent-control-center` order 200 与 `agent-control-usage` order 210，各自带 `settings.section.icon`），以及 `settings.models.footer` 的温度小条与 `sidebar.footer.action` 的今日用量 chip。控制台内部是单行 4 入口导航（**总览 / AGENTS.md / 诊断 / 更多**）；使用统计页面带 `inConsole:false`，只在一级分区渲染，不在控制台导航重复出现。
+- 当前注册两个一级设置分区（`agent-control-center` order 200 与 `agent-control-usage` order 210，各自带 `settings.section.icon`），以及 `sidebar.footer.action` 的今日用量 chip（不再在模型页放温度/时区条）。控制台内部是单行 3 入口导航（**设置与关于 / AGENTS.md / 诊断**）；使用统计页面带 `inConsole:false`，只在一级分区渲染，不在控制台导航重复出现。
 
 ### 4.3 数据访问
 

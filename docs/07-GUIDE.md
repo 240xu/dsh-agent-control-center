@@ -1,8 +1,8 @@
 # 用户指南：从「我想做什么」出发
 
-> 适用版本 **0.39.2**。本文只描述当前界面上能做什么、失败时看到什么；安装、配置与边界见 [README.zh.md](../README.zh.md)，内部结构见 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)。
+> 适用版本 **0.40.0**。本文只描述当前界面上能做什么、失败时看到什么；安装、配置与边界见 [README.zh.md](../README.zh.md)，内部结构见 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)。
 >
-> 0.39.2 起，控制台是 **总览 / AGENTS.md / 诊断 / 更多** 四个入口；「更多」里按需提供工具、运行时、指令预览、会话分析、工作区打包与远程访问六个分类面板。`设置 → 使用统计` 与 `设置 → 模型` 的温度/时区小条不在控制台内。
+> 0.40.0 起，控制台是 **设置与关于 / AGENTS.md / 诊断** 三个入口；「设置与关于」顶部是版本与模块状态名片，下方左侧分类列表提供全部插件设置（模型与时区、用量与上限、价格与峰谷、订阅额度、高级与备份）以及「概览信息」「工具箱」。原「更多 → 指令预览」已并入 AGENTS.md 的「范围与预算」。`设置 → 使用统计` 是纯数据看板。
 
 ---
 
@@ -178,7 +178,7 @@
 
 ## 7. 与后端接口的关系
 
-当前所有 15 个后端模块都有对应的界面归属：总览、AGENTS.md、诊断、更多（六个面板）、使用统计与模型页温度/时区小条。浏览器仍通过 `POST /__agent-control-center/api` 调用这些方法，工作区压缩包通过 `GET /__agent-control-center/pack?token=…` 下载，`GET /__agent-control-center/health` 提供无鉴权只读状态。脚本或排障工具可直接使用同一通道。
+当前所有 16 个后端模块都有对应的界面归属：设置与关于（模型/时区/全部 prefs 设置与工具箱）、AGENTS.md、诊断和使用统计一级分区。浏览器仍通过 `POST /__agent-control-center/api` 调用这些方法，工作区压缩包通过 `GET /__agent-control-center/pack?token=…` 下载，`GET /__agent-control-center/health` 提供无鉴权只读状态。脚本或排障工具可直接使用同一通道。
 
-- 宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）在兼容判定未就绪或 `readOnly` 时返回 403；插件自有的只读页面与修复不受影响。
+- 宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）在兼容判定未就绪或 `readOnly` 时返回 403；插件自有的只读页面与修复不受影响。
 - 来源信任完全由宿主 `connection` 判定，插件不自行校验 Host/Origin；`allowedOrigins` 只为旧配置兼容保留并展示，不再参与判定。

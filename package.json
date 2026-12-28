@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-control-center",
-  "version": "0.39.2",
+  "version": "0.40.0",
   "description": "DSH Agent Control Center: a four-entry console (Overview, AGENTS.md, Diagnostics, More) plus Usage and Temperature — AGENTS.md editing with backups and templates, tools, runtime, instruction previews, sessions, workspace packaging, remote access, real token usage with quotas, and health diagnostics.",
   "license": "MIT",
   "type": "module",

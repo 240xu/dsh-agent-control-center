@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.40.0 — 2026-12-28
+
+**彻底去重的「设置与关于」一体化 + 全量偏好设置中心。**
+
+### 信息架构重构（一个信息只留一个主位置）
+- 控制台由四个入口精简为 **三个入口**：**设置与关于**、**AGENTS.md**、**诊断**。
+  - **设置与关于**：顶部紧凑插件名片（图标、名称、版本、模块就绪 `N/M`、读写/只读状态、DSH/Profile/Node、今日 tokens 与估算花费一行摘要，以及刷新 / AGENTS.md / 诊断快捷按钮）；下方采用**左侧分类列表 + 右侧设置行**布局：「概览信息」「模型与时区」「用量与上限」「价格与峰谷」「订阅额度」「高级与备份」与「工具箱」。
+  - **AGENTS.md**：「范围与预算」合并了原「更多 → 指令预览」独有的会话精确块与对比以及体积趋势；删除重复的指令预览面板。
+  - **诊断**：通过项不再渲染样板「影响/建议」文案。
+- **`设置 → 使用统计`** 变成纯看板：移除高级里的日志上限、价格覆盖和额度来源目录（移入「设置与关于」），高级改名为 **「数据维护」**；删除与热力图重复的 `DailyStrip`、重复的窗口合计行、额度详情重复刷新按钮与重复价格来源。
+- **删除的重复面**：独立总览页（今日卡、环境条、关注区不再单独维护；模块与环境表只在「设置与关于 → 概览信息」画一次）；模型页 footer 的温度与时区条（移入设置与关于）；「更多」一级页签（非重复面板收进「设置与关于 → 工具箱」）；控制台顶部三重标题。
+
+### 统一偏好设置后端（`prefs` 模块，第 16 个后端模块）
+- 新增 `lib/modules/q-prefs.js`（`prefs.get` / `prefs.set` / `prefs.summary`），支持 19 项配置热覆盖（`EDITABLE_CONFIG_FIELDS`）：`maxBackups`、`usageMaxLogBytes`、`usageRetentionDays`、`usageReplayDays`、`usageReplaySessions`、`usageRecordsSessions`、`usageBuiltinPrices`、`usageOutlierFactor`、`usagePriceTablePath`、`usageOffPeakRatio`、`usagePeakWindows`、`usagePeakHolidays`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy`、`quotaProviders`、`cacheTtlMs`、`remoteProxy`。
+- 存放在 `state.settings.configOverrides`（不改 `cordis.patch.yml`）；复用 `normalizeConfig` 同一校验器（过滤派生字段），`updateState` 锁内原子写入；`core.config` Proxy 包装让所有消费方下一轮立即读到新值。
+- 缓存联动：`createCache` 动态 `ttlMs` 函数、`storage.setMaxBackups` 动态裁剪、配置变更自动清空 `usage.today` 缓存与 `quota` 探测/结果缓存。
+- 安全：`quotaProviders.apiKey` 读取显示 `[redacted]`，原样提交保留原值，审计只记 key 名；`prefs.set` 纳入 `HOST_WRITE_METHODS`（18 项）。
+- 清理 `store.js` 默认 `state.settings` 中从未被读取的 4 个占位字段；修复 `overview.summary` 的 `environment.readOnly` 硬编码为 `false`。
+- 峰谷窗口编辑器明确按 UTC 显示并给出对应北京时间；节假日按 `Asia/Shanghai` 日期；新增 About 页与 `prefs` 测试，修复跨午夜模拟时间测试。
+
 ## 0.39.2 — 2026-12-27
 
 **时区 UI 补齐与热生效、会话分析去重、性能与定价口径修复、隐性功能可见性与文档资产清理。**

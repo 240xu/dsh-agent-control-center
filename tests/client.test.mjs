@@ -433,37 +433,27 @@ test('usage page: a day with no data shows dashes, not zeros', async () => {
   assert.match(text, /输入 —/, `an empty day must not claim four measured zeros, got: ${text.slice(0, 300)}`)
 })
 
-test('usage page: quota and log-limit details live in Advanced when no quota is configured', async () => {
-  // An unconfigured quota no longer occupies a card on the first screen: the
-  // explanation, detection summary and log-limit setting are one disclosure
-  // away in Advanced.
+test('usage page: Data maintenance keeps ledger self-check and rebuild (settings moved to About)', async () => {
   const client = await loadClient({})
   const page = client.pages.get('usage')
   const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
   client.answers['usage.overview'] = {
-    available: true,
-    enabled: true,
-    pending: false,
+    available: true, enabled: true, pending: false,
     day: { date: '2026-12-06', hasData: false, totals: zero },
-    today: { date: '2026-12-06' },
-    availableDays: [],
-    trend: { providers: [], days: [] },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [] },
   }
-  // Quota is its own RPC; the summary payload does not carry it.
-  client.answers['quota.list'] = {
-    available: false,
-    reason: 'no provider configured',
-    detection: { enabled: true, detected: 0, skipped: [{ name: 'amr-api.open-design.ai', reason: '未登录 Vela' }], notes: [] },
-  }
+  client.answers['quota.list'] = { available: false, reason: 'no provider configured' }
   client.answers['quota.opendesign.status'] = { signedIn: false }
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.diagnose'] = { available: true, healthy: true, issues: [] }
   let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
   const advanced = findCollapsedDisclosure(view, client.translate('usage.advancedTitle'))
-  assert.ok(advanced, 'Advanced must start collapsed')
+  assert.ok(advanced, 'Data maintenance starts collapsed')
+  assert.equal(client.translate('usage.advancedTitle'), '数据维护')
   advanced.props.onClick()
   view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
-  assert.match(view.text, /订阅额度未配置/, 'the reason must be printed in Advanced')
-  assert.match(view.text, /日志上限/, 'the limit setting must stay reachable')
+  assert.match(view.text, /台账自检/)
+  assert.doesNotMatch(view.text, /日志上限/, 'log limit setting moved to About, not duplicated on dashboard')
 })
 
 test('usage page: the account action sits next to the plan badge, not in a second block', async () => {
@@ -656,55 +646,45 @@ test('design: each settings section has its own nav glyph, addressed by the same
   }
 })
 
-test('design: the temperature card registers in the official Models page footer', async () => {
-  const { slots } = await loadApp()
-  const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer' && slot.descriptor.id === 'acc-temperature')
-  assert.ok(footer !== undefined, 'settings.models.footer registration is missing')
-  assert.equal(footer.descriptor.label(), '温度')
-  const rendered = footer.component({})
-  assert.equal(typeof rendered, 'object')
+test('design: temperature card is exposed for Settings & About (removed from Models footer)', async () => {
+  const { ACC, slots } = await loadApp()
+  const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer')
+  assert.equal(footer, undefined, 'no temperature strip is registered in settings.models.footer')
+  assert.ok(ACC.settingsCards?.ModelsTemperatureCard, 'ACC.settingsCards.ModelsTemperatureCard is exposed')
 })
 
-test('console: four pages in a single navigation row, usage stays its own section', async () => {
+test('console: three pages in a single navigation row (Settings & About, AGENTS.md, Diagnostics), usage stays its own section', async () => {
   const app = await loadApp({
     'overview.summary': {
+      pluginVersion: '0.40.0',
       usageToday: { available: true, calls: 2, totalTokens: 1234, enabled: true, pending: false },
       diagnostics: { available: true, error: 0, warn: 0 },
       agents: { available: true, issues: { error: 0, warn: 0 } },
-      environment: {},
-      modules: [],
+      environment: { dshVersion: '0.3.0', profile: 'web' },
+      modules: [{ id: 'prefs', state: 'FULL' }],
     },
+    'prefs.get': { available: true, fields: {}, editable: [], overrides: {} },
   })
   const pages = app.ACC.consolePages().map((page) => ({ id: page.id, order: page.order }))
   assert.deepEqual(pages, [
-    { id: 'overview', order: 10 },
+    { id: 'about', order: 10 },
     { id: 'agents', order: 20 },
     { id: 'diagnostics', order: 70 },
-    { id: 'more', order: 80 },
-  ], 'the four front pages stay ordered overview, agents, diagnostics and the More hub')
+  ])
   const sections = app.slots.filter((slot) => slot.descriptor.name === 'settings.section')
-  assert.deepEqual(sections.map((slot) => slot.descriptor.id).sort(), ['agent-control-center', 'agent-control-usage'], 'two first-level settings sections remain')
+  assert.deepEqual(sections.map((slot) => slot.descriptor.id).sort(), ['agent-control-center', 'agent-control-usage'])
   const consoleSlot = sections.find((slot) => slot.descriptor.id === 'agent-control-center')
   let view = await renderInteractive(consoleSlot.component, { t: app.translate }, app.react.store)
-  assert.match(view.text, /总览/)
+  assert.match(view.text, /设置与关于/)
   assert.match(view.text, /AGENTS\.md/)
   assert.match(view.text, /诊断/)
-  assert.match(view.text, /更多/)
-  assert.match(view.text, /运行正常/)
-  assert.doesNotMatch(view.text, /使用统计/, 'usage is not duplicated inside the console navigation')
-  // Clicking the More tab mounts the new hub page and its default panel.
-  const moreTab = findButton(view, '更多')
-  assert.ok(moreTab, `the More tab must be a button in the console nav; got: ${view.text.slice(0, 300)}`)
-  moreTab.props.onClick()
+  assert.doesNotMatch(view.text, /更多/)
+  const diagTab = view.hosts.find((node) => node.type === 'button' && String(node.props.className || '').includes('acc-tab') && plainText(node.children) === '诊断')
+  assert.ok(diagTab)
+  diagTab.props.onClick()
   view = await renderInteractive(consoleSlot.component, { t: app.translate }, app.react.store)
   const pageId = view.hosts.find((node) => node.props && node.props['data-acc-page'] !== undefined)
-  assert.equal(pageId.props['data-acc-page'], 'more', 'the More page owns the content area after switching')
-  // The shared hook shim stores cells by traversal index, not per mounted
-  // component, so only the page registration is asserted through the shell;
-  // the panels themselves are rendered directly in the More tests below.
-  for (const label of ['工具', '运行时', '指令预览', '会话分析', '工作区', '远程']) {
-    assert.ok(findButton(view, label), `MorePage tab ${label} must render after switching`)
-  }
+  assert.equal(pageId.props['data-acc-page'], 'diagnostics')
   for (const cleanup of app.react.store.cleanups.splice(0)) cleanup()
 })
 
@@ -773,9 +753,9 @@ test('kernel: ACC.fmt.bytes localizes its unavailable fallback and kernel owns A
   assert.equal(agents.includes('ACC.l10n = (function createL10n()'), false, 'pages must not define the shared l10n helper')
 })
 
-test('i18n: only the seven active fragments exist', async () => {
+test('i18n: only the eight active fragments exist', async () => {
   const files = (await readdir(path.join(SRC, 'i18n'))).filter((name) => name.endsWith('.js')).sort()
-  assert.deepEqual(files, ['agents.js', 'common.js', 'diagnostics.js', 'more.js', 'overview.js', 'templates.js', 'usage.js'])
+  assert.deepEqual(files, ['about.js', 'agents.js', 'common.js', 'diagnostics.js', 'more.js', 'overview.js', 'templates.js', 'usage.js'])
 })
 
 test('overview: unavailable sources render unknown state, never the green all-good line', async () => {
@@ -1819,7 +1799,6 @@ test('more: session analysis panel is read-only (no archive write UI) and shows 
   view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
   assert.match(view.text, /会话分析/)
   assert.match(view.text, /Session One/)
-  assert.match(view.text, /归档、批量管理与删除已交给宿主侧栏/)
   assert.equal(findExactButtons(view, '归档').length, 0, 'no archive write button in the analysis panel')
 
   // Click row to open detail modal and verify stats / toolUsage / lineage render read-only.
@@ -2622,11 +2601,8 @@ test('usage page: pricing panel surfaces unpriced models and saves a price overr
     saved.push(params)
     return { available: true, overrides: [params.entry] }
   }
-  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  const advanced = findCollapsedDisclosure(view, client.translate('usage.advancedTitle'))
-  assert.ok(advanced)
-  advanced.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const renderPanel = () => renderInteractive(client.ACC.usageSettings.PricingPanel, { t: client.translate }, client.react.store)
+  let view = await renderPanel()
   assert.match(view.text, /价格与峰谷/)
   assert.match(view.text, /未定价模型/)
   assert.match(view.text, /relay · mystery/)
@@ -2635,7 +2611,7 @@ test('usage page: pricing panel surfaces unpriced models and saves a price overr
   const addButton = findButton(view, client.translate('usage.pricingAddPrice'))
   assert.ok(addButton, 'an unpriced model offers a prefill action')
   addButton.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   const modelInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormModel'))
   const providerInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormProvider'))
   assert.equal(modelInput.props.value, 'mystery')
@@ -2644,20 +2620,20 @@ test('usage page: pricing panel surfaces unpriced models and saves a price overr
   // Missing required amounts fail client-side with a visible error and no RPC.
   const outputInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormOutput'))
   outputInput.props.onChange({ target: { value: '20' } })
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   const saveButton = findButton(view, client.translate('usage.pricingFormSave'))
   saveButton.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   assert.match(view.text, /请输入 0 以上的数字/)
   assert.equal(saved.length, 0)
 
   const inputInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('usage.pricingFormInput'))
   inputInput.props.onChange({ target: { value: '10' } })
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   const saveAgain = findButton(view, client.translate('usage.pricingFormSave'))
   saveAgain.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
+  for (let i = 0; i < 5; i += 1) view = await renderPanel()
   assert.equal(saved.length, 1)
   const savedCall = JSON.parse(JSON.stringify(saved[0]))
   assert.deepEqual(savedCall, {
@@ -2731,16 +2707,15 @@ test('usage page: pricing override edit/delete and off-peak toggle behave precis
     return { available: true, overrides }
   }
 
-  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  findCollapsedDisclosure(view, client.translate('usage.advancedTitle')).props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const renderPanel = () => renderInteractive(client.ACC.usageSettings.PricingPanel, { t: client.translate }, client.react.store)
+  let view = await renderPanel()
 
   // 1) Off-peak ratio input is disabled until the switch is checked.
   const ratioBefore = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeakRatio'))
   assert.equal(ratioBefore.props.disabled, true, 'ratio input disabled when discount switch is off')
   const switchLabel = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeak'))
   switchLabel.props.onChange({ target: { checked: true } })
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   const ratioAfter = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeakRatio'))
   assert.notEqual(ratioAfter.props.disabled, true, 'ratio input enabled after switching on off-peak discount')
 
@@ -2748,12 +2723,12 @@ test('usage page: pricing override edit/delete and off-peak toggle behave precis
   const deleteButton = findButton(view, client.translate('usage.pricingDelete'))
   assert.ok(deleteButton, 'override row renders delete button')
   deleteButton.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderPanel()
   assert.match(view.text, /删除这个价格覆盖？/)
   const confirmButtons = findExactButtons(view, client.translate('usage.pricingDelete'))
   const confirm = confirmButtons[confirmButtons.length - 1]
   confirm.props.onClick()
-  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  for (let i = 0; i < 5; i += 1) view = await renderPanel()
   const delCall = calls.find((call) => call.action === 'delete')
   assert.ok(delCall, 'delete RPC was called')
   assert.equal(delCall.provider, null, 'unscoped override deletion explicitly passes provider:null')
@@ -2762,7 +2737,7 @@ test('usage page: pricing override edit/delete and off-peak toggle behave precis
 
 test('design: the model time-zone card renders on Models footer, saves a zone and resets to config', async () => {
   const calls = []
-  const { slots, react, translate } = await loadApp({
+  const { ACC, react, translate } = await loadApp({
     'timezone.get': {
       available: true, enabled: true, value: 'America/Los_Angeles', source: 'config',
       configValue: 'America/Los_Angeles', systemZone: 'UTC',
@@ -2776,10 +2751,9 @@ test('design: the model time-zone card renders on Models footer, saves a zone an
       return { available: true, enabled: params.enabled, value: params.value, source: 'state' }
     },
   })
-  const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer' && slot.descriptor.id === 'acc-timezone')
-  assert.ok(footer !== undefined, 'timezone card registers in settings.models.footer')
-  assert.equal(footer.descriptor.label(), translate('tz.title'))
-  let view = await renderInteractive(footer.component, { t: translate }, react.store)
+  const card = ACC.settingsCards.ModelsTimezoneCard
+  assert.ok(card, 'timezone card is exposed in ACC.settingsCards')
+  let view = await renderInteractive(card, { t: translate }, react.store)
   assert.match(view.text, /America\/Los_Angeles/)
   const zoneInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === translate('tz.customLabel'))
   assert.ok(zoneInput, 'timezone input renders')
@@ -2787,18 +2761,18 @@ test('design: the model time-zone card renders on Models footer, saves a zone an
 
   // Invalid zone disables save and shows inline alert, never calling RPC.
   zoneInput.props.onChange({ target: { value: 'Not/AZone' } })
-  view = await renderInteractive(footer.component, { t: translate }, react.store)
+  view = await renderInteractive(card, { t: translate }, react.store)
   assert.equal(calls.length, 0)
   assert.ok(view.text.includes(translate('tz.invalid')))
 
   // Valid IANA alias canonicalises on save and marks source as state.
   const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === translate('tz.customLabel'))
   inputAfter.props.onChange({ target: { value: 'Asia/Shanghai' } })
-  view = await renderInteractive(footer.component, { t: translate }, react.store)
+  view = await renderInteractive(card, { t: translate }, react.store)
   const saveBtn = findExactButtons(view, translate('common.save'))[0]
   assert.ok(saveBtn && saveBtn.props.disabled !== true)
   saveBtn.props.onClick()
-  for (let i = 0; i < 6; i += 1) view = await renderInteractive(footer.component, { t: translate }, react.store)
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(card, { t: translate }, react.store)
   assert.ok(calls.length > 0, `expected timezone.set call, got calls=${JSON.stringify(calls)} view=${view.text}`)
   assert.deepEqual(calls[0], { enabled: true, value: 'Asia/Shanghai' })
   assert.match(view.text, /Asia\/Shanghai/)
@@ -2807,7 +2781,7 @@ test('design: the model time-zone card renders on Models footer, saves a zone an
   const resetBtn = findExactButtons(view, translate('tz.resetConfig'))[0]
   assert.ok(resetBtn, 'reset-to-config button renders after saving an override')
   resetBtn.props.onClick()
-  for (let i = 0; i < 6; i += 1) view = await renderInteractive(footer.component, { t: translate }, react.store)
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(card, { t: translate }, react.store)
   assert.deepEqual(calls[1], { reset: true })
 })
 
@@ -2840,4 +2814,65 @@ test('usage page: model table surfaces backend perMillion, cost delta and outlie
   assert.match(view.text, /\+25\.4%/, 'cost delta vs previous window renders')
   assert.match(view.text, /-12\.5%/)
   assert.match(view.text, /150/, 'outlier multiple badge renders')
+})
+
+test('settings & About page: renders hero, switches categories and saves prefs overrides', async () => {
+  const client = await loadClient({})
+  client.answers['overview.summary'] = {
+    pluginVersion: '0.40.0',
+    environment: { dshVersion: '0.3.0-rc.3', profile: 'web', node: 'v24.0.0', platform: 'linux/x64', storageRoot: '/tmp/acc' },
+    capabilities: { present: 10, total: 10 },
+    counts: { sessions: 100, presets: 8 },
+    counters: { backups: 12 },
+    usageToday: { available: true, totals: { totalTokens: 123456 }, cost: 0.5, currency: 'USD' },
+    modules: [{ id: 'prefs', state: 'FULL', methodCount: 3, detail: '' }],
+  }
+  let prefsData = {
+    available: true,
+    generatedAt: '2026-12-28T00:00:00.000Z',
+    editable: ['usageRetentionDays'],
+    overrides: {},
+    fields: {
+      usageRetentionDays: { value: 180, defaultValue: 180, hasOverride: false, source: 'default' },
+      usageReplayDays: { value: 30, defaultValue: 30, hasOverride: false, source: 'default' },
+      usageReplaySessions: { value: 200, defaultValue: 200, hasOverride: false, source: 'default' },
+      usageRecordsSessions: { value: 20, defaultValue: 20, hasOverride: false, source: 'default' },
+    },
+  }
+  client.answers['prefs.get'] = () => prefsData
+  const savedCalls = []
+  client.answers['prefs.set'] = (params) => {
+    savedCalls.push(JSON.parse(JSON.stringify(params)))
+    const nextFields = { ...prefsData.fields, usageRetentionDays: { value: params.entries.usageRetentionDays, defaultValue: 180, hasOverride: true, source: 'state' } }
+    prefsData = { ...prefsData, generatedAt: '2026-12-28T00:01:00.000Z', fields: nextFields }
+    return prefsData
+  }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728, source: 'default' }
+
+  const page = client.pages.get('about')
+  let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /v0\.40\.0/)
+  assert.match(view.text, /1\/1 模块就绪/)
+  assert.match(view.text, /模型与时区/)
+  assert.match(view.text, /价格与峰谷/)
+  // General category default: module table shows prefs FULL
+  assert.match(view.text, /prefs/)
+
+  // Switch to 用量与上限 category
+  const usageBtn = view.hosts.find((node) => node.type === 'button' && node.props.className === 'acc-about-nav-btn' && plainText(node.children) === client.translate('about.cat.usage'))
+  assert.ok(usageBtn)
+  usageBtn.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /台账保留天数/)
+  const retInput = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  assert.ok(retInput)
+  retInput.props.onChange({ target: { value: '365' } })
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const saveBtn = findExactButtons(view, client.translate('about.save')).at(-1)
+  assert.ok(saveBtn && saveBtn.props.disabled !== true)
+  saveBtn.props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.equal(savedCalls.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(savedCalls[0])), { entries: { usageRetentionDays: 365 } })
+  assert.equal(prefsData.fields.usageRetentionDays.value, 365)
 })

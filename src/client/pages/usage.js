@@ -795,7 +795,6 @@
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
         h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.quotaFootnote', { seconds: String(data.cacheSeconds || 300) })),
-        h(C.Btn, { tone: 'ghost', icon: 'retry', disabled: refreshing === true, onClick: onRefresh, ariaLabel: t('usage.quotaRefresh'), title: t('usage.quotaRefresh') }, t('usage.quotaRefresh')),
       ),
       ...providers.map((provider, index) => {
         const plan = hostText(provider.plan)
@@ -1348,67 +1347,6 @@
   }
 
   /**
-   * One slim bar per day of the window. Empty days are rendered too so gaps stay
-   * visible; the chart is one focusable image with a summary label and each bar
-   * keeps its per-day tooltip.
-   * @param {{ series: any[], t: Function }} props
-   */
-  function DailyStrip(props) {
-    const series = Array.isArray(props.series) ? props.series : []
-    if (series.length === 0) return null
-    const max = series.reduce((value, entry) => Math.max(value, Number(entry?.totals?.totalTokens) || 0), 0)
-    const totalTokens = series.reduce((sum, entry) => sum + (Number(entry?.totals?.totalTokens) || 0), 0)
-    const totalCalls = series.reduce((sum, entry) => sum + (Number(entry?.totals?.calls) || 0), 0)
-    const summary = props.t('usage.dailySummary', {
-      days: String(series.length),
-      tokens: num(totalTokens),
-      calls: num(totalCalls),
-    })
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-      h(
-        'div',
-        {
-          role: 'img',
-          tabIndex: 0,
-          'aria-label': summary,
-          title: summary,
-          style: { display: 'flex', alignItems: 'flex-end', gap: '2px', height: '40px' },
-        },
-        series.map((entry, index) => {
-          const day = String(entry?.day || entry?.date || index)
-          const tokens = Number(entry?.totals?.totalTokens) || 0
-          const calls = Number(entry?.totals?.calls) || 0
-          const label = tokens > 0
-            ? props.t('usage.dailyPoint', { date: day, tokens: num(tokens), calls: num(calls) })
-            : props.t('usage.dailyEmpty', { date: day })
-          return h(
-            'div',
-            {
-              key: day,
-              title: label,
-              style: {
-                flex: '1 1 0',
-                minWidth: '3px',
-                height: max > 0 && tokens > 0 ? `${Math.max(6, Math.round((tokens / max) * 100))}%` : '2px',
-                background: tokens > 0 ? TOKENS.bar : TOKENS.border,
-                borderRadius: '2px 2px 0 0',
-              },
-            },
-          )
-        }),
-      ),
-      h(
-        'div',
-        { style: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: TOKENS.faint } },
-        h('span', null, monthDay(series[0]?.day || series[0]?.date)),
-        h('span', null, monthDay(series[series.length - 1]?.day || series[series.length - 1]?.date)),
-      ),
-    )
-  }
-
-  /**
    * Model table over the trend window, loaded only when the section opens.
    * @param {{ t: Function }} props
    */
@@ -1569,8 +1507,6 @@
       setProviderView(provider)
       if (provider) setProviderVisited(true)
     }
-    const series = Array.isArray(trend.series) ? trend.series : []
-    const totals = trend.totals && typeof trend.totals === 'object' ? trend.totals : {}
     const toggle = h(
       'div',
       { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.trendViewLabel') },
@@ -1600,26 +1536,14 @@
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-        h(
-          'div',
-          { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 12px' } },
-          h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.windowTotals', {
-            tokens: num(Number(totals.totalTokens ?? 0)),
-            calls: num(Number(totals.calls ?? 0)),
-            days: String(trend.daysWithData ?? 0),
-          })),
-          h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.tzNote', { tz })),
-        ),
+        { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 12px' } },
+        h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.tzNote', { tz })),
         trend.truncated === true
           ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.truncatedCompact', {
             shown: String(Array.isArray(trend.providers) ? trend.providers.length : 0),
             total: String(trend.totalProviders ?? (Array.isArray(trend.providers) ? trend.providers.length : 0)),
           }))
           : null,
-        series.length > 0
-          ? h(DailyStrip, { series, t })
-          : h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.noTrend')),
       ),
       h(CalendarPanel, { t, nonce }),
       h(
@@ -2793,22 +2717,17 @@
     }, [onRecomputed])
     const source = overview.source && typeof overview.source === 'object' ? overview.source : {}
     const calibration = overview.calibration && typeof overview.calibration === 'object' ? overview.calibration : {}
-    const prices = overview.prices && typeof overview.prices === 'object' ? overview.prices : {}
     const consistency = overview.consistency && typeof overview.consistency === 'object' ? overview.consistency : {}
     const replay = overview.replay && typeof overview.replay === 'object' ? overview.replay : {}
     const partial = overview.partial && typeof overview.partial === 'object' ? overview.partial : {}
     const invalidDayKeys = Number(consistency.invalidDayKeyCount ?? 0)
     const partialVisible = partial.available === true && Number(partial.skippedLarge ?? 0) > 0
     const ids = Array.isArray(partial.ids) ? partial.ids.filter((id) => typeof id === 'string').slice(0, 5) : []
-    const pricesConfigured = Number(prices.counts?.configured ?? 0) + Number(prices.counts?.overrides ?? 0) + Number(prices.counts?.table ?? 0)
     const retentionDays = calibration.retentionDays ?? source.retentionDays
     const sinceText = source.since ? dateTime(source.since) : t('usage.scopeFullHistory')
-    const priceText = priceSourceLabel(prices, t, pricesConfigured)
-      + (prices.tablePath ? ` · ${t('usage.priceTablePath', { path: String(prices.tablePath) })}` : '')
     const items = [
       { label: t('usage.kvSince'), value: sinceText },
       { label: t('usage.kvRetention'), value: retentionDays !== undefined && retentionDays !== null ? t('usage.retentionValue', { days: String(retentionDays) }) : '—' },
-      { label: t('usage.kvPriceSource'), value: priceText },
       { label: t('usage.kvPriceCaliber'), value: t('usage.priceCaliber') },
       { label: t('usage.kvReplay'), value: replay.lastAt ? dateTime(replay.lastAt) : t('usage.kvReplayNever') },
       { label: t('usage.kvConsistency'), value: invalidDayKeys > 0 ? t('usage.consistencyWarn', { count: num(invalidDayKeys) }) : t('usage.consistencyOk') },
@@ -2822,22 +2741,7 @@
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-      h(LimitsEditor, { t, refreshToken }),
-      h(
-        'div',
-        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
-        h(PricingPanel, { t, onChanged: onPricesChanged }),
-      ),
-      h(
-        'div',
-        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
-        h(DiagnosePanel, { t, refreshToken }),
-      ),
-      h(
-        'div',
-        { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
-        h(QuotaCatalog, { t }),
-      ),
+      h(DiagnosePanel, { t, refreshToken }),
       h(C.KeyValues, { items }),
       partialVisible
         ? h(
@@ -2848,7 +2752,6 @@
             h('span', { style: { color: TOKENS.faint } }, t('usage.partialAction')),
           )
         : null,
-      h(QuotaOffNote, { quotaState, t, onRefreshQuota }),
       h(
         'div',
         { style: { paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
@@ -3305,6 +3208,8 @@
       ),
     ])
   }
+
+  ACC.usageSettings = { PricingPanel, QuotaCatalog, LimitsEditor }
 
   ACC.registerPage({
     id: 'usage',

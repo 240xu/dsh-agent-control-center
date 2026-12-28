@@ -1,7 +1,7 @@
 /**
  * DSH Agent Control Center — Host half.
  *
- * One row, one HTTP channel (`/__agent-control-center`), fifteen feature modules.
+ * One row, one HTTP channel (`/__agent-control-center`), sixteen feature modules.
  * The row never blocks activation: no host service is a hard dependency, the
  * route mounts only where a Web carrier exists, and every module reports its
  * own FULL/PARTIAL/BLOCKED state through `/health`.
@@ -17,7 +17,7 @@ import { createRegistry } from './lib/core/registry.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.39.2'
+export const VERSION = '0.40.0'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -44,6 +44,7 @@ export const HOST_WRITE_METHODS = Object.freeze([
   'remote.apply',
   'usage.prices.set',
   'timezone.set',
+  'prefs.set',
   'quota.opendesign.start',
   'quota.opendesign.poll',
   'quota.opendesign.signOut',
@@ -88,6 +89,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
   { id: 'temperature', load: () => import('./lib/modules/o-temperature.js') },
   { id: 'timezone', load: () => import('./lib/modules/p-timezone.js') },
+  { id: 'prefs', load: () => import('./lib/modules/q-prefs.js') },
 ])
 
 /**

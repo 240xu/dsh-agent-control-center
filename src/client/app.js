@@ -414,6 +414,21 @@ body, .acc-root {
 .acc-daily-chip .acc-daily-chip-main { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
+/* ---- Settings & About integrated hub ---------------------------------- */
+.acc-about-hero { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 12px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
+.acc-about-logo { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--acc-radius-sm); background: var(--acc-hover); color: var(--acc-fg); flex-shrink: 0; }
+.acc-about-layout { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
+.acc-about-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+.acc-about-nav-btn { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--acc-radius-sm); background: transparent; color: var(--acc-fg-weak); font: 12px/18px var(--acc-font); cursor: pointer; }
+.acc-about-nav-btn:hover { background: var(--acc-hover); color: var(--acc-fg); }
+.acc-about-nav-btn.is-active { background: var(--acc-selected); color: var(--acc-fg); font-weight: 500; }
+.acc-about-pane { min-width: 0; }
+@media (max-width: 640px) {
+  .acc-about-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .acc-about-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .acc-about-nav-btn { width: auto; }
+}
+
 /* ---- usage calendar heatmap ------------------------------------------- */
 .acc-heatmap { display: block; width: 100%; max-width: 560px; height: auto; margin: 2px 0; }
 .acc-heatmap rect { fill: color-mix(in srgb, var(--acc-fg) 8%, var(--acc-card)); }
@@ -532,22 +547,10 @@ function AccSection(props) {
   }, [activeId, pages])
 
   const active = pages.find((page) => page.id === activeId) || pages[0]
-  const pageTitle = active ? t(active.titleKey) : t('nav.title')
-  const pageDescription = active ? t(active.descriptionKey || ACC_PAGE_DESCRIPTIONS[active.id] || 'nav.description') : t('nav.description')
   return h(
     'div',
     { className: 'acc-root', 'data-acc-layout': 'standalone', 'data-acc-page': active ? active.id : '', ref: rootRef },
-    h(
-      'header',
-      { className: 'acc-header' },
-      h(
-        'div',
-        { className: 'acc-header-text' },
-        h('div', { className: 'acc-eyebrow' }, h('span', { className: 'acc-eyebrow-name' }, t('nav.title'))),
-        h('h2', { className: 'acc-title' }, pageTitle),
-        pageDescription === '' ? null : h('p', { className: 'acc-subtitle' }, pageDescription),
-      ),
-    ),
+    null,
     pages.length === 0
       ? h(C.Empty, { title: t('nav.empty'), hint: t('nav.emptyHint') })
       : h(
@@ -1245,19 +1248,9 @@ function apply(ctx) {
       (slotProps) => h(UsageSectionIcon, slotProps),
     ),
   )
-  // Official Models settings page footer: one temperature switch + level card.
-  ctx.slots.inject('settings.models.footer', () =>
-    ctx.slots.register(
-      { name: 'settings.models.footer', id: 'acc-temperature', order: 50, label: () => t('temp.title') },
-      (slotProps) => h(ModelsTemperatureCard, { ...slotProps, t }),
-    ),
-  )
-  ctx.slots.inject('settings.models.footer', () =>
-    ctx.slots.register(
-      { name: 'settings.models.footer', id: 'acc-timezone', order: 55, label: () => t('tz.title') },
-      (slotProps) => h(ModelsTimezoneCard, { ...slotProps, t }),
-    ),
-  )
+  // Temperature and model time-zone settings live in Settings & About (single location,
+  // not duplicated in the official Models page footer).
 }
 
+ACC.settingsCards = { ModelsTemperatureCard, ModelsTimezoneCard }
 return { inject: ['slots', 'locale'], apply }

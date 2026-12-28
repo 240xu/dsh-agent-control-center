@@ -2360,7 +2360,6 @@
       'div',
       { style: STACK_STYLE },
       error !== null ? h(C.ErrorBox, { error: displayError(error, t('common.loadFailed')), onRetry: reload, label: t('common.loadFailed') }) : null,
-      h(C.Notice, { tone: 'info' }, t('more.sessions.readOnlyScope')),
       h(
         C.Card,
         { title, subtitle, actions: headerActions },
@@ -3806,11 +3805,14 @@
     })
   }
 
+  ACC.morePanels = { ToolsPanel, RuntimePanel, SessionsPanel, WorkspacePanel, RemotePanel, InstructionSessionCard, TrendBody }
+
   ACC.registerPage({
     id: 'more',
     titleKey: 'nav.more',
     descriptionKey: 'nav.desc.more',
     order: 80,
+    inConsole: false,
     render: (props) => h(MorePage, props),
   })
 })()

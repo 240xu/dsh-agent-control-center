@@ -2,13 +2,13 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-**给 DeepSeek Harness profile 的克制控制台。** `设置 → Agent 控制台` 有四个入口——**总览**、**AGENTS.md**、**诊断**、**更多**；`设置 → 使用统计` 是独立的一级入口，模型页底部是紧凑的**温度**小条。编辑并备份 `AGENTS.md`（内置与用户模板）、在「更多」里按需查看工具、运行时预设、指令预览、会话、工作区打包与 Cloudflare 远程访问、查看真实 token 用量与花费（含 Provider 维度与台账维护）、关注订阅额度、检查需要处理的问题与插件/设置健康明细。
+**给 [DSH] profile 的克制控制台。** `设置 → Agent 控制台` 是三个入口——**设置与关于**（集成版本/运行状态名片 + 全量插件设置中心 + 按需工具箱）、**AGENTS.md**、**诊断**；`设置 → 使用统计` 是只读看板式一级入口（花费/四桶/订阅额度/日历热力图/用量记录/台账维护）。所有配置（温度、模型时区、用量上限、峰谷节假日、价格覆盖、额度自动探测与代理、备份数等）统一在「设置与关于」维护，不在模型页或看板页重复放置。
 
 只用宿主官方服务：不编造数字、不起子进程、不为探测而执行工具；自有状态全部放在 `$DSH_HOME` 下的一个目录。用量统计不发起网络请求；额度检查只访问 `quotaProviders` 显式配置的来源，或在 `quotaAutoDetect` 开启（默认）时从本 profile 实际路由自动发现的来源；把 `quotaAutoDetect` 设为 `false` 并清空 `quotaProviders` 即可让额度检查完全离线。其它出站请求只在你显式操作时发生：「远程访问」面板的 Cloudflare 调用与一次性验证，以及诊断里只读的回环来源探测。
 
-![Agent 控制台 · 总览](docs/assets/overview.png)
+![Agent 控制台 · 设置与关于](docs/assets/about.png)
 
-*真机总览：需要处理的事项、今日用量、环境状态与收起的技术详情。*
+*设置与关于真机图：版本与 16 模块就绪名片，以及左侧分类列表 + 右侧设置行。*
 
 ---
 
@@ -59,11 +59,11 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 
 ```bash
 # 从 npm（推荐）
-dsh plugin --profile web add dsh-agent-control-center@0.39.2
+dsh plugin --profile web add dsh-agent-control-center@0.40.0
 
 # 或从打包文件
-npm pack                       # → dsh-agent-control-center-0.39.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.2.tgz
+npm pack                       # → dsh-agent-control-center-0.40.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.40.0.tgz
 
 # 或从本地源码（绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -75,7 +75,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.2","modules":[ … 15 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.40.0","modules":[ … 16 项 … ], …}}
 ```
 
 ### 升级
@@ -115,16 +115,14 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![总览](docs/assets/overview.png) | ![更多](docs/assets/more.png) |
-| **总览** —— 单行四入口、关注项、今日用量、15 模块就绪环境条与收起的技术详情。 | **更多** —— 工具、运行时、指令预览、会话分析、工作区、远程六面板按需加载。 |
+| ![设置与关于](docs/assets/about.png) | ![模型与时区](docs/assets/about-model.png) |
+| **设置与关于** —— 顶部版本与 16 模块就绪名片，左侧分类列表 + 右侧紧凑设置行。 | **模型与时区** —— 温度与模型 time-context 时区集中管理，不再散落在模型页底部。 |
+| ![价格与峰谷](docs/assets/about-pricing.png) | ![工具箱](docs/assets/more.png) |
+| **价格与峰谷** —— 峰谷时段（UTC/北京时间对照）、节假日、谷时比例与价格覆盖入口。 | **工具箱** —— 按需使用工具、运行时、会话分析、工作区与远程面板，不再占据一级页签。 |
 | ![AGENTS.md](docs/assets/agents.png) | ![诊断](docs/assets/diagnostics.png) |
-| **AGENTS.md** —— 编辑器优先，模板、写入预览与备份在弹窗里。 | **诊断** —— 先给结论与需处理项，全部检查与健康明细收起按需展开。 |
+| **AGENTS.md** —— 编辑器、模板与范围预算（含会话对比与趋势）。 | **诊断** —— 问题优先，通过项不重复样板文案。 |
 | ![使用统计](docs/assets/usage.png) | ![用量日历](docs/assets/usage-calendar.png) |
-| **使用统计** —— 花费、四桶、缓存命中与订阅额度。 | **用量日历** —— 4/13/26/52 周热力图、峰值与连续统计、$/M 均价与环比。 |
-| ![温度与时区](docs/assets/temperature-timezone.png) | |
-| **模型页温度与时间上下文时区** —— 温度采样开关与模型 time-context 时区覆盖（下一轮对话热生效，支持恢复配置默认）。 | |
-
-
+| **使用统计** —— 纯看板：花费、四桶、缓存命中与订阅额度。 | **用量日历** —— 4/13/26/52 周热力图、峰值与连续统计、$/M 均价与环比。 |
 
 ---
 
@@ -168,7 +166,7 @@ dsh plugin --profile web why dsh-agent-control-center
 ## 安全与隐私
 
 - **不编造数据**：宿主服务缺失时给出 `PARTIAL` 或明确原因；量不到的值不会显示为 `0`。
-- **写入有范围且需显式触发**：插件状态只存在自有存储目录。唯一涉及宿主或外部资源的写入都是你确认过的动作：保存/恢复指令文件（宿主 `fs`，写前备份 + 版本守卫）、把模板写入已存在的指令文件、用户模板新建/编辑/删除/导入（只写插件模板目录）、写入导入快照（只写插件自有 `meta/imports/`），以及远程访问里对 Cloudflare 隧道/DNS 的修改。兼容判定为只读时，所有宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 `forbidden`；只读页面与预览不受影响。
+- **写入有范围且需显式触发**：插件状态只存在自有存储目录。唯一涉及宿主或外部资源的写入都是你确认过的动作：保存/恢复指令文件（宿主 `fs`，写前备份 + 版本守卫）、把模板写入已存在的指令文件、用户模板新建/编辑/删除/导入（只写插件模板目录）、写入导入快照（只写插件自有 `meta/imports/`），以及远程访问里对 Cloudflare 隧道/DNS 的修改。兼容判定为只读时，所有宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 `forbidden`；只读页面与预览不受影响。
 - **不越权处理凭据**：额度密钥通过 `credentials` 解析；OpenDesign 登录也把 control key 存在那里。Cloudflare API 令牌存在插件状态或读取 `CLOUDFLARE_API_TOKEN`，绝不在响应或审计中回显；连接器令牌只展示一次，由你自己启动连接器。
 - **不自建来源信任围栏**：宿主 `connection` 先判定每个路由，插件只转发并记录结论。`config.allowedOrigins` 仍接受旧配置并在诊断中展示，但不再参与来源判定——请使用宿主的 `--trusted-host` / `publicUrl` / BrowserAuth。
 - **不起子进程、不执行工具**：工作区打包通过宿主 `fs` 服务读取，压缩包只写到插件存储；工具只列出和分析，绝不执行；会话分析面板只读展示深度统计与谱系（不提供删除，也不重复提供归档按钮）；远程访问不启动本机进程，只返回连接器说明。

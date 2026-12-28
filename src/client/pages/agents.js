@@ -364,6 +364,21 @@
    * instruction preview, closed by default.
    * @param {{ chain: any, t: Function, hasDoc: boolean }} props
    */
+  function ScopeTrendDisclosure(props) {
+    const { t } = props
+    const [open, setOpen] = ACC.useState(false)
+    return h(
+      C.Disclosure,
+      {
+        open,
+        label: t('more.instruction.trendTitle'),
+        hint: t('more.instruction.trendHint'),
+        onToggle: () => setOpen(!open),
+      },
+      open ? h(ACC.morePanels.TrendBody, { t }) : null,
+    )
+  }
+
   function ScopeDisclosure(props) {
     const { chain, t } = props
     const [open, setOpen] = ACC.useState(false)
@@ -426,6 +441,12 @@
         h(ChainFileList, { items, t }),
         warnings.length > 0
           ? h(C.Notice, { tone: 'warn' }, h('div', null, t('agents.warningsFallback')), hostReason(t, warnings.join('\n')))
+          : null,
+        open && ACC.morePanels && typeof ACC.morePanels.InstructionSessionCard === 'function'
+          ? h(ACC.morePanels.InstructionSessionCard, { t })
+          : null,
+        open && ACC.morePanels && typeof ACC.morePanels.TrendBody === 'function'
+          ? h(ScopeTrendDisclosure, { t })
           : null,
         h(
           'div',

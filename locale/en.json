@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Agent Control Center",
-    "description": "Unified console for AGENTS.md editing and templates, tool inventory, runtime presets, instruction previews, read-only session analysis, workspace packages, remote access, usage pricing and calendar heatmaps, model time zone & temperature, and diagnostics.",
+    "description": "Unified settings hub (time zone, temperature, usage, peak/holidays, quota, proxy, backups), AGENTS.md editor and templates, read-only usage/pricing analytics, diagnostics and on-demand toolbox.",
     "detail": "docs/DETAIL.en.md"
   }
 }

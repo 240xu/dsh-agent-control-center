@@ -2,13 +2,13 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-**A calm control room for a DeepSeek Harness profile.** `Settings → Agent Control Center` has four entries — **Overview**, **AGENTS.md**, **Diagnostics** and **More** — and `Settings → Usage` is its own first-level entry with a compact **Temperature** strip on the Models page. Edit and back up `AGENTS.md` with built-in and user templates, inspect tools, runtime presets, instruction previews, sessions, workspace packages and Cloudflare remote access on demand under **More**, read real token usage and cost with Provider breakdowns and ledger maintenance, watch subscription quotas, and check what needs attention including plugin/settings health details.
+**A calm control room for a [DSH] profile.** `Settings → Agent Control Center` has three entries — **Settings & About** (an About card with version/module status, an integrated settings hub and on-demand toolbox), **AGENTS.md** and **Diagnostics** — and `Settings → Usage` is a read-only analytics entry (spend, buckets, quotas, calendar heatmap, records and ledger maintenance). All settings (temperature, model time zone, usage limits, peak/holidays, price overrides, quota auto-detection and proxies, backups) live in **Settings & About** — never duplicated on the Models page or inside the dashboard.
 
 Built only on official host services. It never fabricates a number, never spawns a subprocess, never executes a tool to probe it, and keeps all of its own state in one directory under `$DSH_HOME`. Usage accounting makes no network calls. Quota checking contacts only providers explicitly configured in `quotaProviders`, or detected from this profile's active routes while `quotaAutoDetect` is on (the default); set `quotaAutoDetect: false` and leave `quotaProviders` empty to keep quota checking fully offline. The only other outbound requests are the ones you explicitly trigger: the Remote access panel's Cloudflare calls and its one-shot verification, and the Diagnostics read-only loopback origin probe.
 
-![Agent Control Center · Overview](docs/assets/overview.png)
+![Agent Control Center · Settings & About](docs/assets/about.png)
 
-*Overview on a real deployment: what needs attention, today's usage, environment status and folded technical details.*
+*Settings & About on a real deployment: version, module readiness and the grouped settings hub.*
 
 ---
 
@@ -59,11 +59,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.39.2
+dsh plugin --profile web add dsh-agent-control-center@0.40.0
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.39.2.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.2.tgz
+npm pack                       # → dsh-agent-control-center-0.40.0.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.40.0.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -75,7 +75,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.2","modules":[ … 15 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.40.0","modules":[ … 16 entries … ], …}}
 ```
 
 ### Upgrade
@@ -115,14 +115,14 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![Overview](docs/assets/overview.png) | ![More](docs/assets/more.png) |
-| **Overview** — four-entry row, attention, today's usage, 15-module readiness strip and folded technical details. | **More** — Tools, Runtime, Instructions, Session analysis, Workspace and Remote panels on demand. |
+| ![Settings & About](docs/assets/about.png) | ![Model & time zone](docs/assets/about-model.png) |
+| **Settings & About** — version and 16-module status card plus a left category list and right settings rows. | **Model & time zone** — temperature and time-context zone in one place, removed from the Models page footer. |
+| ![Pricing & peak](docs/assets/about-pricing.png) | ![Toolbox](docs/assets/more.png) |
+| **Pricing & peak** — peak windows (UTC with Beijing times), holidays, off-peak ratio and price overrides. | **Toolbox** — on-demand tools, runtime, session analysis, workspace and remote panels without a top-level tab. |
 | ![AGENTS.md](docs/assets/agents.png) | ![Diagnostics](docs/assets/diagnostics.png) |
-| **AGENTS.md** — editor-first with template/preview-apply and backup modals. | **Diagnostics** — conclusion and attention items first; all checks and health details fold lazily. |
+| **AGENTS.md** — editor, templates and scope/budget with session comparison and trend. | **Diagnostics** — problems first; passing checks omit boilerplate impact/action. |
 | ![Usage](docs/assets/usage.png) | ![Usage calendar](docs/assets/usage-calendar.png) |
-| **Usage** — spend, buckets, cache hit and subscription quotas. | **Usage calendar** — 4/13/26/52-week heatmap, streaks, $/M average and period deltas. |
-| ![Temperature and model time zone](docs/assets/temperature-timezone.png) | |
-| **Models page temperature and model time zone** — sampling temperature switch and time-context zone override (effective next turn, resettable to `timeContextTimeZone`). | |
+| **Usage** — pure analytics: spend, buckets, cache hit and quotas. | **Usage calendar** — 4/13/26/52-week heatmap, streaks, $/M average and period deltas. |
 
 ---
 
@@ -166,7 +166,7 @@ Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).
 ## Security and privacy posture
 
 - **No fabricated data.** A host service that is missing yields `PARTIAL` or an explicit reason; an unmeasured value is never shown as `0`.
-- **Writes stay scoped and explicit.** Plugin state lives in its own storage directory. The only host-side or external writes are actions you confirm: saving/restoring instruction files (host `fs` with backup and version guard), applying a template to an existing instruction file, user-template create/update/delete/import (plugin template directory only), writing an import snapshot (plugin-owned `meta/imports/` only), time-zone override on the Models page (`timezone.set`, plugin `state.json` only), price overrides (`usage.prices.set`, plugin `state.json` only), and Cloudflare tunnel/DNS changes in Remote access. While the compatibility verdict is read-only, all host-write methods (`agents.save`/`agents.restore`, `sessions.archive`/`sessions.unarchive`, `templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`, `meta.importApply`, `diagnostics.fix`, `remote.apply`, `usage.prices.set`, `timezone.set`, `quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`) return `forbidden`; read-only inspection and previews remain available.
+- **Writes stay scoped and explicit.** Plugin state lives in its own storage directory. The only host-side or external writes are actions you confirm: saving/restoring instruction files (host `fs` with backup and version guard), applying a template to an existing instruction file, user-template create/update/delete/import (plugin template directory only), writing an import snapshot (plugin-owned `meta/imports/` only), time-zone override on the Models page (`timezone.set`, plugin `state.json` only), price overrides (`usage.prices.set`, plugin `state.json` only), and Cloudflare tunnel/DNS changes in Remote access. While the compatibility verdict is read-only, all host-write methods (`agents.save`/`agents.restore`, `sessions.archive`/`sessions.unarchive`, `templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`, `meta.importApply`, `diagnostics.fix`, `remote.apply`, `usage.prices.set`, `timezone.set`, `prefs.set`, `quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`) return `forbidden`; read-only inspection and previews remain available.
 - **No credential handling beyond the host.** Quota keys resolve through `credentials`; the OpenDesign sign-in stores its control key there too. The Cloudflare API token is stored in plugin state or read from `CLOUDFLARE_API_TOKEN`, never echoed in responses or audit records; a connector token is shown once so you can start the connector yourself.
 - **No source-trust fence of its own.** The host's `connection` admits every route first; the plugin only forwards and records that verdict. `config.allowedOrigins` is still accepted for old configurations and shown in Diagnostics, but it no longer participates in source-trust decisions — use the host's `--trusted-host` / `publicUrl` / BrowserAuth.
 - **No subprocesses and no tool execution.** Workspace packaging reads through the host `fs` service and writes the archive only to plugin storage; tools are listed and analyzed, never executed. Sessions offer archive/unarchive only, never deletion. Remote access starts no local process and only returns connector instructions.

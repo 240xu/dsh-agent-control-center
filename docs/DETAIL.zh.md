@@ -4,13 +4,13 @@
 
 ## 它是什么
 
-DSH 设置页里的一个一级入口：面向 profile 的紧凑控制台，管理指令文件、工具、运行时、指令预览、会话分析、工作区打包、远程访问、用量、额度与诊断。`设置 → 使用统计` 是独立的一级入口，`设置 → 模型` 页面底部是紧凑的温度小条与「时间上下文时区」小条（可查看/修改模型 time-context 时区并热生效、恢复配置默认）。
+DSH 设置页里的一个一级入口：面向 profile 的紧凑控制台，管理指令文件、工具、运行时、指令预览、会话分析、工作区打包、远程访问、用量、额度与诊断。`设置 → 使用统计` 是独立的一级入口，温度与「时间上下文时区」集中在「设置与关于 → 模型与时区」管理。
 
 - **不依赖**任何第三方插件；只使用 DSH 官方服务。
 - **不修改**宿主配置文件、会话日志或其它插件存储。涉及宿主或外部资源的写入只发生在你显式确认的动作里（保存/恢复指令文件、应用模板、远程访问里的 Cloudflare 隧道/DNS 变更）；导入快照与用户模板只写插件自有目录。
 - **不伪造**数据：拿不到就显示「不可用 + 原因」。
 
-## 四个控制台入口
+## 三个控制台入口
 
 | 入口 | 一句话 |
 |---|---|
@@ -19,7 +19,7 @@ DSH 设置页里的一个一级入口：面向 profile 的紧凑控制台，管�
 | 诊断 | 只展开问题项，指令链问题可跳转 AGENTS.md；全部检查按组显示通过数；导出预览截断说明、导出与安全修复；技术详情按需加载 plugins/settings/sections/drift/compat/origins 子视图 |
 | 更多 | 六个按需加载的紧凑面板：工具（只读清单/详情）、运行时（Agent/预设 + 脱敏导出/导入快照）、指令预览（文件链、文件侧预览、会话精确块与对比、趋势）、会话分析（只读搜索与深度统计/工具使用/文件/谱系详情；归档/删除归宿主侧栏与 message-ops 会话管理，不提供删除或重复归档入口）、工作区（根目录/忽略/扫描/后台 ZIP 打包 + `/pack` 下载）、远程访问（Cloudflare 令牌/zones/tunnels/预览 → 确认应用/连接器/验证；不启动本机进程） |
 
-`设置 → 使用统计` 是独立的一级入口：四指标网格的唯一主卡（花费、tokens、调用、缓存命中率）带四桶小格与峰谷徽标；有来源时才显示的额度卡（卡头来源数与刷新、来源两行摘要、完整窗口在额度详情里）；同一容器内默认收起的「趋势与模型」（模型 / Provider 切换 + 4/13/26/52 周用量日历热力图 `usage.calendar`）、「用量记录」（时间、模型/路由、分桶明细、50/200 条切换）与「高级」（日志上限、**价格与峰谷**面板：查看单价与近期未定价模型并维护插件内价格覆盖 `usage.prices`/`usage.prices.set`、台账自检、额度来源指南、确认后的 `window`/`full` 台账重算）。`设置 → 模型` 底部是带可见 warning 文案的紧凑温度小条与「时间上下文时区」小条。
+`设置 → 使用统计` 是独立的一级入口：四指标网格的唯一主卡（花费、tokens、调用、缓存命中率）带四桶小格与峰谷徽标；有来源时才显示的额度卡（卡头来源数与刷新、来源两行摘要、完整窗口在额度详情里）；同一容器内默认收起的「趋势与模型」（模型 / Provider 切换 + 4/13/26/52 周用量日历热力图 `usage.calendar`）、「用量记录」（时间、模型/路由、分桶明细、50/200 条切换）与「高级」（日志上限、**价格与峰谷**面板：查看单价与近期未定价模型并维护插件内价格覆盖 `usage.prices`/`usage.prices.set`、台账自检、额度来源指南、确认后的 `window`/`full` 台账重算）。温度与「时间上下文时区」统一在「设置与关于」修改。
 
 ## 数据与隐私
 
@@ -34,7 +34,7 @@ DSH 设置页里的一个一级入口：面向 profile 的紧凑控制台，管�
 - 会话分析只读展示深度统计与谱系，不提供会话删除或重复的归档入口；不起子进程、不执行工具（工具只列出和分析）。
 - 工作区打包通过宿主 `fs` 服务读取：文件 5,000、总量 256 MiB、单文件 32 MiB、深度 24；一次只跑一个任务；压缩包只存在插件存储、清除前有效。
 - 模板只能经备份 + 乐观锁的保存管线写入已存在的指令文件；用户模板新建/编辑/删除/导入只影响插件自有模板目录；内置模板只读。
-- 远程访问不启动本机进程，只在确认后创建/复用隧道、写 ingress、覆盖 DNS 并返回连接器说明。兼容判定为只读时，宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）会被拒绝。
+- 远程访问不启动本机进程，只在确认后创建/复用隧道、写 ingress、覆盖 DNS 并返回连接器说明。兼容判定为只读时，宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）会被拒绝。
 - 成本按四源优先级计价：`usagePrices` 配置 > 插件内价格覆盖（使用统计高级区维护）> 本地 LiteLLM 价格表 > 内置 DeepSeek 日期化费率；缺价如实标未定价、多币种不合并。额度读取是可选的，未配置时不发请求。
 - 不提供 AI 分析入口（插件自身不发起模型调用；诊断的追问提示词只是组装好的文本）。
 

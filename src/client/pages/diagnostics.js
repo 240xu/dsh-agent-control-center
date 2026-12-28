@@ -427,7 +427,7 @@
         ? h(
             'div',
             { style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '0 2px 8px 18px' } },
-            h(ImpactActionGrid, { t, id: row.id }),
+            row.status !== 'ok' ? h(ImpactActionGrid, { t, id: row.id }) : null,
             h(EvidenceBlock, {
               t,
               text: row.evidence,

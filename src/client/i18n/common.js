@@ -10,6 +10,7 @@ ACC.addI18n({
     'nav.desc.diagnostics': '检查并处理需要关注的问题',
     'nav.temperature': '温度',
     'nav.timezone': '时区',
+    'nav.prefs': '插件设置',
     'nav.empty': '还没有可用页面',
     'nav.emptyHint': '插件模块尚未就绪。打开「诊断」或查看宿主日志以确认原因。',
 
@@ -86,6 +87,7 @@ ACC.addI18n({
     'nav.desc.diagnostics': 'Check and resolve what needs attention',
     'nav.temperature': 'Temperature',
     'nav.timezone': 'Time zone',
+    'nav.prefs': 'Plugin settings',
     'nav.empty': 'No pages available yet',
     'nav.emptyHint': 'Plugin modules are not ready. Open Diagnostics or check the host log for the reason.',
 

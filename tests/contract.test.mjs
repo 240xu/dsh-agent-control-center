@@ -32,6 +32,7 @@ import createQuota from '../lib/modules/m-quota.js'
 import createRemote from '../lib/modules/n-remote.js'
 import createTemperature from '../lib/modules/o-temperature.js'
 import createTimezone from '../lib/modules/p-timezone.js'
+import createPrefs from '../lib/modules/q-prefs.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** Module id → factory + file, in registry order. */
@@ -51,13 +52,14 @@ const MODULES = [
   ['remote', createRemote, '../lib/modules/n-remote.js'],
   ['temperature', createTemperature, '../lib/modules/o-temperature.js'],
   ['timezone', createTimezone, '../lib/modules/p-timezone.js'],
+  ['prefs', createPrefs, '../lib/modules/q-prefs.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote', 'temperature', 'timezone']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote', 'temperature', 'timezone', 'prefs']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'temperature', 'timezone', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'temperature', 'timezone', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'prefs']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -75,6 +77,7 @@ const EMPTY_STATES = {
   remote: 'FULL',
   temperature: 'FULL',
   timezone: 'FULL',
+  prefs: 'FULL',
 }
 
 const FULL_STATES = {
@@ -93,6 +96,7 @@ const FULL_STATES = {
   remote: 'FULL',
   temperature: 'FULL',
   timezone: 'FULL',
+  prefs: 'FULL',
 }
 
 const ALLOWED_STATES = new Set(['FULL', 'PARTIAL', 'BLOCKED'])
@@ -304,7 +308,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 20, 30, 40, 45, 46, 50, 50, 55, 70, 75, 80, 85],
+    [10, 20, 20, 20, 30, 40, 45, 46, 50, 50, 55, 70, 75, 80, 85, 90],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -397,7 +401,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 15 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 16 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -616,7 +620,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 15 })
+  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 16 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)
@@ -816,7 +820,7 @@ test('read-only gate: usage.prices.set and every listed write method are refused
 })
 
 test('read-only gate: every HOST_WRITE_METHODS entry is a real registered RPC method', () => {
-  const modules = [createAgents, createTools, createSessions, createUsage, createMeta, createDiagnostics, createTemplates, createOverview, createInstruction, createWorkspace, createHealth, createQuota, createRemote, createTemperature, createTimezone]
+  const modules = [createAgents, createTools, createSessions, createUsage, createMeta, createDiagnostics, createTemplates, createOverview, createInstruction, createWorkspace, createHealth, createQuota, createRemote, createTemperature, createTimezone, createPrefs]
   const registered = new Set()
   for (const factory of modules) {
     const mod = factory({ config: {}, ctx: fakeCtx({ services: {} }), storage: {}, errors: {}, log: { info() {}, warn() {}, error() {} } })

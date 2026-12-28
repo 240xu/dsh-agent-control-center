@@ -183,7 +183,7 @@ test('store: version 0 and non-object documents normalise to the current version
   // Unknown fields survive, malformed branches fall back to defaults.
   await writeFile(store.paths.state, JSON.stringify({ version: 0, settings: { maxBackups: 9 }, agents: 'bad', extra: 'kept' }), 'utf8')
   const merged = await store.readState()
-  assert.equal(merged.settings.maxBackups, 9)
+  assert.equal(merged.settings.maxBackups, undefined, 'legacy non-functional defaults are stripped on read')
   assert.equal(merged.extra, 'kept')
   assert.deepEqual({ ...merged.agents.ignoredIssues }, {})
 
@@ -571,9 +571,9 @@ test('store: default state, ledger and paths match the documented layout', async
   assert.deepEqual({ ...state.agents.ignoredIssues }, {})
   assert.deepEqual({ ...state.agents.chainOverrides }, {})
   assert.deepEqual({ ...state.templates }, {})
-  assert.equal(state.settings.exposeDelete, false)
-  assert.equal(state.settings.usageRetentionDays, 180)
-  assert.equal(state.settings.aiAnalysisEnabled, false)
+  assert.equal(state.settings.exposeDelete, undefined)
+  assert.equal(state.settings.usageRetentionDays, undefined)
+  assert.equal(state.settings.aiAnalysisEnabled, undefined)
 
   const ledger = await relativeRoot.readLedger()
   assert.equal(ledger.version, 1)

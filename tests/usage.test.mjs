@@ -1374,7 +1374,10 @@ test('usage: a long log replays without double counting', async (t) => {
   const home = await makeTempHome(t)
   const { foldSessionEvents, emptyLedgerDoc } = await import('../lib/core/usage-ledger.js')
   const doc = emptyLedgerDoc()
-  const t0 = Date.now()
+  // Use a fixed local noon so 250 simulated seconds can never straddle midnight.
+  const noon = new Date()
+  noon.setHours(12, 0, 0, 0)
+  const t0 = noon.getTime()
   const facts = Array.from({ length: 250 }, (_, i) => ({
     type: 'assistant/message',
     seq: 4 + i * 2,

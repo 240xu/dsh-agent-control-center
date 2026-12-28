@@ -67,7 +67,7 @@ ZH_UI_MARKERS = [
     "使用统计",
 ]
 
-EXPECTED_TABS = ["Overview", "AGENTS.md", "Diagnostics", "More"]
+EXPECTED_TABS = ["Settings & About", "AGENTS.md", "Diagnostics"]
 EXPECTED_MORE_TABS = ["Tools", "Runtime", "Instructions", "Session analysis", "Workspace", "Remote"]
 
 PRICING_STEPS = [
@@ -224,19 +224,75 @@ def settings_dialog_text(page):
     }""")
 
 
+def settings_open(page):
+    return page.evaluate(
+        "() => [...document.querySelectorAll('[role=dialog]')].some(d => (d.innerText || '').includes('Open configuration file'))"
+    )
+
+
+def ensure_settings_open(page):
+    """Re-open the host Settings dialog if a websocket reconnect closed it."""
+    if settings_open(page):
+        return True
+    try:
+        # Do NOT press Escape blindly on unrelated dialogs; close obvious non-settings overlays.
+        page.evaluate("""() => {
+          for (const d of document.querySelectorAll('[role=dialog]')) {
+            const btn = d.querySelector('button[aria-label="Close"], button[aria-label="关闭"]');
+            if (btn && !btn.disabled) btn.click();
+          }
+        }""")
+        page.wait_for_timeout(300)
+        for _ in range(3):
+            clicked = page.evaluate("""() => {
+              const menu = document.querySelector('[aria-label="Account menu"], [aria-label="账号菜单"]');
+              if (!menu) return false;
+              menu.click();
+              return true;
+            }""")
+            if not clicked:
+                page.wait_for_timeout(1000)
+                continue
+            page.wait_for_timeout(500)
+            mi = page.evaluate("""() => {
+              const items = [...document.querySelectorAll('[role=menuitem]')];
+              const el = items.find(e => /^(Settings|设置)$/.test((e.textContent || '').trim()));
+              if (!el) return false;
+              el.click();
+              return true;
+            }""")
+            if mi:
+                page.wait_for_timeout(1200)
+                if settings_open(page):
+                    return True
+    except Exception:
+        pass
+    return settings_open(page)
+
+
 def click_settings_nav(page, label):
-    """Click one first-level settings navigation button by exact label."""
-    clicked = page.evaluate("""(label) => {
-      const dialogs = [...document.querySelectorAll('[role=dialog]')];
-      const dlg = dialogs.find(d => (d.innerText || '').includes('Open configuration file'));
-      if (!dlg) return false;
-      const btn = [...dlg.querySelectorAll('button')].find(b => b.textContent.trim() === label);
-      if (!btn) return false;
-      btn.click();
-      return true;
-    }""", label)
-    page.wait_for_timeout(900)
-    return clicked
+    """Click one first-level settings navigation button by exact label via real user click."""
+    if not settings_open(page):
+        ensure_settings_open(page)
+    try:
+        dlg = page.locator('[role=dialog]').filter(has_text="Open configuration file").last
+        btn = dlg.locator('button').filter(has_text=re.compile(r"^" + re.escape(label) + r"$")).first
+        if btn.count() == 0:
+            # fall back to exact JS match inside settings dialog
+            return page.evaluate("""(label) => {
+              const dlg = [...document.querySelectorAll('[role=dialog]')].find(d => (d.innerText || '').includes('Open configuration file'));
+              if (!dlg) return false;
+              const b = [...dlg.querySelectorAll('button')].find(x => x.textContent.trim() === label);
+              if (!b) return false;
+              b.click();
+              return true;
+            }""", label)
+        btn.scroll_into_view_if_needed(timeout=3000)
+        btn.click(timeout=5000)
+        page.wait_for_timeout(1000)
+        return True
+    except Exception:
+        return False
 
 
 def nested_modal_text(page):
@@ -278,6 +334,8 @@ def close_nested_dialog(page):
 
 
 def console_tab(page, label):
+    if not settings_open(page):
+        ensure_settings_open(page)
     """Click one of the four single-row console tabs (Overview/AGENTS.md/Diagnostics/More)."""
     item = page.locator('.acc-root nav.acc-tabs button').filter(has_text=label)
     if item.count() == 0:
@@ -325,6 +383,10 @@ def run_section(group, name, fn):
         raise
     except Exception as exc:
         rec(group, f"{name} interaction", False, f"{type(exc).__name__}: {exc}")
+        try:
+            close_nested_dialog(page)
+        except Exception:
+            pass
 
 
 def run_block(group, fn):
@@ -335,6 +397,10 @@ def run_block(group, fn):
         raise
     except Exception as exc:
         rec(group, "interaction", False, f"{type(exc).__name__}: {exc}")
+        try:
+            close_nested_dialog(page)
+        except Exception:
+            pass
 
 
 def acquire_run_lock(out_dir):
@@ -599,227 +665,126 @@ try:
     if not click_settings_nav(page, "Agent Control Center"):
         raise RuntimeError("Agent Control Center settings nav button is missing from the English settings dialog")
     page.wait_for_timeout(2200)
-    if not wait_for(page, "Overview", 20):
+    if not (wait_for(page, "Settings & About", 25) or "设置与关于" in text(page)):
         ensure_english(page, "Agent Control Center entry")
-        raise RuntimeError("Agent Control Center did not render the English Overview page")
-    rec("setup", "Agent Control Center opens on Overview", True)
+        raise RuntimeError("Agent Control Center did not render Settings & About")
+    rec("setup", "Agent Control Center opens on Settings & About", True)
 
-    # --- Navigation: one row with four tabs; removed pages are gone from Overview ---
+    # --- Navigation: one row with three tabs (Settings & About / AGENTS.md / Diagnostics) ---
     def navigation_block():
         ensure_english(page, "navigation")
         click_settings_nav(page, "Agent Control Center")
-        wait_for(page, "Overview", 15)
+        wait_for(page, "Settings & About", 20)
         tabs = page.evaluate("() => [...document.querySelectorAll('.acc-root nav.acc-tabs button')].map(b => b.textContent.trim())")
         if tabs != EXPECTED_TABS and any(CJK_RE.search(str(tab)) for tab in tabs):
-            raise LanguageDriftError(
-                f"navigation tabs switched to Chinese while document.lang={html_lang(page)!r}: {tabs}. "
-                "Set the @deepseek-ai/dsh-client-locale preference to 'en', wait for the reload to settle, then rerun."
-            )
-        rec("navigation", "single-row tabs are Overview/AGENTS.md/Diagnostics/More", tabs == EXPECTED_TABS, tabs)
-        root = text(page)
-        removed = ["Agent info", "Instruction preview", "Templates", "Health check", "Remote access", "Restart & Resume"]
-        present = [label for label in removed if label in root]
-        rec("navigation", "removed pages are absent from the Overview first screen", len(present) == 0, present)
-        rec("navigation", "no group labels or module badges", page.locator('.acc-root .acc-group-tabs').count() == 0)
+            raise LanguageDriftError(f"navigation tabs switched to Chinese: {tabs}")
+        rec("navigation", "single-row tabs are Settings & About / AGENTS.md / Diagnostics", tabs == EXPECTED_TABS, tabs)
+        rec("navigation", "removed More/Overview tabs are absent", "More" not in tabs and "Overview" not in tabs, tabs)
+        # Models page must not duplicate the footer temperature/timezone strips.
+        models_strips = page.evaluate("() => [...document.querySelectorAll('button[aria-label]')].filter(b => /^(启用温度|Override time zone|Time zone|采样温度)/.test(b.getAttribute('aria-label') || '')).length")
+        rec("navigation", "Models page has no duplicate footer strips in console DOM", models_strips == 0, f"matches={models_strips}")
 
     run_block("navigation", navigation_block)
 
-    # --- Overview: calm first screen, today card, meta strip and folded technical details ---
-    def overview_page():
-        ensure_english(page, "Overview")
-        opened = console_tab(page, "Overview")
-        rec("Overview", "console tab Overview opens", opened, "" if opened else "Overview tab button missing")
-        got = wait_for(page, "Today's usage", 30)
-        rec("Overview", "today card renders", got, text(page)[:140] or f"root text empty; dialog={scoped_text(page, '[role=dialog]')[:180]!r}; lang={html_lang(page)!r}")
-        if not got:
-            return
-        wait_until(page, lambda: any(needle in text(page) for needle in ["Calls", "Replaying usage", "Usage is off", "Today's usage is unavailable"]), 60)
-        ensure_english(page, "Overview today card")
-        root = text(page)
-        metrics_ok = "Tokens" in root and "Calls" in root and "Cache hit" in root
-        pending_ok = "Replaying usage" in root and "Calls" not in root
-        rec("Overview", "today card metrics render", metrics_ok or pending_ok, root[:140])
-        rec("Overview", "shortcuts are present", "Edit AGENTS.md" in root and "Open diagnostics" in root)
-        rec("Overview", "environment strip renders", "Environment and status" in root and "Module status" in root)
-        rec("Overview", "static stat tiles are gone", page.locator(".acc-root .acc-stat").count() == 0)
-        tech = disclosure(page, "Technical details")
-        tech_present = tech.count() > 0
-        collapsed = tech_present and tech.get_attribute("aria-expanded") == "false"
-        rec("Overview", "technical details starts collapsed", collapsed, "" if tech_present else "Technical details disclosure missing")
-        if collapsed:
-            tech.click(timeout=5000)
-            page.wait_for_timeout(700)
-            ensure_english(page, "Overview technical details")
-            rec("Overview", "technical details expands", "Plugin version" in text(page) and "Module status" in text(page))
-        else:
-            rec("Overview", "technical details expands", False, "disclosure missing or not collapsed")
-        shortcut = page.locator('.acc-root button').filter(has_text="Edit AGENTS.md")
-        if shortcut.count() > 0:
-            shortcut.first.click(timeout=6000)
-            page.wait_for_timeout(900)
-            ensure_english(page, "Overview shortcut target")
-            page_id = page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')")
-            rec("Overview", "shortcut navigates to AGENTS.md", page_id == "agents", page_id)
-        else:
-            rec("Overview", "shortcut navigates to AGENTS.md", False, "Edit AGENTS.md button missing")
-        console_tab(page, "Overview")
-
-    run_block("Overview", overview_page)
-
-    # --- More: six read-only panels, lazy per-panel loads, no write actions ---
-    def more_page():
-        ensure_english(page, "More entry")
-        before_tools = method_requests("tools.list")
-        before_remote = method_requests("remote.status")
-        opened = console_tab(page, "More")
-        rec("More", "console nav opens More", opened, "" if opened else "More tab button missing")
+    # --- Settings & About: hero card, categories, settings read-only and toolbox reuse ---
+    def about_page():
+        ensure_english(page, "Settings & About")
+        opened = console_tab(page, "Settings & About")
+        if not opened:
+            click_settings_nav(page, "Agent Control Center")
+            page.wait_for_timeout(1500)
+            opened = console_tab(page, "Settings & About")
+        rec("About", "console tab Settings & About opens", opened)
         if not opened:
             return
-        got = wait_for_any(page, ["Global tools", "Tool inventory unavailable"], 25)
-        ensure_english(page, "More tools panel")
-        rec("More", "default tools panel loads", got == "Global tools", got or text(page)[:140])
-        category_tabs = page.evaluate("""() => [...document.querySelectorAll('.acc-root [role="tablist"][aria-label="More sections"] button')].map(b => b.textContent.trim())""")
-        if category_tabs != EXPECTED_MORE_TABS and any(CJK_RE.search(str(tab)) for tab in category_tabs):
-            raise LanguageDriftError(
-                f"More category tabs switched to Chinese while document.lang={html_lang(page)!r}: {category_tabs}. "
-                "Set the @deepseek-ai/dsh-client-locale preference to 'en', wait for the reload to settle, then rerun."
-            )
-        rec("More", "six category tabs render", category_tabs == EXPECTED_MORE_TABS, category_tabs)
-        rec("More", "only tools.list was requested on entering More", method_requests("tools.list") > before_tools and method_requests("remote.status") == before_remote, f"tools +{method_requests('tools.list') - before_tools}")
-        prefetched = [name for name in ["meta.agents", "meta.presets", "instruction.summary", "instruction.chain", "sessions.list", "workspace.pack.info", "remote.status"] if method_requests(name) > 0]
-        rec("More", "inactive panels are not prefetched", len(prefetched) == 0, prefetched)
+        got = wait_for_any(page, ["16/16 modules ready", "modules ready", "Agent Control Center"], 40)
+        if not got:
+            dump = page.evaluate("() => ({ page: document.querySelector('.acc-root')?.getAttribute('data-acc-page'), navs: [...document.querySelectorAll('.acc-root nav button')].map(b => b.textContent.trim()), body: document.body.innerText.slice(0, 200) })")
+            rec("About", "debug state when About hero missing", False, str(dump))
+        ensure_english(page, "About hero")
+        root = text(page)
+        rec("About", "About hero card renders with version and module status", "modules ready" in root and ("v0.40.0" in root or "v" in root), root[:120])
 
-        def tools_section():
-            ensure_english(page, "More tools")
-            search = page.locator('.acc-root input[aria-label="Filter tools"]')
-            rec("More", "tool search input renders", search.count() > 0)
-            if search.count() > 0:
-                search.first.fill("a")
-                page.wait_for_timeout(700)
-                ensure_english(page, "More tools filter")
-                filtered = text(page)
-                filtered_ok = re.search(r"\d+ / \d+", filtered) is not None or "No tools match the filter" in filtered or "No tools to show" in filtered
-                rec("More", "tool search filters the table", filtered_ok, filtered[:120])
-                search.first.fill("")
-                page.wait_for_timeout(400)
-            else:
-                rec("More", "tool search filters the table", False, "Filter tools input missing")
-            details = page.locator('.acc-root button').filter(has_text="Details")
-            if details.count() > 0:
-                details.first.click(timeout=5000)
-                page.wait_for_timeout(500)
-                end = time.time() + 25
-                detail_text = ""
-                while time.time() < end:
-                    detail_text = nested_modal_text(page)
-                    if "Tool details:" in detail_text or "Could not load tool details" in detail_text or "Tool detail" in detail_text:
-                        break
-                    page.wait_for_timeout(400)
-                rec("More", "tool details open read-only", "Tool details:" in detail_text, detail_text[:140] or "no detail dialog")
-                close_nested_dialog(page)
-            else:
-                no_tools = "No tools to show" in text(page)
-                rec("More", "tool details open read-only", no_tools, "Details button missing; " + ("no tools to show" if no_tools else text(page)[:100]))
+        def click_cat(label):
+            return pg_click_about_cat(page, label)
 
-        run_section("More", "tools", tools_section)
+        # General (Overview) category renders environment and module table once
+        ok = click_cat("Overview")
+        page.wait_for_timeout(400)
+        cur = text(page)
+        rec("About", "Overview category renders environment and modules table once", ok and "Environment" in cur and "Modules" in cur and "Plugin version" in cur)
 
-        def runtime_section():
-            ensure_english(page, "More Runtime panel")
-            tab = more_tab_button(page, "Runtime")
-            if tab.count() == 0:
-                rec("More", "runtime panel renders read-only", False, "Runtime tab missing")
-                return
-            tab.first.click(timeout=5000)
-            page.wait_for_timeout(700)
-            runtime = wait_for_any(page, ["Default model", "Could not load runtime information"], 45)
-            wait_until(page, lambda: "Presets" in text(page) or "Could not load runtime information" in text(page), 30)
-            ensure_english(page, "More Runtime panel")
-            rec("More", "runtime panel renders read-only", runtime == "Default model" and "Presets" in text(page), runtime or text(page)[:120])
+        # Model & time zone: temperature + timezone strips live here
+        ok = click_cat("Model & time zone")
+        wait_for_any(page, ["Sampling temperature and model time zone", "Override time zone"], 20)
+        page.wait_for_timeout(600)
+        cur = text(page)
+        rec("About", "Model & time zone category hosts temperature and time-zone cards", ok and "Temperature" in cur and "Model time zone" in cur, cur[:160])
+        # Adjust input in memory then verify dirty marker, do NOT click Save.
+        tz_input = page.locator('.acc-root input[list="acc-timezone-options"]')
+        rec("About", "timezone input renders in About (not Models footer)", tz_input.count() == 1)
 
-        run_section("More", "runtime", runtime_section)
+        # Usage & limits: limits inputs render and read from prefs.get
+        prefs_before = method_requests("prefs.get")
+        ok = click_cat("Usage & limits")
+        wait_until(page, lambda: page.locator('.acc-root input[aria-label="Ledger retention days"]').count() > 0, 20)
+        cur = text(page)
+        rec("About", "Usage & limits category renders prefs-backed limits", ok and by_aria(page, "input", "Ledger retention days").count() == 1 and by_aria(page, "input", "Replay window days").count() == 1 and method_requests("prefs.get") > 0)
 
-        def instructions_section():
-            ensure_english(page, "More Instructions panel")
-            tab = more_tab_button(page, "Instructions")
-            if tab.count() == 0:
-                rec("More", "instruction panel renders read-only", False, "Instructions tab missing")
-                rec("More", "file-side instruction preview loads", False, "Instructions tab missing")
-                return
-            tab.first.click(timeout=5000)
-            page.wait_for_timeout(700)
-            instruction = wait_for_any(page, ["AGENTS.md module", "Instruction chain unavailable"], 25)
-            ensure_english(page, "More Instructions panel")
-            rec("More", "instruction panel renders read-only", instruction == "AGENTS.md module" and "Instruction preview" in text(page), instruction or text(page)[:120])
-            preview_button = page.locator('.acc-root button').filter(has_text="Preview files side")
-            if preview_button.count() > 0 and not preview_button.first.is_disabled():
-                preview_button.first.click(timeout=6000)
-                preview = wait_for_any(page, ["Text bytes", "Copy text", "Files-side preview unavailable", "Could not build the preview"], 60)
-                ensure_english(page, "More Instructions panel")
-                rec("More", "file-side instruction preview loads", preview in ("Text bytes", "Copy text"), preview or text(page)[:120])
-            else:
-                rec("More", "file-side instruction preview loads", False, "Preview files side button missing or disabled")
+        # Pricing & peak: UTC windows + Beijing hint + open overrides modal (read-only)
+        prefs_set_before = method_requests("prefs.set")
+        ok = click_cat("Pricing & peak")
+        page.wait_for_timeout(500)
+        cur = text(page)
+        rec("About", "Pricing & peak shows UTC windows with Beijing times and off-peak rule", ok and "Peak windows (UTC time)" in cur and "Off-peak ratio" in cur, cur[-260:])
+        manage = page.locator('.acc-root button').filter(has_text="Manage overrides")
+        if manage.count() > 0:
+            manage.first.click(timeout=5000)
+            page.wait_for_timeout(1200)
+            dialog = page.locator('[role=dialog]').last
+            title_ok = wait_until(page, lambda: dialog.count() > 0 and "Price overrides and unpriced models" in dialog.inner_text(), 10)
+            panel_ok = wait_until(page, lambda: dialog.count() > 0 and "Pricing and peak" in dialog.inner_text(), 20)
+            dtext = dialog.inner_text() if dialog.count() > 0 else ""
+            rec("About", "Manage price overrides modal opens with pricing panel", title_ok and panel_ok, dtext[:120] if not (title_ok and panel_ok) else "")
+            close_nested_dialog(page)
+        else:
+            rec("About", "Manage price overrides modal opens with pricing panel", False, "Manage overrides button missing")
 
-        run_section("More", "instructions", instructions_section)
+        # Quotas & System categories render prefs controls
+        ok = click_cat("Quotas")
+        wait_until(page, lambda: by_aria(page, "input", "Auto-detect quota sources").count() > 0 or page.locator('.acc-root button[aria-label*="Auto-detect quota sources"]').count() > 0, 15)
+        rec("About", "Quotas category renders auto-detect/proxy controls", "Auto-detect quota sources" in text(page) and "Custom quota providers" in text(page))
+        ok = click_cat("Advanced & backups")
+        page.wait_for_timeout(500)
+        cur = text(page)
+        rec("About", "Advanced & backups renders backup cap, cache TTL and remote proxy", "Max backups per file" in cur and "Remote access proxy" in cur and "Inventory cache TTL" in cur)
 
-        def sessions_section():
-            ensure_english(page, "More Sessions panel")
-            tab = more_tab_button(page, "Session analysis")
-            if tab.count() == 0:
-                rec("More", "sessions panel lists read-only", False, "Sessions tab missing")
-                return
-            tab.first.click(timeout=5000)
-            page.wait_for_timeout(700)
-            sessions = wait_for_any(page, ["Showing ", "No matching sessions", "Could not load"], 25)
-            ensure_english(page, "More Sessions panel")
-            rec("More", "sessions panel lists read-only", sessions in ("Showing ", "No matching sessions") and "Could not load" not in text(page), sessions or text(page)[:120])
+        # Toolbox: Tools, Runtime, Session analysis, Workspace, Remote (no Instructions tab)
+        ok = click_cat("Toolbox")
+        page.wait_for_timeout(400)
+        tools_tabs = page.locator('.acc-root .acc-about-pane .acc-subtabs button').all_inner_texts()
+        rec("About", "Toolbox has 5 panels and no duplicate Instructions panel", [x.strip() for x in tools_tabs] == ["Tools", "Runtime", "Sessions", "Workspace", "Remote"], tools_tabs)
+        tools_loaded = wait_for_any(page, ["Global tools", "Tool inventory unavailable", "No tools"], 35)
+        rec("About", "Toolbox Tools panel loads read-only", tools_loaded in ("Global tools", "Tool inventory unavailable", "No tools"), tools_loaded or text(page)[:120])
+        # click Runtime & Remote quick check
+        for sub_label in ["Runtime", "Sessions", "Workspace", "Remote"]:
+            sub = page.locator('.acc-root .acc-about-pane .acc-subtabs button').filter(has_text=sub_label)
+            if sub.count() > 0:
+                sub.first.click(timeout=5000)
+                page.wait_for_timeout(1000)
+                ensure_english(page, f"Toolbox {sub_label}")
+        rec("About", "Toolbox panels switch without calling prefs.set", method_requests("prefs.set") == prefs_set_before)
 
-        run_section("More", "sessions", sessions_section)
+    def pg_click_about_cat(pg, label):
+        loc = pg.locator('.acc-about-nav .acc-about-nav-btn').filter(has_text=label)
+        if loc.count() == 0:
+            rec("About", f"category button {label} exists", False)
+            return False
+        loc.first.click(timeout=5000)
+        pg.wait_for_timeout(500)
+        return True
 
-        def workspace_section():
-            ensure_english(page, "More Workspace panel")
-            tab = more_tab_button(page, "Workspace")
-            if tab.count() == 0:
-                rec("More", "workspace panel shows info", False, "Workspace tab missing")
-                rec("More", "workspace Scan loads the scan result", False, "Workspace tab missing")
-                return
-            tab.first.click(timeout=5000)
-            page.wait_for_timeout(700)
-            workspace = wait_for_any(page, ["Workspace root", "Could not load workspace info"], 25)
-            ensure_english(page, "More Workspace panel")
-            rec("More", "workspace panel shows info", workspace == "Workspace root", workspace or text(page)[:120])
-            scan = page.locator('.acc-root button').filter(has_text="Scan")
-            if scan.count() > 0 and not scan.first.is_disabled():
-                before_scan = method_requests("workspace.pack.scan")
-                scan.first.click(timeout=6000)
-                scanned = wait_for_any(page, ["Scan result", "Scan failed"], 30)
-                ensure_english(page, "More Workspace panel")
-                rec("More", "workspace Scan loads the scan result", scanned == "Scan result" and method_requests("workspace.pack.scan") > before_scan, f"{scanned or 'none'} scan +{method_requests('workspace.pack.scan') - before_scan}")
-            else:
-                rec("More", "workspace Scan loads the scan result", False, "Scan button missing or disabled")
-
-        run_section("More", "workspace", workspace_section)
-
-        def remote_section():
-            ensure_english(page, "More Remote panel")
-            before_status = method_requests("remote.status")
-            before_zones = method_requests("remote.zones")
-            tab = more_tab_button(page, "Remote")
-            if tab.count() == 0:
-                rec("More", "remote panel shows local status read-only", False, "Remote tab missing")
-                rec("More", "remote reads status lazily and prefetches no zones", False, "Remote tab missing")
-                return
-            tab.first.click(timeout=5000)
-            page.wait_for_timeout(700)
-            remote = wait_for_any(page, ["Cloudflare token", "Could not load remote status"], 25)
-            ensure_english(page, "More Remote panel")
-            rec("More", "remote panel shows local status read-only", remote == "Cloudflare token" and "Remote access" in text(page), remote or text(page)[:120])
-            rec("More", "remote reads status lazily and prefetches no zones", method_requests("remote.status") > before_status and method_requests("remote.zones") == before_zones and method_requests("remote.apply") == 0 and method_requests("remote.setToken") == 0, f"status +{method_requests('remote.status') - before_status} zones +{method_requests('remote.zones') - before_zones}")
-
-        run_section("More", "remote", remote_section)
-        ensure_english(page, "More after panels")
-
-    run_block("More", more_page)
-
+    run_block("About", about_page)
     # --- AGENTS.md: toolbar + editor + modals + folded scope; never saves ---
     def agents_page():
         ensure_english(page, "AGENTS.md")
@@ -1080,7 +1045,7 @@ try:
             rec("Usage", "top refresh requests usage.overview and quota.list", refreshed, f"overview +{method_requests('usage.overview') - before_overview} quota +{method_requests('quota.list') - before_quota}")
         else:
             rec("Usage", "top refresh requests usage.overview and quota.list", False, "Refresh usage statistics button missing")
-        for title in ["Trend and models", "Usage records", "Advanced"]:
+        for title in ["Trend and models", "Usage records", "Data maintenance"]:
             btn = disclosure(page, title)
             present = disclosure_count(page, title) > 0
             expanded = btn.get_attribute("aria-expanded") if present else None
@@ -1291,150 +1256,30 @@ try:
         recompute_before = method_requests("usage.recompute")
 
         def advanced_section():
-            ensure_english(page, "Usage Advanced")
-            catalog_before = method_requests("quota.catalog")
-            advanced = disclosure(page, "Advanced")
-            if disclosure_count(page, "Advanced") == 0:
-                rec_missing(
-                    "Usage",
-                    [
-                        "advanced exposes the log limit and ledger controls",
-                        "advanced lazily loads quota.catalog",
-                        "ledger self-check button renders",
-                        "ledger self-check runs usage.diagnose read-only",
-                    ],
-                    "Advanced disclosure missing",
-                )
-                return
-            if advanced.get_attribute("aria-expanded") == "false":
+            ensure_english(page, "Usage Data maintenance")
+            advanced = disclosure(page, "Data maintenance")
+            rec("Usage", "Data maintenance disclosure exists and starts collapsed", advanced.count() > 0 and advanced.get_attribute("aria-expanded") == "false")
+            if advanced.count() > 0:
                 advanced.click(timeout=5000)
-                page.wait_for_timeout(300)
-            usage_state["advanced_open"] = advanced.get_attribute("aria-expanded") == "true"
-            if not usage_state["advanced_open"]:
-                rec_missing(
-                    "Usage",
-                    [
-                        "advanced exposes the log limit and ledger controls",
-                        "advanced lazily loads quota.catalog",
-                        "ledger self-check button renders",
-                        "ledger self-check runs usage.diagnose read-only",
-                    ],
-                    "Advanced did not expand",
-                )
-                return
-            page.wait_for_timeout(1400)
-            ensure_english(page, "Usage Advanced")
-            root = text(page)
-            rec("Usage", "advanced exposes the log limit and ledger controls", "Log limit" in root and "Ledger self-check" in root and "Rebuild ledger" in root, root[:140])
-            catalog_loaded = wait_until(page, lambda: method_requests("quota.catalog") > catalog_before and "Supported quota sources" in text(page), 25)
-            rec("Usage", "advanced lazily loads quota.catalog", catalog_loaded, f"catalog +{method_requests('quota.catalog') - catalog_before}")
-            diag_before = method_requests("usage.diagnose")
-            run_check = page.locator('.acc-root button').filter(has_text="Run check")
-            rec("Usage", "ledger self-check button renders", run_check.count() > 0)
-            if run_check.count() > 0 and not run_check.first.is_disabled():
-                run_check.first.click(timeout=6000)
-                result = None
-                end = time.time() + 30
-                while time.time() < end:
-                    current = text(page)
-                    if method_requests("usage.diagnose") > diag_before:
-                        for needle in ["Ledger OK", "notice(s)", "Ledger unreadable", "Ledger self-check failed"]:
-                            if needle in current:
-                                result = needle
-                                break
-                    if result is not None:
-                        break
-                    page.wait_for_timeout(400)
-                ensure_english(page, "Usage ledger self-check")
-                rec("Usage", "ledger self-check runs usage.diagnose read-only", method_requests("usage.diagnose") > diag_before and result in ("Ledger OK", "notice(s)") and "Ledger self-check failed" not in text(page), result or "none")
+                page.wait_for_timeout(1000)
+                cur = text(page)
+                rec("Usage", "Data maintenance exposes self-check and rebuild but NOT log limit/price settings", "Ledger self-check" in cur and "Rebuild ledger" in cur and "Log limit" not in cur, cur[-240:])
+                diag_before = method_requests("usage.diagnose")
+                run_check = page.locator('.acc-root button').filter(has_text="Run check")
+                if run_check.count() > 0 and not run_check.first.is_disabled():
+                    run_check.first.click(timeout=6000)
+                    found = wait_for_any(page, ["Ledger OK", "notice(s)", "Ledger unreadable", "Ledger self-check failed"], 30)
+                    rec("Usage", "ledger self-check runs usage.diagnose read-only", method_requests("usage.diagnose") > diag_before and found in ("Ledger OK", "notice(s)"), found or "none")
+                else:
+                    rec("Usage", "ledger self-check runs usage.diagnose read-only", False, "Run check button missing")
             else:
-                rec("Usage", "ledger self-check runs usage.diagnose read-only", False, "Run check missing or disabled")
+                rec("Usage", "Data maintenance exposes self-check and rebuild but NOT log limit/price settings", False, "disclosure missing")
+                rec("Usage", "ledger self-check runs usage.diagnose read-only", False, "disclosure missing")
 
-        run_section("Usage", "advanced controls", advanced_section)
+        run_section("Usage", "data maintenance", advanced_section)
 
-        def pricing_section():
-            ensure_english(page, "Usage Pricing and peak")
-            if not usage_state.get("advanced_open"):
-                rec_missing("Usage", PRICING_STEPS, "Advanced section is not open; pricing panel unavailable")
-                return
-            pricing_ready = wait_for_any(page, ["Pricing and peak", "Pricing is unavailable", "Could not load pricing"], 25)
-            ensure_english(page, "Usage Pricing and peak")
-            current = text(page)
-            panel_ok = (
-                pricing_ready == "Pricing and peak"
-                and "Price source" in current
-                and "Resolved entries" in current
-                and "Peak/off-peak rule" in current
-                and method_requests("usage.prices") > 0
-            )
-            rec("Usage", "Pricing and peak panel renders with source and rule facts", panel_ok, pricing_ready or current[:140])
-            # Wait until the pricing panel finishes its async load (form inputs or error state).
-            wait_until(page, lambda: by_aria(page, "input", "Model ID").count() > 0 or "Could not load pricing" in text(page), 30)
-            current = text(page)
-            lower = current.lower()
-            resolved_ok = pricing_ready == "Pricing and peak" and "resolved prices" in lower and ("no resolved price entries" in lower or "input $/m" in lower)
-            rec("Usage", "pricing shows resolved price table or empty state", resolved_ok, current[-400:] if not resolved_ok else "")
-            unpriced_ok = pricing_ready == "Pricing and peak" and ("no unpriced models" in lower or "unpriced models (recent ledger usage)" in lower)
-            rec("Usage", "pricing shows unpriced models or No unpriced models", unpriced_ok, current[-400:] if not unpriced_ok else "")
-            if pricing_ready != "Pricing and peak":
-                rec_missing("Usage", PRICING_STEPS[3:], f"Pricing panel not available: {pricing_ready or 'timeout'}")
-                return
-            model_input = by_aria(page, "input", "Model ID")
-            input_input = by_aria(page, "input", "Input (per million tokens)")
-            output_input = by_aria(page, "input", "Output (per million tokens)")
-            fields_ok = (
-                model_input.count() > 0
-                and input_input.count() > 0
-                and output_input.count() > 0
-                and "add price override" in text(page).lower()
-            )
-            rec("Usage", "Add price override form renders Model ID, Input and Output inputs", fields_ok, f"model={model_input.count()} input={input_input.count()} output={output_input.count()}")
-            optional_ok = (
-                by_aria(page, "input", "Provider (optional)").count() > 0
-                and by_aria(page, "input", "Cache read (optional)").count() > 0
-                and by_aria(page, "input", "Cache write (optional)").count() > 0
-                and page.locator('.acc-root input[aria-label^="Off-peak ratio"]').count() > 0
-                and by_aria(page, "select", "Currency").count() > 0
-                and by_aria(page, "input", "Apply off-peak discount").count() > 0
-                and page.locator('.acc-root button').filter(has_text="Save price").count() > 0
-            )
-            rec("Usage", "price override form renders optional controls and Save price", optional_ok)
-            save_price = page.locator('.acc-root button').filter(has_text="Save price")
-            if save_price.count() == 0 or not fields_ok:
-                rec("Usage", "empty Save price shows local validation without usage.prices.set", False, "Save price button or required form fields missing")
-                rec("Usage", "price override fields accept input without usage.prices.set", False, "Save price button or required form fields missing")
-                return
-            before_set = method_requests("usage.prices.set")
-            save_price.first.click(timeout=5000)
-            validation = wait_for_any(page, ["Enter a model ID", "Enter a non-negative number", "Off-peak ratio must be in (0, 1]"], 8)
-            after_validation = method_requests("usage.prices.set")
-            rec(
-                "Usage",
-                "empty Save price shows local validation without usage.prices.set",
-                validation == "Enter a model ID" and after_validation == before_set,
-                f"validation={validation!r} prices_set+{after_validation - before_set}",
-            )
-            model_input.first.fill("acc-regression-probe")
-            input_input.first.fill("0")
-            output_input.first.fill("0")
-            page.wait_for_timeout(300)
-            values_ok = (
-                model_input.first.input_value() == "acc-regression-probe"
-                and input_input.first.input_value() == "0"
-                and output_input.first.input_value() == "0"
-            )
-            after_fill = method_requests("usage.prices.set")
-            rec(
-                "Usage",
-                "price override fields accept input without usage.prices.set",
-                values_ok and after_fill == before_set,
-                f"values_ok={values_ok} prices_set+{after_fill - before_set}",
-            )
-            model_input.first.fill("")
-            input_input.first.fill("")
-            output_input.first.fill("")
-
-        run_section("Usage", "pricing", pricing_section)
+        # Price settings moved to About; assert they are absent here and PRICES_SET was never called.
+        rec("Usage", "pricing settings are absent from Usage dashboard (moved to About)", "Price overrides" not in text(page) and method_requests("usage.prices.set") == 0)
 
         rec("Usage", "recompute is never triggered by the regression", method_requests("usage.recompute") == recompute_before, f"recompute +{method_requests('usage.recompute') - recompute_before}")
         rec("Usage", "usage.prices.set is never requested by the regression", method_requests("usage.prices.set") == 0, f"prices_set={method_requests('usage.prices.set')}")

@@ -723,11 +723,14 @@
     })
   }
 
+  ACC.overviewFacts = { TechDetails }
+
   ACC.registerPage({
     id: 'overview',
     titleKey: 'nav.overview',
     descriptionKey: 'nav.desc.overview',
     order: 10,
+    inConsole: false,
     render: (props) => h(OverviewPage, props),
   })
 })()

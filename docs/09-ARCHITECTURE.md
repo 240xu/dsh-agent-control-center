@@ -3,7 +3,7 @@
 > 本文描述**当前代码**的结构与不变量，事实来源是 `index.js`、`lib/**`、`src/client/**`、`package.json`、`cordis.patch.yml`。
 > 行为规格与宿主能力依据见 [01-CONTRACT.md](01-CONTRACT.md)、[05-ACCEPTANCE-EVIDENCE.md](05-ACCEPTANCE-EVIDENCE.md)；
 > 面向用户的操作步骤见 [07-GUIDE.md](07-GUIDE.md)。
-> 验收基线：DSH `0.2.2-rc.5` / `0.2.3-alpha.3`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile；当前版本 `0.39.2`。
+> 验收基线：DSH `0.2.2-rc.5` / `0.2.3-alpha.3`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile；当前版本 `0.40.0`。
 
 ---
 
@@ -14,7 +14,7 @@
 | 组成 | 位置 | 作用 |
 |---|---|---|
 | Host 半区 | `index.js` + `lib/**` | 十四个模块的 HTTP 通道、能力探测、存储、路径围栏、诊断与修复 |
-| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置里的控制台一级分区（总览 / AGENTS.md / 诊断 / 更多）+ 使用统计一级分区 + 模型页温度小条，无第三方运行时依赖 |
+| Client 半区 | `client.js`（由 `src/client/**` 拼接生成） | 设置里的控制台一级分区（设置与关于 / AGENTS.md / 诊断）+ 使用统计一级分区，无第三方运行时依赖 |
 | 配置 | `cordis.patch.yml` 的 row `config` | 开关、存储根、备份数、台账保留期、回放窗口 |
 | 包元数据 | `package.json` | `dsh.bundle.patch`、`dsh.client.platform=web`、兼容区间、`exports` |
 
@@ -44,7 +44,7 @@ DSH Web GUI (browser)
 
 ### 2.1 入口 `index.js`
 
-- 导出：`name`、`VERSION`（`0.39.2`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
+- 导出：`name`、`VERSION`（`0.40.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
 - `inject = []` 是硬约束：**任何宿主服务缺失都不阻止插件激活**，只让对应模块降级为 PARTIAL/BLOCKED。
 - 启动序列（`apply`）：
   1. `normalizeConfig(rawConfig)`：未知字段/类型错误/越界 → **加载期直接抛错**（fail loud，不做静默兜底）；
@@ -70,8 +70,9 @@ DSH Web GUI (browser)
 | L 健康 | `lib/modules/l-health.js` | `health` | 诊断「技术详情」 | `health.*` |
 | M 额度 | `lib/modules/m-quota.js` | `quota` | 使用统计 | `quota.*`、`usage.limits.*` |
 | N 远程 | `lib/modules/n-remote.js` | `remote` | 更多 → 远程 | `remote.*` |
-| O 温度 | `lib/modules/o-temperature.js` | `temperature` | 模型页温度小条 | `temperature.*` |
-| 时区 | `lib/modules/p-timezone.js` | `timezone` | 模型页时间上下文时区小条 | `timezone.*` |
+| O 温度 | `lib/modules/o-temperature.js` | `temperature` | 设置与关于 → 模型与时区 | `temperature.*` |
+| 时区 | `lib/modules/p-timezone.js` | `timezone` | 设置与关于 → 模型与时区 | `timezone.*` |
+| 设置 | `lib/modules/q-prefs.js` | `prefs` | 设置与关于（配置热覆盖） | `prefs.get` / `prefs.set` / `prefs.summary` |
 
 > 客户端控制台页面按 `order` 排列为 **Overview(10) → AGENTS.md(20) → Diagnostics(70) → More(80)**；使用统计（50）带 `inConsole: false`，只作为独立一级分区渲染，不在控制台导航重复出现；`设置 → 模型` 底部是 `settings.models.footer` 温度与时区小条，侧栏是今日用量 chip。工具、会话、运行时、指令预览、工作区、远程都挂在「更多」页的六个按需加载面板里；健康明细挂在诊断的「技术详情」子视图里。
 
@@ -263,7 +264,7 @@ $DSH_HOME/dsh-agent-control-center/          # 目录 0700；storageDir 可覆�
    方法名必须 `<id>.<action>`，并提供一个 `<id>.summary` 供总览/诊断聚合（`docs/04-MODULE-AUTHORING.md` 的契约要求）。
 2. 在 `index.js` 的 `MODULE_MANIFEST` 追加一条 `{ id, load: () => import('./lib/modules/<letter>-<id>.js') }`。
 3. 客户端：在现有页面（或新建 `src/client/pages/<id>.js`，`ACC.registerPage`）里接入，并更新对应 i18n 片段（`src/client/i18n/*.js`，zh/en 同 key 集合）；多个模块共用「更多」页或诊断页是当前约定。
-4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id、Host 文件、页面文件、i18n 文件与测试路径（当前 15 个模块均有页面归属；如新增纯后端模块可填 `null`）。
+4. 测试：新建 `tests/<id>.test.mjs`；在 `scripts/verify.mjs` 的 `MODULES` 表登记该模块的 id、Host 文件、页面文件、i18n 文件与测试路径（当前 16 个模块均有页面归属；如新增纯后端模块可填 `null`）。
 5. 文档：若页面面向用户，更新 README 能力表与 `docs/07-GUIDE.md`。
 6. 门禁：`node scripts/build-client.mjs && node --test && node scripts/verify.mjs`。
 
@@ -336,7 +337,7 @@ node scripts/verify.mjs            # 契约门禁：必需文件、模块完整�
 
 ## 10. 版本、迁移与兼容
 
-- 插件版本 `0.39.2`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
+- 插件版本 `0.40.0`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
   在 `0.2.2-rc.5` 上开发与验收；Node `>=22.19`；支持 `web` 与 `desktop` profile（同一 Web 客户端）。
 - 版本窗口、能力依赖矩阵与升级检查清单见 [08-COMPATIBILITY.md](08-COMPATIBILITY.md)（兼容层模块 `lib/core/compat.js`，接线状态以当前 `index.js` 为准）。
 - DSH 公共 API 处于 pre-stable：插件通过能力表探测与模块降级保证「宿主缺服务时不炸整个插件」，

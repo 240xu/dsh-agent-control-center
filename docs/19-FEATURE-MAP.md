@@ -1,9 +1,11 @@
-# 功能全景（v0.39.2）
+# 功能全景（v0.40.0）
 
-> 当前状态：15 个后端模块；客户端是 4 个控制台入口（总览 / AGENTS.md / 诊断 / 更多，其中「更多」含 6 个按需加载分类面板）+ 使用统计一级分区 + 模型页温度与时区小条。5 个页面文件、7 个 i18n 片段、1795 个键。
+> 当前状态：16 个后端模块；客户端是 3 个控制台入口（**设置与关于**、AGENTS.md、诊断）+ 使用统计一级分区。6 个页面文件（about/agents/diagnostics/usage/more/overview）、8 个 i18n 片段。
 > 复核方式：`node scripts/verify.mjs`（模块/页面/文案完整性）+ `/__agent-control-center/health`（真机状态）。
 
-## 一、界面（0.39.2）
+## 一、界面（0.40.0）
+
+> 0.40.0 彻底去重：总览并入「设置与关于 → 概览信息」，原 More 非重复面板收进「设置与关于 → 工具箱」，指令精确对比与趋势并入 AGENTS.md 的「范围与预算」，温度与时区从模型页底部移入「设置与关于 → 模型与时区」。配置覆盖通过 `prefs.get`/`prefs.set` 保存在 `state.settings.configOverrides`（19 项，受只读闸限制）。
 
 ### 设置 → Agent 控制台（一层导航：总览 ｜ AGENTS.md ｜ 诊断 ｜ 更多）
 
@@ -61,7 +63,7 @@
 | O 温度 | `lib/modules/o-temperature.js` | 模型页温度小条（`app.js`） | `temperature.*` |
 | 时区 | `lib/modules/p-timezone.js` | 模型页时间上下文时区小条（`app.js`） | `timezone.*` |
 
-HTTP 入口：`GET /__agent-control-center/health`（无鉴权只读状态，含 `compat`）、`POST /__agent-control-center/api`（已注册方法表）、`GET /__agent-control-center/pack?token=…`（工作区压缩包）。宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）在兼容判定未就绪或 `readOnly` 时返回 403。
+HTTP 入口：`GET /__agent-control-center/health`（无鉴权只读状态，含 `compat`）、`POST /__agent-control-center/api`（已注册方法表）、`GET /__agent-control-center/pack?token=…`（工作区压缩包）。宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）在兼容判定未就绪或 `readOnly` 时返回 403。
 
 ## 三、额度来源
 
@@ -84,7 +86,7 @@ HTTP 入口：`GET /__agent-control-center/health`（无鉴权只读状态，含
 
 ## 六、测试与门禁
 
-- `node scripts/build-client.mjs`：扫描 `src/client/` 拼接 `kernel.js → i18n/*.js → pages/*.js → app.js`，当前打包 5 个页面（overview/agents/diagnostics/usage/more）+ 7 个 i18n 片段（agents/common/diagnostics/more/overview/templates/usage，1795 个键）；构建期校验语法、factory 自检、zh/en key 对齐与 1.5 MiB 上限（当前产物约 927 KB）。
-- `node scripts/verify.mjs`：15 个模块均登记 Host/页面/i18n/测试；tools/sessions/meta/instruction/workspace/remote 对应 `pages/more.js` + `i18n/more.js`，templates 对应 `pages/agents.js` + `i18n/templates.js`，health 对应 `pages/diagnostics.js`，temperature 对应 `app.js` + `i18n/common.js`；`REQUIRED` 含 `pages/more.js`、`i18n/more.js`、`i18n/templates.js`；同时校验 client 禁用模式、包元数据、动态 i18n key（诊断检查/分组/三条 impact-action + AGENTS 规则）和设计规则（字重 ≤500、字号尺度、页面根 gap、无 dimmed tertiary 文本色）。
+- `node scripts/build-client.mjs`：扫描 `src/client/` 拼接 `kernel.js → i18n/*.js → pages/*.js → app.js`，当前打包 5 个页面（overview/agents/diagnostics/usage/more）+ 7 个 i18n 片段（agents/common/diagnostics/more/overview/templates/usage，1921 个键）；构建期校验语法、factory 自检、zh/en key 对齐与 1.5 MiB 上限（当前产物约 983 KB）。
+- `node scripts/verify.mjs`：16 个模块均登记 Host/页面/i18n/测试；tools/sessions/meta/instruction/workspace/remote 对应 `pages/more.js` + `i18n/more.js`，templates 对应 `pages/agents.js` + `i18n/templates.js`，health 对应 `pages/diagnostics.js`，temperature 对应 `app.js` + `i18n/common.js`；`REQUIRED` 含 `pages/more.js`、`i18n/more.js`、`i18n/templates.js`；同时校验 client 禁用模式、包元数据、动态 i18n key（诊断检查/分组/三条 impact-action + AGENTS 规则）和设计规则（字重 ≤500、字号尺度、页面根 gap、无 dimmed tertiary 文本色）。
 - `node --test tests/*.test.mjs`：后端 + 客户端渲染/契约测试。
-- `scripts/interaction-regression.py`：真实浏览器交互回归；视觉截图已在 0.39.2 真机重拍（overview/agents/diagnostics/usage/more/usage-calendar/temperature-timezone.png）。
+- `scripts/interaction-regression.py`：真实浏览器交互回归；视觉截图已在 0.40.0 真机重拍（about/about-model/about-pricing/more/agents/diagnostics/usage/usage-calendar.png）。
