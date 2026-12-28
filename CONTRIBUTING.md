@@ -153,7 +153,7 @@ chore: release helper and CI gate
 4. Requires npm publish rights for the package and a configured `~/.npmrc`
    token; do not release from a fork. Verify the published tarball contains
    `index.js`, `client.js`, `lib/`, `templates/`, `cordis.patch.yml`, `docs/`
-   without `docs/assets/`.
+   (including the `docs/assets/` images referenced by the READMEs).
 
 ## License
 

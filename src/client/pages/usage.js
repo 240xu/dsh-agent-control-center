@@ -999,7 +999,9 @@
     const firstDay = options.firstDay ?? 1
     const endDate = localNoonOfDay(today)
     const endWeekday = weekdayOfDay(today)
-    const offset = (7 - ((endWeekday - firstDay + 7) % 7)) % 7
+    // Days from today until the last day of this week (Sunday for Monday-start):
+    // gridEnd lands on the week's last day, never on next Monday.
+    const offset = (firstDay + 6 - endWeekday + 7) % 7
     const gridEnd = new Date(endDate)
     gridEnd.setDate(gridEnd.getDate() + offset)
     const total = weeks * 7
@@ -1022,11 +1024,26 @@
   }
 
   /** @param {any} cell @param {'tokens' | 'cost'} metric @returns {number | null} */
+  function heatmapDayCurrencies(day) {
+    const set = new Set()
+    for (const code of Array.isArray(day?.currencies) ? day.currencies : []) {
+      if (typeof code === 'string' && code.length > 0) set.add(code)
+    }
+    if (typeof day?.currency === 'string' && day.currency.length > 0) set.add(day.currency)
+    return [...set].sort()
+  }
+
   function heatmapValue(cell, metric) {
     if (cell === null || cell === undefined || cell.known !== true) return null
     if (metric === 'cost') {
-      const cost = cell.day?.cost
-      return typeof cost === 'number' && Number.isFinite(cost) ? cost : null
+      if (typeof cell.day?.cost === 'number' && Number.isFinite(cell.day.cost)) return cell.day.cost
+      const map = cell.day?.costByCurrency !== null && typeof cell.day?.costByCurrency === 'object' ? cell.day.costByCurrency : null
+      if (map !== null) {
+        for (const code of Object.keys(map).sort()) {
+          if (typeof map[code] === 'number' && map[code] > 0) return map[code]
+        }
+      }
+      return null
     }
     const tokens = Number(cell.day?.totals?.totalTokens ?? 0)
     return Number.isFinite(tokens) ? tokens : 0
@@ -1046,6 +1063,14 @@
     const day = cell.day
     if (metric === 'cost') {
       if (day?.hasData !== true) return `${cell.date} · ${t('usage.heatmapNoUsage')}`
+      const codes = heatmapDayCurrencies(day)
+      if (codes.length > 1) {
+        const map = day.costByCurrency !== null && typeof day.costByCurrency === 'object' ? day.costByCurrency : null
+        const parts = map
+          ? codes.map((code) => (typeof map[code] === 'number' ? `${code === 'CNY' ? '¥' : '$'}${Number(map[code].toFixed(4))} ${code}` : code))
+          : codes
+        return t('usage.heatmapMixedCost', { date: cell.date, items: parts.join(' + ') })
+      }
       if (typeof day.cost === 'number' && typeof day.currency === 'string' && day.currency.length > 0) {
         return `${cell.date} · ${ACC.fmt.money(day.cost, day.currency)}`
       }
@@ -1058,6 +1083,15 @@
       tokens: num(tokens),
       calls: num(Number(day?.totals?.calls ?? 0)),
     })
+  }
+
+  /** Compact token count for stats cards: 3.16B / 1.2亿 style short label with full value in tooltip. */
+  function compactTokens(value) {
+    const n = Number(value) || 0
+    if (n >= 1_000_000_000) return `${Number((n / 1_000_000_000).toFixed(2))}B tokens`
+    if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M tokens`
+    if (n >= 10_000) return `${Number((n / 1_000).toFixed(1))}K tokens`
+    return `${num(n)} tokens`
   }
 
   /** @param {{ label: string, value: string, hint?: string, title?: string }} props */
@@ -1127,7 +1161,7 @@
         { className: 'acc-stat-grid is-compact', style: { gap: '8px 12px' } },
         h(CalendarStat, {
           label: t('usage.calendarPeakDay'),
-          value: peak === null ? '—' : `${num(peak.tokens)} tokens`,
+          value: peak === null ? '—' : compactTokens(peak.tokens),
           hint: peak === null ? undefined : monthDay(peak.date),
           title: peak === null ? undefined : `${peak.date} · ${num(peak.tokens)} tokens`,
         }),
@@ -1142,7 +1176,7 @@
   /** @param {{ days: any[], today: string, retentionDays: number, t: Function }} props */
   function UsageHeatmap(props) {
     const { days, today, retentionDays, t } = props
-    const [weeks, setWeeks] = useState(26)
+    const weeks = Number(props.weeks) > 0 ? Number(props.weeks) : 26
     const [metric, setMetric] = useState('tokens')
     const [selectedDate, setSelectedDate] = useState(today)
     const cells = heatmapCells(days, { weeks, today })
@@ -1153,11 +1187,9 @@
       .map((cell) => heatmapValue(cell, metric))
       .filter((value) => typeof value === 'number' && value > 0)
       .sort((left, right) => left - right)
-    const currencies = new Set(
-      days
-        .map((day) => day?.currency)
-        .filter((currency) => typeof currency === 'string' && currency.length > 0),
-    )
+    const currencies = new Set()
+    for (const day of days) for (const code of heatmapDayCurrencies(day)) currencies.add(code)
+    const hasMixedDay = days.some((day) => heatmapDayCurrencies(day).length > 1)
     const metricLabel = metric === 'tokens' ? t('usage.heatmapTokens') : t('usage.heatmapCost')
     const summary = t('usage.heatmapAria', { weeks: String(weeks), metric: metricLabel })
     const selectCell = (date) => {
@@ -1178,7 +1210,7 @@
               className: 'acc-select',
               'aria-label': t('usage.heatmapWeeksAria'),
               value: String(weeks),
-              onChange: (event) => setWeeks(Number(event.target.value)),
+              onChange: (event) => props.onWeeksChange?.(Number(event.target.value)),
             },
             [4, 13, 26, 52].map((count) =>
               h('option', { key: String(count), value: String(count) }, t('usage.heatmapWeeks', { weeks: String(count) })),
@@ -1213,7 +1245,7 @@
       ),
       h(
         'div',
-        { 'aria-live': 'polite', style: { fontSize: 12, lineHeight: '18px', color: TOKENS.text, minHeight: '18px' } },
+        { 'data-heatmap-readout': 'true', 'aria-live': 'polite', style: { fontSize: 12, lineHeight: '18px', color: TOKENS.text, minHeight: '18px' } },
         selected === null ? '' : describeHeatmapCell(selected, metric, t),
       ),
       h(
@@ -1256,19 +1288,21 @@
         value: selectedIndex,
         onChange: (event) => selectCell(cells[Number(event.target.value)]?.date || today),
       }),
-      metric === 'cost' && currencies.size > 1
+      metric === 'cost' && (currencies.size > 1 || hasMixedDay)
         ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapMultiCurrencyNote'))
         : null,
-      retentionDays > 0 && weeks * 7 > retentionDays
-        ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapRetentionHint', { days: String(retentionDays) }))
+      days.length < Math.min(weeks * 7, retentionDays > 0 ? retentionDays : Infinity) && days.length > 0
+        ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapPartialWindowNote', { count: num(days.length) }))
         : null,
     )
   }
 
-  /** @param {{ t: Function }} props */
+  /** @param {{ t: Function, nonce?: number }} props */
   function CalendarPanel(props) {
-    const { t } = props
-    const state = ACC.useAsync((context) => ACC.api('usage.calendar', { days: 182 }, context), [])
+    const { t, nonce = 0 } = props
+    const [weeks, setWeeks] = useState(26)
+    const requestDays = Math.max(182, weeks * 7)
+    const state = ACC.useAsync((context) => ACC.api('usage.calendar', { days: requestDays }, context), [requestDays, nonce])
     if (state.status === 'loading' && state.data === undefined) {
       return h(C.Loading, { label: t('usage.heatmapLoading'), list: true })
     }
@@ -1283,10 +1317,22 @@
       return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.heatmapUnavailable'))
     }
     const days = Array.isArray(data.days) ? data.days : []
-    if (days.length === 0) {
-      return h(C.Empty, { title: t('usage.calendarNoHistory'), hint: t('usage.calendarNoHistoryHint'), icon: 'inbox' })
-    }
     const today = typeof data.today === 'string' && data.today.length > 0 ? data.today : String(days[days.length - 1]?.date ?? '')
+    const hasAnyData = days.some((day) => day?.hasData === true)
+    if (!hasAnyData && today.length > 0) {
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
+        h('h4', { style: { margin: 0, fontSize: 13, fontWeight: 500, color: TOKENS.text } }, t('usage.calendarTitle')),
+        h(C.Empty, {
+          title: data.pending === true ? t('usage.pendingTitle') : t('usage.calendarNoHistory'),
+          hint: data.historyReplay === false && data.since
+            ? t('usage.calendarSinceHint', { since: String(data.since).slice(0, 10) })
+            : t('usage.calendarNoHistoryHint'),
+          icon: 'inbox',
+        }),
+      )
+    }
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '10px', borderTop: `0.5px solid ${TOKENS.border}` } },
@@ -1297,7 +1343,7 @@
         h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.calendarHint')),
       ),
       h(CalendarStats, { days, today, t }),
-      h(UsageHeatmap, { days, today, retentionDays: Number(data.retentionDays ?? 0), t }),
+      h(UsageHeatmap, { days, today, retentionDays: Number(data.retentionDays ?? 0), weeks, onWeeksChange: setWeeks, t }),
     )
   }
 
@@ -1366,6 +1412,32 @@
    * Model table over the trend window, loaded only when the section opens.
    * @param {{ t: Function }} props
    */
+  /** Render a formatted cost plus optional period delta and outlier warning. */
+  function costWithInsights(row, currency, t, options = {}) {
+    const text = typeof row?.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
+    const delta = row?.delta && typeof row.delta === 'object' ? row.delta.cost : null
+    const outlier = row?.outlier === true
+    const multiple = typeof row?.multiple === 'number' && Number.isFinite(row.multiple) && row.multiple >= 1 ? row.multiple : null
+    const deltaText = typeof delta === 'number' && Number.isFinite(delta)
+      ? (delta > 0 ? `+${delta}%` : `${delta}%`)
+      : null
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' } },
+      h(
+        'div',
+        { className: 'acc-row', style: { justifyContent: 'flex-end', gap: '4px' } },
+        h('span', null, text),
+        outlier
+          ? h(C.Badge, { tone: 'warn', title: t('usage.outlierTitle', { factor: String(options.factor ?? ''), multiple: multiple !== null ? String(multiple.toFixed(1)) : '' }) }, multiple !== null ? t('usage.outlierBadge', { multiple: Number(multiple.toFixed(1)) }) : t('usage.outlierBadgeShort'))
+          : null,
+      ),
+      deltaText !== null
+        ? h('span', { className: 'acc-muted', style: { fontSize: '11px', lineHeight: '14px' } }, t('usage.deltaVsPrev', { value: deltaText }))
+        : null,
+    )
+  }
+
   function ModelTable(props) {
     const t = props.t
     const nonce = Number(props.nonce ?? 0)
@@ -1408,13 +1480,18 @@
           { key: 'tokens', label: t('usage.byModelColumnTokens'), align: 'right', render: (row) => num(Number(row?.totals?.totalTokens ?? 0)) },
           { key: 'calls', label: t('usage.byModelColumnCalls'), align: 'right', render: (row) => num(Number(row?.totals?.calls ?? 0)) },
           {
+            key: 'perMillion',
+            label: t('usage.byModelColumnPerMillion'),
+            align: 'right',
+            render: (row) => (typeof row.perMillion === 'number' && Number.isFinite(row.perMillion) && row.currency
+              ? `${row.currency === 'CNY' ? '¥' : '$'}${Number(row.perMillion.toFixed(3))}`
+              : '—'),
+          },
+          {
             key: 'cost',
             label: t('usage.byModelColumnCost'),
             align: 'right',
-            render: (row) => {
-              const currency = row.currency || singleCurrency
-              return typeof row.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
-            },
+            render: (row) => costWithInsights(row, row.currency || singleCurrency, t),
           },
         ],
         rows,
@@ -1471,10 +1548,7 @@
           key: 'cost',
           label: t('usage.byProviderColumnCost'),
           align: 'right',
-          render: (row) => {
-            const currency = row.currency || singleCurrency
-            return typeof row.cost === 'number' && currency ? ACC.fmt.money(row.cost, currency) : '—'
-          },
+          render: (row) => costWithInsights(row, row.currency || singleCurrency, t),
         },
       ],
       rows,
@@ -1486,7 +1560,7 @@
    * @param {{ trend: Record<string, any>, tz: string, t: Function, nonce?: number }} props
    */
   function TrendModelsBody(props) {
-    const { trend, tz, t } = props
+    const { trend, tz, t, nonce = 0 } = props
     const [providerView, setProviderView] = useState(false)
     const [providerVisited, setProviderVisited] = useState(false)
     const view = providerView ? 'provider' : 'model'
@@ -1547,7 +1621,7 @@
           ? h(DailyStrip, { series, t })
           : h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.noTrend')),
       ),
-      h(CalendarPanel, { t }),
+      h(CalendarPanel, { t, nonce }),
       h(
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', gap: '6px 12px' } },
@@ -1588,6 +1662,7 @@
         trend: trend && typeof trend === 'object' ? trend : {},
         tz,
         t,
+        nonce,
         nonce,
       }),
     })
@@ -2343,8 +2418,13 @@
       if (provider.length > 0) entry.provider = provider
       if (cacheRead !== undefined) entry.cacheRead = cacheRead
       if (cacheWrite !== undefined) entry.cacheWrite = cacheWrite
-      if (form.offPeak === true) entry.offPeak = true
-      if (offPeakRatio !== undefined) entry.offPeakRatio = offPeakRatio
+      if (form.offPeak === true) {
+        entry.offPeak = true
+        if (offPeakRatio !== undefined) entry.offPeakRatio = offPeakRatio
+      } else if (ratioText !== '') {
+        setFormError({ message: t('usage.pricingRatioNeedsOffPeak') })
+        return
+      }
       setSaving(true)
       setFormError(null)
       setNotice('')
@@ -2367,11 +2447,12 @@
       setFormError(null)
       setNotice('')
       try {
+        // Only target the exact entry shown (provider null means unscoped only).
         await ACC.api('usage.prices.set', {
           action: 'delete',
           model: target.model,
-          ...(target.provider === undefined ? {} : { provider: target.provider }),
-          ...(target.currency === undefined ? {} : { currency: target.currency }),
+          provider: typeof target.provider === 'string' ? target.provider : null,
+          currency: target.currency ?? 'USD',
         })
         if (editing === priceOverrideKey(target)) resetForm()
         setPendingDelete(null)
@@ -2425,6 +2506,7 @@
       { label: t('usage.pricingTablePath'), value: typeof data.tablePath === 'string' && data.tablePath.length > 0 ? data.tablePath : t('usage.pricingTableMissing') },
       { label: t('usage.pricingPeak'), value: peakText.length > 0 ? peakText : '—' },
       { label: t('usage.pricingHolidays'), value: peak?.holidaysConfigured === true ? t('usage.pricingHolidaysConfigured') : t('usage.pricingHolidaysNone') },
+      { label: t('usage.pricingOutlierFactor'), value: `×${formatRate(Number(data.outlierFactor ?? 3))}` },
     ]
     const overrideRows = overrides.map((entry) => {
       const key = priceOverrideKey(entry)
@@ -2463,6 +2545,9 @@
       ),
       h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.pricingNote')),
       h(C.KeyValues, { items: summaryItems }),
+      data.overridesError
+        ? h(C.Notice, { tone: 'danger' }, t('usage.pricingOverridesError', { reason: hostText(data.overridesError) }))
+        : null,
       notice === 'saved' ? h(C.Notice, { tone: 'success' }, t('usage.pricingSaved')) : null,
       notice === 'deleted' ? h(C.Notice, { tone: 'success' }, t('usage.pricingDeleted')) : null,
       formError !== null ? h(C.Notice, { tone: 'danger' }, describeError(formError)) : null,
@@ -2470,7 +2555,15 @@
         ? h(
             'div',
             { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-            h('span', { className: 'acc-section-title' }, t('usage.pricingUnpricedTitle')),
+            h(
+              'div',
+              { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
+              h('span', { className: 'acc-section-title' }, t('usage.pricingUnpricedTitle')),
+              Number(data.totalUnpriced ?? unpriced.length) > 10
+                ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.pricingUnpricedTruncated', { total: num(Number(data.totalUnpriced ?? unpriced.length)) }))
+                : null,
+            ),
+            h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.pricingFreeHint')),
             ...unpriced.slice(0, 10).map((row, index) =>
               h(
                 'div',
@@ -2619,9 +2712,12 @@
               max: 1,
               step: '0.01',
               value: form.offPeakRatio,
+              disabled: form.offPeak !== true,
+              placeholder: '0.5',
               'aria-label': t('usage.pricingFormOffPeakRatio'),
               onChange: (event) => updateField('offPeakRatio', event.target.value),
             }),
+            form.offPeak === true && String(form.offPeakRatio).trim() === '' ? t('usage.pricingRatioDefaultHint') : undefined,
           ),
           h(
             'label',
@@ -2630,7 +2726,11 @@
               type: 'checkbox',
               checked: form.offPeak === true,
               'aria-label': t('usage.pricingFormOffPeak'),
-              onChange: (event) => updateField('offPeak', event.target.checked),
+              onChange: (event) => {
+                const checked = event.target.checked
+                setForm((previous) => ({ ...previous, offPeak: checked, offPeakRatio: checked ? previous.offPeakRatio : '' }))
+                setFormError(null)
+              },
             }),
             t('usage.pricingFormOffPeak'),
           ),
@@ -2639,9 +2739,7 @@
           'div',
           { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap' } },
           h(C.Btn, { tone: 'primary', disabled: saving, onClick: submit }, saving ? t('common.loading') : t('usage.pricingFormSave')),
-          editing !== null
-            ? h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetForm }, t('usage.pricingFormCancel'))
-            : null,
+          h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetForm }, t('usage.pricingFormCancel')),
         ),
       ),
       h(
@@ -2866,9 +2964,11 @@
       state.reload(true)
     }, [state.reload])
     const refreshAfterPricing = useCallback(() => {
-      state.reload(true)
-      if (data === null || data.pending !== true) setTablesNonce((value) => value + 1)
-    }, [state.reload, data === null ? false : data.pending === true])
+      // Costs are computed from the latest price set at read time; re-reading the
+      // ledger without forcing a session-log replay is enough, and the updated
+      // generatedAt drives table/calendar refreshes once via overviewStamp.
+      state.reload(false)
+    }, [state.reload])
     // The folded model/records tables stay mounted when open; bump their read
     // nonce whenever a fresh overview arrives so they follow the main card.
     useEffect(() => {

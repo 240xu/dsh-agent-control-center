@@ -34,9 +34,9 @@
 
 ## 自动识别（默认开启）
 
-![自动识别：三家已接管的提供方 + 跳过的端点与原因](assets/usage-auto-detect.png)
+![历史截图：早期版本自动识别与跳过端点说明（当前布局见 README 与设置 → 使用统计）](assets/archive/usage-auto-detect.png)
 
-*真实截图：OpenCode Go / GitHub Copilot / OpenDesign 三家被自动接管并带「Auto-detected」徽标；底部一行给出「3 provider(s), skipped 2 endpoint(s)」和每个被跳过端点的原因。*
+*历史截图（0.9/0.10 时期独立卡片布局，归档于 `docs/assets/archive/`）：早期版本的「Auto-detected」徽标与跳过原因列表；当前额度摘要收进「使用统计 → 订阅额度」卡，完整检测结果在「额度详情」。*
 
 不用把 key 再抄一遍：插件会读当前 profile 的模型 provider 配置，认出它已经指向哪一家，然后直接查额度。
 
@@ -96,11 +96,11 @@
 
 ## 界面
 
-![Usage 页的 OpenDesign 额度（真实控制面）](assets/usage-quota-opendesign.png)
+![历史截图：早期版本 OpenDesign 额度展示](assets/archive/usage-quota-opendesign.png)
 
 *0.10.0 实测：OpenDesign 真实数据（`go` 计划、$1 余额、5 小时窗口 25%、每周 67.9%）；同块的 Claude / OpenRouter 分别因为未登录和没配 key 显示 `Not signed in` 并给出原因。*
 
-![Usage 页的多提供方额度块](assets/usage-quota-all.png)
+![历史截图：早期版本多提供方额度块（mock 数据）](assets/archive/usage-quota-all.png)
 
 *0.9.0 实测截图（mock 数据）：同一块里同时显示窗口型（Claude / Command Code / OpenCode Go / Copilot）与余额型（OpenRouter / DeepSeek / Moonshot / xAI），每行带重置倒计时与已用/总量。*
 

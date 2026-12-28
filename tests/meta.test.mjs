@@ -604,3 +604,150 @@ test('meta.agents: adapter matches module A real item fields (inEffectiveChain/s
   )
   assert.ok(agentB.agentsMd.basis.includes('inEffectiveChain'))
 })
+
+test('meta.agents: instruction chains for different cwds are computed concurrently and deduplicated in-flight', async (t) => {
+  const home = await makeTempHome(t)
+  const core = buildCore({
+    home,
+    services: {
+      agents: { list: () => [
+        { id: 'a1', status: 'running', preset: 'standard' },
+        { id: 'a2', status: 'running', preset: 'standard' },
+        { id: 'a3', status: 'running', preset: 'standard' },
+        { id: 'a4', status: 'running', preset: 'standard' },
+      ] },
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: 'a1', cwd: '/w/one' } },
+          { header: { id: 'a2', cwd: '/w/two' } },
+          { header: { id: 'a3', cwd: '/w/three' } },
+          { header: { id: 'a4', cwd: '/w/one' } },
+        ],
+        readTitle: async () => new Promise((r) => setTimeout(() => r({ title: 't' }), 80)),
+      },
+    },
+    siblings: {
+      'agents.list': async (params) => {
+        await new Promise((r) => setTimeout(r, 200))
+        return { cwd: params.cwd || '/w', items: [{ path: (params.cwd || '/w') + '/AGENTS.md', inEffectiveChain: true, bytes: 10 }] }
+      },
+    },
+  })
+  const mod = createMetaModule(core)
+  const started = Date.now()
+  const result = await mod.methods['meta.agents']({})
+  const elapsed = Date.now() - started
+  assert.equal(result.available, true)
+  assert.equal(result.agents.total, 4)
+  assert.ok(elapsed < 600, `meta.agents must not serialise chain lookups (took ${elapsed}ms)`)
+  const listCalls = core.dispatchCalls.filter((m) => m === 'agents.list').length
+  assert.ok(listCalls <= 4, `three distinct cwds plus the default cwd share one agents.list call each (max 4 total), got ${listCalls}`)
+})
+
+test('meta.agents: uses one batched readTitleSnapshots call and caches listSessions instead of per-agent log reads', async (t) => {
+  const home = await makeTempHome(t)
+  let batchCalls = 0
+  let singleTitleCalls = 0
+  let listSessionsCalls = 0
+  const core = buildCore({
+    home,
+    services: {
+      agents: { list: () => [
+        { id: 'a1', status: 'running', preset: 'standard' },
+        { id: 'a2', status: 'running', preset: 'standard' },
+        { id: 'a3', status: 'running', preset: 'standard' },
+      ] },
+      sessionQuery: {
+        listSessions: async () => {
+          listSessionsCalls += 1
+          return [
+            { header: { id: 'a1', cwd: '/w/one' } },
+            { header: { id: 'a2', cwd: '/w/one' } },
+            { header: { id: 'a3', cwd: '/w/one' } },
+          ]
+        },
+        readTitleSnapshots: async (ids) => {
+          batchCalls += 1
+          assert.equal(ids.length, 3)
+          return ids.map((id) => ({ status: 'fulfilled', value: { title: `title-${id}` } }))
+        },
+        readTitle: async (id) => {
+          singleTitleCalls += 1
+          return { title: `single-${id}` }
+        },
+      },
+    },
+    siblings: {
+      'agents.list': async () => ({ items: [{ path: '/w/one/AGENTS.md', inEffectiveChain: true, bytes: 10 }] }),
+    },
+  })
+  const mod = createMetaModule(core)
+  const first = await mod.methods['meta.agents']({})
+  assert.equal(first.available, true)
+  assert.deepEqual(first.agents.items.map((row) => row.name.value), ['title-a1', 'title-a2', 'title-a3'])
+  assert.equal(batchCalls, 1, 'exactly one batched readTitleSnapshots call for all agents')
+  assert.equal(singleTitleCalls, 0, 'no per-agent readTitle calls when the batch API is present')
+  // Second call within the cache TTL must not re-list 1,496 session records.
+  const beforeList = listSessionsCalls
+  await mod.methods['meta.agents']({})
+  assert.equal(listSessionsCalls, beforeList, 'sessionRecords() is cached within TTL')
+})
+
+test('meta.agents: sessionRecords cold budget returns quickly and refreshes listSessions in background', async (t) => {
+  const home = await makeTempHome(t)
+  let listCalls = 0
+  let releaseSlow = null
+  const core = buildCore({
+    home,
+    services: {
+      agents: { list: () => [{ id: 'a1', status: 'running', preset: 'standard' }] },
+      sessionQuery: {
+        listSessions: async () => {
+          listCalls += 1
+          if (listCalls === 1) {
+            // Simulate the host's slow 14s persistence scan; return after caller's 3s budget.
+            await new Promise((r) => { releaseSlow = r; setTimeout(r, 3500) })
+            return [{ header: { id: 'a1', cwd: '/w/slow', agentPreset: 'standard' } }]
+          }
+          return [{ header: { id: 'a1', cwd: '/w/slow', agentPreset: 'standard' } }]
+        },
+      },
+    },
+    siblings: {
+      'agents.list': async () => ({ items: [{ path: '/w/slow/AGENTS.md', inEffectiveChain: true, bytes: 10 }] }),
+    },
+  })
+  const mod = createMetaModule(core)
+  const started = Date.now()
+  const first = await mod.methods['meta.agents']({})
+  const elapsed = Date.now() - started
+  assert.equal(first.available, true)
+  assert.equal(first.agents.items[0].id, 'a1')
+  assert.ok(elapsed < 3400, `meta.agents must not block on a 3.5s+ session index scan (took ${elapsed}ms)`)
+  // Warm background completion: let the slow scan settle, then re-query uses cached records.
+  if (releaseSlow) releaseSlow()
+  await new Promise((r) => setTimeout(r, 100))
+  const second = await mod.methods['meta.agents']({})
+  assert.equal(second.available, true)
+  assert.equal(listCalls, 1, 'background refresh populated the cache without a second listSessions scan')
+})
+
+test('meta.agents: instructionChain does NOT fall back to the expensive agents.summary validator', async (t) => {
+  const home = await makeTempHome(t)
+  const summaryCalls = []
+  const core = buildCore({
+    home,
+    services: {
+      agents: { list: () => [{ id: 'a1', status: 'running', preset: 'standard' }] },
+      sessionQuery: { listSessions: async () => [{ header: { id: 'a1', cwd: '/unlisted/cwd', agentPreset: 'standard' } }] },
+    },
+    siblings: {
+      'agents.list': async () => { throw new Error('cwd not in whitelist') },
+      'agents.summary': async () => { summaryCalls.push(1); return { files: { total: 1 } } },
+    },
+  })
+  const mod = createMetaModule(core)
+  const res = await mod.methods['meta.agents']({})
+  assert.equal(res.available, true)
+  assert.equal(summaryCalls.length, 0, 'agents.summary runs 24 expensive checks and its `files` is a count object — never call it for file lists')
+})

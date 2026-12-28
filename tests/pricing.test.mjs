@@ -9,6 +9,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { peakState, DEFAULT_PEAK_WINDOWS, normalisePeakWindows, normaliseHolidays } from '../lib/core/peak-window.js'
 import { builtinPriceFor, deepseekBuiltinPrices, loadPriceTable, normalizePriceOverrides, resolvePrices, DEEPSEEK_PRICE_AS_OF } from '../lib/core/price-table.js'
+import { offPeakEligible } from '../lib/core/usage-ledger.js'
 import { costBreakdown, costOfSplit, priceResolver, totalsOf } from '../lib/core/usage-ledger.js'
 import { normalizeConfig } from '../lib/core/index.js'
 
@@ -248,4 +249,23 @@ test('prices: override validation canonicalises cache defaults and rejects bad u
   assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, offPeakRatio: 1.5 }]), /offPeakRatio/)
   assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1, extra: true }]), /未知字段/)
   assert.throws(() => normalizePriceOverrides([{ model: 'm', input: 1, output: 1 }, { model: 'm', input: 2, output: 2 }]), /重复/)
+})
+
+test('prices: duplicate override for the same provider+model in another currency is rejected', () => {
+  assert.throws(() => normalizePriceOverrides([
+    { provider: 'relay', model: 'm', currency: 'USD', input: 1, output: 2 },
+    { provider: 'relay', model: 'm', currency: 'CNY', input: 10, output: 20 },
+  ]), /重复/)
+  // Same model on DIFFERENT providers stays allowed.
+  const two = normalizePriceOverrides([
+    { provider: 'a', model: 'm', input: 1, output: 2 },
+    { provider: 'b', model: 'm', input: 3, output: 4 },
+  ])
+  assert.equal(two.length, 2)
+})
+
+test('prices: explicit offPeak:false disables off-peak discount even when offPeakRatio is set', () => {
+  assert.equal(offPeakEligible({ model: 'm', input: 1, output: 2, offPeak: false, offPeakRatio: 0.5 }), false)
+  assert.equal(offPeakEligible({ model: 'm', input: 1, output: 2, offPeak: true, offPeakRatio: 0.5 }), true)
+  assert.equal(offPeakEligible({ model: 'm', input: 1, output: 2, offPeakRatio: 0.5 }), true)
 })

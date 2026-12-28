@@ -114,7 +114,7 @@ node scripts/verify.mjs        → modules: 9×ready / verify: ok
 
 - 设置面板打开 ✓、本插件分区可见可点 ✓、**控制台/页面错误 0** ✓；
 - 9 个页面全部渲染（首屏耗时：AGENTS.md ≈1.5 s、Tools ≈5.6 s、Agent info ≈1.0 s、Templates ≈0.5 s、其余已缓存 ≈0–1.5 s；Restart & Resume 首次扫描 ≈17 s 且有「Scanning sessions…」进度态）；
-- 截图：`docs/assets/{overview,usage,sessions,diagnostics,agents}.png`（真实 340 会话、1.6 B tokens、22 项诊断）。
+- 截图：`docs/assets/{overview,usage,diagnostics,agents}.png`（真实 340 会话、1.6 B tokens、22 项诊断）。
 
 **未做视觉验证的部分**：颜色对比度、暗色主题逐项目视、窄屏（<720px）实际布局、键盘 Tab 顺序目视；这些只在代码层按宿主 token 与 ARIA 约定实现（无浏览器断言）。
 
@@ -193,7 +193,7 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - 源码：`index.js`、`lib/`、`src/`、`templates/`
 - 产物：`client.js`、`package.json`、`cordis.patch.yml`、`icon.svg`、`locale/{zh,en}.json`
 - 文档：`README.md`、`README.zh.md`、`LICENSE`、`CHANGELOG.md`、`docs/`
-- 截图：`docs/assets/{overview,usage,sessions,diagnostics,agents}.png`
+- 截图：`docs/assets/{overview,usage,diagnostics,agents}.png`
 
 ### 证据文件
 
@@ -312,7 +312,7 @@ curl -s http://127.0.0.1:38080/__agent-control-center/health
 - `Health check` 页：21,276 字符，4 个状态块（206 插件 / 22 命名空间 / 0 冲突 / compat full）、插件表、命名空间表、section 表、anomalies 与 note 全渲染，**0 错误态、0 console/pageerror**。
 - `Instruction preview` 页在 12 页下仍渲染 60,432 字符（012 页共存无回归）。
 - 验收脚本最终 **8/8**：首轮曾因固定等待 4s 而误判 Instruction 页（实际 60,432 字符、0 错误），改为轮询「Loading 消失」后通过。
-- 截图：`docs/assets/health.png`。
+- 截图：`docs/assets/archive/health.png`（0.29.1 独立健康检查页历史截图；该独立页已下架，现功能位于「诊断 → 技术详情」）。
 
 ## 未验证 / 已知限制（0.4.0 新增部分）
 

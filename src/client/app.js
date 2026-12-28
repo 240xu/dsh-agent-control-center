@@ -959,6 +959,228 @@ function ModelsTemperatureCard(props) {
   )
 }
 
+/**
+ * Model-context time-zone box (`settings.models.footer` next to Temperature):
+ * shows the zone currently injected into model `<time-context>` reminders, lets
+ * the user switch it on/off, pick or type any IANA zone (with autocomplete and a
+ * live formatted preview), or reset to the profile's `timeContextTimeZone`.
+ * Changes take effect on the next model turn via `state.json`, no restart.
+ * @param {{ t: Function }} props
+ */
+function ModelsTimezoneCard(props) {
+  const t = props.t
+  const [status, setStatus] = React.useState('loading')
+  const [loadError, setLoadError] = React.useState(null)
+  const [enabled, setEnabled] = React.useState(false)
+  const [valueText, setValueText] = React.useState('')
+  const [saved, setSaved] = React.useState({ enabled: false, value: '', source: 'config' })
+  const [configValue, setConfigValue] = React.useState('')
+  const [systemZone, setSystemZone] = React.useState('')
+  const [presets, setPresets] = React.useState(['Asia/Shanghai', 'America/Los_Angeles', 'UTC', 'Asia/Tokyo', 'Europe/London'])
+  const [saving, setSaving] = React.useState(false)
+  const [saveError, setSaveError] = React.useState(null)
+  const [notice, setNotice] = React.useState('')
+  const [reloadNonce, setReloadNonce] = React.useState(0)
+
+  React.useEffect(() => {
+    let alive = true
+    const controller = new AbortController()
+    setStatus('loading')
+    setLoadError(null)
+    ACC.api('timezone.get', {}, { signal: controller.signal }).then((view) => {
+      if (!alive) return
+      if (!view || view.available !== true) {
+        setStatus('error')
+        setLoadError(new ACC.ApiError('protocol', t('tz.loadFailed')))
+        return
+      }
+      const next = { enabled: view.enabled === true, value: String(view.value || ''), source: view.source || 'config' }
+      setEnabled(next.enabled)
+      setValueText(next.value)
+      setSaved(next)
+      setConfigValue(String(view.configValue || ''))
+      setSystemZone(String(view.systemZone || ''))
+      if (Array.isArray(view.presets) && view.presets.length > 0) setPresets(view.presets)
+      setNotice('')
+      setStatus('ready')
+    }).catch((error) => {
+      if (!alive || (error && error.name === 'AbortError')) return
+      setStatus('error')
+      setLoadError(error)
+    })
+    return () => { alive = false; controller.abort() }
+  }, [reloadNonce])
+
+  function normalizeZoneText(raw) {
+    const trimmed = String(raw ?? '').trim()
+    if (!trimmed) return null
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: trimmed }).resolvedOptions().timeZone
+    } catch {
+      return null
+    }
+  }
+
+  const canonical = normalizeZoneText(valueText)
+  const trimmedText = String(valueText).trim()
+  const invalid = trimmedText.length > 0 && canonical === null
+  const dirty = enabled !== saved.enabled || (canonical !== null && canonical !== saved.value)
+
+  const allZones = React.useMemo(() => {
+    const base = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+    const merged = new Set([...base, ...presets, saved.value, configValue, systemZone].filter(Boolean))
+    return [...merged].sort()
+  }, [presets.join('|'), saved.value, configValue, systemZone])
+
+  function previewClock(zone) {
+    if (zone === null) return ''
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: zone,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZoneName: 'shortOffset',
+      }).format(new Date())
+    } catch {
+      return ''
+    }
+  }
+
+  function markChanged() {
+    setNotice('')
+    setSaveError(null)
+  }
+
+  async function save() {
+    if (saving || canonical === null) return
+    setSaving(true)
+    setSaveError(null)
+    setNotice('')
+    try {
+      const result = await ACC.api('timezone.set', { enabled, value: canonical })
+      const next = { enabled: result && result.enabled === true, value: String(result && result.value || canonical), source: result?.source || 'state' }
+      setSaved(next)
+      setEnabled(next.enabled)
+      setValueText(next.value)
+      setNotice('saved')
+    } catch (error) {
+      setSaveError(error)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function resetToConfig() {
+    if (saving) return
+    setSaving(true)
+    setSaveError(null)
+    setNotice('')
+    try {
+      const result = await ACC.api('timezone.set', { reset: true })
+      const next = { enabled: result && result.enabled === true, value: String(result && result.value || ''), source: 'config' }
+      setSaved(next)
+      setEnabled(next.enabled)
+      setValueText(next.value)
+      setNotice('reset')
+    } catch (error) {
+      setSaveError(error)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (status === 'loading') {
+    return h('div', { className: 'acc-temp-box' }, h(C.Loading, { label: t('tz.loading') }))
+  }
+  if (status === 'error') {
+    return h(
+      'div',
+      { className: 'acc-temp-box' },
+      h('span', { role: 'alert', style: { fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('tz.loadFailed')),
+      h(C.Btn, { tone: 'ghost', onClick: () => setReloadNonce((nonce) => nonce + 1) }, t('common.retry')),
+    )
+  }
+
+  const listId = 'acc-timezone-options'
+  const sourceLabel = saved.source === 'config' ? t('tz.sourceConfig') : t('tz.sourceState')
+  return h(
+    'div',
+    { className: 'acc-temp-box', role: 'group', 'aria-label': t('tz.title') },
+    h(
+      'div',
+      { className: 'acc-row', style: { gap: '8px', alignItems: 'center', flex: '1 1 auto', minWidth: 0 } },
+      h('span', { style: { fontSize: '13px', fontWeight: 500, color: 'var(--acc-fg)', whiteSpace: 'nowrap' }, title: t('tz.subtitle') }, t('tz.title')),
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': enabled,
+          'aria-label': `${t('tz.switch')}: ${enabled ? t('tz.on') : t('tz.off')}`,
+          className: `acc-btn${enabled ? ' acc-btn-primary' : ''}`,
+          disabled: saving,
+          onClick: () => { setEnabled(!enabled); markChanged() },
+        },
+        enabled ? t('tz.on') : t('tz.off'),
+      ),
+      h(
+        'div',
+        { className: 'acc-tabs', role: 'group', 'aria-label': t('tz.presetsLabel'), style: { maxWidth: '100%' } },
+        presets.slice(0, 4).map((preset) => h(
+          'button',
+          {
+            key: preset,
+            type: 'button',
+            className: 'acc-tab',
+            'aria-pressed': canonical === preset,
+            'aria-label': t('tz.presetAria', { zone: preset }),
+            disabled: !enabled || saving,
+            onClick: () => { setValueText(preset); markChanged() },
+          },
+          preset.split('/').pop().replace(/_/g, ' '),
+        )),
+      ),
+      h('input', {
+        type: 'text',
+        list: listId,
+        className: 'acc-input',
+        value: valueText,
+        'aria-label': t('tz.customLabel'),
+        'aria-invalid': invalid,
+        disabled: !enabled || saving,
+        spellCheck: 'false',
+        placeholder: 'Asia/Shanghai',
+        style: { width: '200px' },
+        onChange: (event) => { setValueText(event.target.value); markChanged() },
+        onBlur: () => { if (canonical !== null) setValueText(canonical) },
+      }),
+      h('datalist', { id: listId }, allZones.map((zone) => h('option', { key: zone, value: zone }))),
+      h(C.Btn, { tone: 'primary', disabled: saving || canonical === null || !dirty, onClick: save }, saving ? t('common.loading') : t('common.save')),
+      saved.source === 'state' && configValue
+        ? h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetToConfig, title: configValue }, t('tz.resetConfig'))
+        : null,
+      notice === 'saved' && !dirty
+        ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('tz.saved'))
+        : notice === 'reset' && !dirty
+          ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('tz.resetDone'))
+          : dirty
+            ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('tz.unsaved'))
+            : null,
+    ),
+    invalid
+      ? h('p', { role: 'alert', style: { margin: 0, fontSize: '12px', color: 'var(--acc-danger-text)' } }, t('tz.invalid'))
+      : null,
+    h(
+      'p',
+      { style: { width: '100%', margin: 0, fontSize: '11px', lineHeight: '16px', color: 'var(--acc-fg-weak)' } },
+      t('tz.statusLine', { source: sourceLabel, system: systemZone || '—', zone: enabled && canonical !== null ? canonical : t('tz.off'), preview: enabled && canonical !== null ? previewClock(canonical) : t('tz.offPreview') }),
+    ),
+    saveError ? h(C.Notice, { tone: 'danger' }, t('tz.saveFailed')) : null,
+  )
+}
+
 function apply(ctx) {
   const t = ctx.locale.bind(ACC.NS)
   ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
@@ -1028,6 +1250,12 @@ function apply(ctx) {
     ctx.slots.register(
       { name: 'settings.models.footer', id: 'acc-temperature', order: 50, label: () => t('temp.title') },
       (slotProps) => h(ModelsTemperatureCard, { ...slotProps, t }),
+    ),
+  )
+  ctx.slots.inject('settings.models.footer', () =>
+    ctx.slots.register(
+      { name: 'settings.models.footer', id: 'acc-timezone', order: 55, label: () => t('tz.title') },
+      (slotProps) => h(ModelsTimezoneCard, { ...slotProps, t }),
     ),
   )
 }

@@ -125,6 +125,7 @@ const MODULES = [
   ['health', 'lib/modules/l-health.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/health-check.test.mjs'],
   ['remote', 'lib/modules/n-remote.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/remote.test.mjs'],
   ['temperature', 'lib/modules/o-temperature.js', 'src/client/app.js', 'src/client/i18n/common.js', 'tests/temperature.test.mjs'],
+  ['timezone', 'lib/modules/p-timezone.js', 'src/client/app.js', 'src/client/i18n/common.js', 'tests/timezone.test.mjs'],
 ]
 
 const present = []

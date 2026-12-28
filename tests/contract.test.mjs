@@ -16,7 +16,7 @@ import { ApiError, codeForStatus, toApiError } from '../lib/core/errors.js'
 import { createCore, normalizeConfig } from '../lib/core/index.js'
 import { createHttp } from '../lib/core/http.js'
 import { createRegistry } from '../lib/core/registry.js'
-import { apply as applyPlugin, HTTP_PREFIX, VERSION } from '../index.js'
+import { apply as applyPlugin, HTTP_PREFIX, VERSION, HOST_WRITE_METHODS, assertWriteAllowed } from '../index.js'
 import createAgents from '../lib/modules/a-agents.js'
 import createTools from '../lib/modules/b-tools.js'
 import createSessions from '../lib/modules/c-sessions.js'
@@ -31,6 +31,7 @@ import createHealth from '../lib/modules/l-health.js'
 import createQuota from '../lib/modules/m-quota.js'
 import createRemote from '../lib/modules/n-remote.js'
 import createTemperature from '../lib/modules/o-temperature.js'
+import createTimezone from '../lib/modules/p-timezone.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 /** Module id → factory + file, in registry order. */
@@ -49,13 +50,14 @@ const MODULES = [
   ['quota', createQuota, '../lib/modules/m-quota.js'],
   ['remote', createRemote, '../lib/modules/n-remote.js'],
   ['temperature', createTemperature, '../lib/modules/o-temperature.js'],
+  ['timezone', createTimezone, '../lib/modules/p-timezone.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote', 'temperature']
+const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote', 'temperature', 'timezone']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'temperature', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'temperature', 'timezone', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote']
 
 const EMPTY_STATES = {
   overview: 'FULL',
@@ -72,6 +74,7 @@ const EMPTY_STATES = {
   health: 'FULL',
   remote: 'FULL',
   temperature: 'FULL',
+  timezone: 'FULL',
 }
 
 const FULL_STATES = {
@@ -89,6 +92,7 @@ const FULL_STATES = {
   health: 'FULL',
   remote: 'FULL',
   temperature: 'FULL',
+  timezone: 'FULL',
 }
 
 const ALLOWED_STATES = new Set(['FULL', 'PARTIAL', 'BLOCKED'])
@@ -300,7 +304,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 20, 30, 40, 45, 50, 50, 55, 70, 75, 80, 85],
+    [10, 20, 20, 20, 30, 40, 45, 46, 50, 50, 55, 70, 75, 80, 85],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -393,7 +397,7 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
 
   // Same envelope status for every blocked module, and healthy modules still work.
   assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 14 })
+  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 15 })
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -612,7 +616,7 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 14 })
+  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 15 })
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)
@@ -790,5 +794,35 @@ test('apply: invalid configuration fails loud before touching storage, ranges ar
     { usageReplayDays: 365 },
   ]) {
     assert.doesNotThrow(() => normalizeConfig({ ...base, ...accepted }))
+  }
+})
+
+test('read-only gate: usage.prices.set and every listed write method are refused unless compatibility is ready and writable', () => {
+  const makeForbidden = (msg, detail) => new ApiError('forbidden', msg, detail)
+  assert.ok(HOST_WRITE_METHODS.includes('usage.prices.set'))
+  for (const verdict of [{ status: 'detecting' }, { status: 'ready', readOnly: true, level: 'untested', version: '9.9' }]) {
+    assert.throws(
+      () => assertWriteAllowed('usage.prices.set', verdict, makeForbidden),
+      (err) => err.code === 'forbidden' && err.status === 403,
+    )
+  }
+  // Ready and writable: never throws for any listed method.
+  for (const method of HOST_WRITE_METHODS) {
+    assert.doesNotThrow(() => assertWriteAllowed(method, { status: 'ready', readOnly: false }, makeForbidden))
+  }
+  // Non-write read-only methods never blocked even when readOnly=true.
+  assert.doesNotThrow(() => assertWriteAllowed('usage.prices', { status: 'ready', readOnly: true }, makeForbidden))
+  assert.doesNotThrow(() => assertWriteAllowed('usage.calendar', { status: 'detecting' }, makeForbidden))
+})
+
+test('read-only gate: every HOST_WRITE_METHODS entry is a real registered RPC method', () => {
+  const modules = [createAgents, createTools, createSessions, createUsage, createMeta, createDiagnostics, createTemplates, createOverview, createInstruction, createWorkspace, createHealth, createQuota, createRemote, createTemperature, createTimezone]
+  const registered = new Set()
+  for (const factory of modules) {
+    const mod = factory({ config: {}, ctx: fakeCtx({ services: {} }), storage: {}, errors: {}, log: { info() {}, warn() {}, error() {} } })
+    for (const key of Object.keys(mod.methods || {})) registered.add(key)
+  }
+  for (const method of HOST_WRITE_METHODS) {
+    assert.ok(registered.has(method), `HOST_WRITE_METHODS entry "${method}" must be a registered RPC method`)
   }
 })

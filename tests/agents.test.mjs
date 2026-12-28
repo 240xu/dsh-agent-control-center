@@ -941,3 +941,47 @@ test('agents.files marks an alias symlink candidate as not editable', async (t) 
   assert.equal(claude.deduped, true)
   assert.equal(claude.editable, false)
 })
+
+test('AG-02 perf: missing candidate paths skip remote fs.resolve/stat so slow sandbox fs never stalls discovery', async (t) => {
+  const fsStats = []
+  const slowFs = {
+    async resolve(abs) {
+      return { path: abs }
+    },
+    async stat(target) {
+      const p = String(target?.path ?? target)
+      fsStats.push(p)
+      await new Promise((r) => setTimeout(r, 200))
+      const st = await stat(p).catch((e) => e)
+      if (st instanceof Error || st === null) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      }
+      return { path: p, type: 'file', version: 'v1' }
+    },
+    async readBytes() { throw new Error('unused') },
+  }
+  const env = await setup(t, { maxBytes: 65536, services: { fs: slowFs } })
+  fsStats.length = 0
+  const started = Date.now()
+  const result = await env.module.methods['agents.render']({ cwd: env.cwd })
+  const elapsed = Date.now() - started
+  assert.equal(result.available, true, JSON.stringify(result).slice(0, 300))
+  assert.ok(elapsed < 1200, `discovery must stay fast (took ${elapsed}ms)`)
+  assert.ok(fsStats.length <= 6, `fs.stat must only run for files that exist locally, got ${fsStats.length} calls: ${fsStats.join(', ')}`)
+})
+
+
+test('AG-03 perf: resolveCwd caches known session directories across concurrent requests (no listSessions storm)', async (t) => {
+  const env = await setup(t, { maxBytes: 65536 })
+  const query = env.core.ctx.get('sessionQuery')
+  let listCalls = 0
+  const orig = query.listSessions.bind(query)
+  query.listSessions = async (...args) => { listCalls += 1; return orig(...args) }
+  const results = await Promise.all([
+    env.module.methods['agents.files']({ cwd: env.cwd }),
+    env.module.methods['agents.render']({ cwd: env.cwd }),
+    env.module.methods['agents.files']({ cwd: env.cwd }),
+  ])
+  for (const r of results) assert.equal(r.available, true)
+  assert.ok(listCalls <= 1, `three concurrent calls on one cwd must share cwd resolution, listSessions called ${listCalls} times`)
+})

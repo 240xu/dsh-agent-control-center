@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.39.2 — 2026-12-27
+
+**时区 UI 补齐与热生效、会话分析去重、性能与定价口径修复、隐性功能可见性与文档资产清理。**
+
+### 新增与补齐
+- **模型时区覆盖终于有了界面**（此前 `9f6c725` 合并时只迁移了 `timeContextTimeZone` 后端 hook，从未写 RPC/UI）：
+  - 新增 `timezone` 后端模块（`lib/modules/p-timezone.js`），提供 `timezone.get` / `timezone.set`（`timezone.summary` 供摘要）；用户覆盖写入 `state.json` 的 `settings.timezoneEnabled` / `settings.timezone`，未保存覆盖时默认读取 profile 的 `timeContextTimeZone`（如 `America/Los_Angeles`），「恢复配置默认」一键回到配置值。
+  - `installTimeContextOverride` 改为支持动态解析器：`enabled=false` 时原样放行宿主 time-context 消息（不改动用户在其他来源配置的时区规则），保存后在**下一轮模型对话立即生效，无需重启**；hook 的 disposer 通过 `ctx.effect` 注册在 fiber 销毁时清理，防止热重载叠加监听器。
+  - 在 `设置 → 模型` 底部新增「时间上下文时区」紧凑小条（与温度条同一插槽）：开关、常用时区快选、带 `<datalist>` 自动补全的任意 IANA 时区输入与规范化校验、目标时区实时时钟预览、当前来源与系统时区显示、「恢复配置默认」按钮。`timezone.set` 纳入 `HOST_WRITE_METHODS` 只读闸（现共 17 项）。
+
+### 去重：会话管理 → 只读「会话分析」
+- 设置左侧一级导航的「会话管理」由 `@240xu/dsh-message-ops`（合并原 dsh-session-manager）提供，具备归档、批量归档/删除、7 天回收站等完整能力；宿主官方侧栏也内置归档/停止并归档。
+- More 中的会话面板改名为 **「会话分析」（`Session analysis`）**，去掉行内与详情弹窗里的归档/取消归档按钮、停止活动开关与归档确认弹窗（`sessions.archive`/`unarchive` RPC 保留向后兼容并继续受只读闸约束），避免第三套重复的会话管理入口。
+- 保留 ACC 独有的只读深度分析：标题/ID 搜索、仅看已归档、分页，以及详情中的事件级统计、工具使用排名、产出文件、Web 记录与父子/fork/subagent 谱系；面板顶部明确说明分工。
+
+### 定价与用量展示一致性
+- 模型/Provider 表接入后端早已计算但前端未消费的数据：每百万 tokens 均价（`perMillion` → `$/M 均价`）、相对上一窗口的成本环比（`delta.cost` → `环比 +x%`）和异常高价提示徽标（`outlier`/`multiple` → 超过 `usageOutlierFactor` 时显示倍数并提示检查价格单位配置）；价格面板显示异常价阈值；热力图峰值日用紧凑大数字格式显示，仅在保留期/统计起点确实截断窗口时提示。
+- 价格覆盖正确性（上一版价格覆盖的边界问题）：锁内事务读-改-写防并发丢覆盖、损坏存储拒绝写入并返回 `overridesError`、同供应商+模型只允许一条覆盖、无 provider 删除只移除未限定供应商覆盖、规范化模型名回退覆盖内置族价、`offPeak:false` 显式关闭折扣、多币种日 `costByCurrency` 分列读数。
+- 用量日历热力图自然周对齐（每列严格周一→周日，`today` 在末列）、按所选周数与价格/回放更新刷新、价格覆盖保存只重读台账不强制回放会话日志。
+
+### 性能与并发正确性：修复指令预览/运行时面板超时与台账写入竞态
+- **根因 1（指令预览与多 cwd 扫描）**：模块 A `computeDiscover` 串行 `await loadFile`（每候选文件多次 fs 服务往返，且对不存在的候选也请求远程 `fs.resolve/stat`），单次冷扫描耗时 5–10s；模块 J `sibling` 有 4s 硬超时且无并发合并；`resolveCwd` 每个请求都重复全量 `listSessions()` 扫描 1,496 个会话（单次 14.6s），并发时放大成几十秒。
+- **根因 2（运行时面板）**：模块 E `meta.agents` 对不同 cwd 串行查 `agents.list`，逐个 `readTitle` 并发折叠 22 个巨型会话日志，且兜底尝试的 `agents.summary` 会跑昂贵的 24 项规则校验却返回计数对象 `{files:{total:...}}` 而非文件列表。
+- **修复**：`loadFile` 先用本地 `stat` 过滤不存在的候选，只为存在文件请求远程版本号，并将同层候选并行读取（保持顺序确定性），加 3s TTL 缓存与 in-flight 合并（`validate`/`refresh:true` 强制读新）；`resolveCwd` 白名单缓存 30s，内部可信调用（`context.internal === true`）可直接读取宿主运行时 Agent 的 cwd；模块 J 合并同参数并发调用并放宽超时到 15s；模块 E 只调 `agents.list`、用批量 `readTitleSnapshots` 一次读取全部标题、`instructionChain`/`titleOf` 加缓存与并发去重，`sessionRecords()` 改为 60s 缓存 + 陈旧立即返回 + 后台刷新（冷启动最多等 3s）。实测 `meta.agents` 从 40–50s 降至约 4s，6 个并发 `agents.files` 在 2.8s 内全部完成，5 个并发 `instruction.preview` 1.4s 全部成功。
+- **台账 `flushChain` 竞态**：`usage` 模块的 `flushNow()` 此前绕过 `flushChain` 串行写队列直接调 `flushPending()`，在防抖批次正在写入时读接口会提前返回旧台账（50% 概率漏掉刚发出的 live 用量），现已统一串接回 `flushChain` 并有并发回归测试；另修正峰谷节假日测试按机器本地日期而非 `Asia/Shanghai` 日期匹配的问题。
+
+### 交互回归脚本（`scripts/interaction-regression.py`）
+- 会话内语言锁定：拦截本测试会话的 `POST /api/settings/describe` 把 `locale.preference` 改写为 `en`（内部失败重试，绝不 `continue_()` 放行未改写的中文响应），**完全不修改服务端 profile/settings 配置**，杜绝热重载把测试会话中途切回中文。
+- 预置测试会话的第三方首跑遮罩已读标记（`dsh-purge-user-notice-v1`），避免 `dsh-purge` 欢迎弹窗延迟挂载覆盖 Settings 弹窗导致第 7 步后选择器失效。
+- 目录 `run.lock` 非阻塞锁（冲突 exit 2）、原子写入 `results.json`/`final.png`、finally 关闭 context/browser/playwright、SIGTERM/SIGHUP 信号清理，全过 exit 0 / 有失败或中止 exit 1；去除「存在才断言」假绿分支，区块异常隔离，新增热力图与价格面板只读断言并确认 `usage.prices.set` 零调用。
+
+### 文档与资产
+- `docs/assets/` 清理：12 张已下架页面或旧版布局截图移入 `docs/assets/archive/`，修正 `docs/05` 的 `sessions.png` 引用与 `docs/18` 旧图历史标注；README 主图已在 0.39.2 真机重拍，并新增 `more.png`、`usage-calendar.png`、`temperature-timezone.png` 展示新功能。
+- 清理文档中不存在的 `STATE settings.endpoints`；同步 `docs/01/05/07/08/09/12/18/19/21`、`DETAIL` 双语、README 双语、locale 描述至 15 个模块、17 项只读闸、`timezone` 状态字段与会话分析分工。
+
 ## 0.39.1 — 2026-12-27
 
 **使用统计视觉与定价产品化：日历热力图、用量统计、价格面板与可持久化价格覆盖。**

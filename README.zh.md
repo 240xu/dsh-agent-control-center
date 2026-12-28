@@ -22,7 +22,7 @@
   - **工具** —— `tools.list` 清单，支持搜索、来源、当前 Agent 可见性、调用次数、成功率与最近调用；`tools.detail` 展示 schema、三层可见性（已注册 / 对 Agent 可见 / 历史调用过）、定义检查、历史与错误聚类。只读：插件绝不执行或探测工具。
   - **运行时** —— 活跃 Agent、预设清单与预设详情（`meta.agents` / `meta.presets` / `meta.preset`，含默认模型、组合行与脱敏 YAML）；`meta.export` 下载脱敏 JSON 快照；`meta.importPreview` 展示字段级差异，`meta.importApply`（需确认）只把导入快照写到插件自有的 `meta/imports/`，不改宿主预设、模型或 Agent 配置。与其它宿主写方法一样，兼容判定为只读时会被拒绝。
   - **指令预览** —— `instruction.summary` / `instruction.chain`（预算、文件链、生效/去重/省略/截断状态）、`instruction.preview`（文件侧重组文本与元数据，不是宿主真实注入的精确文本）、`instruction.session` / `instruction.compare`（会话日志里记录的精确指令块与对比，需先加载会话列表）、`instruction.trend`（按需展开）。
-  - **会话** —— `sessions.list` 支持搜索、仅看已归档切换与刷新；`sessions.detail` 展示统计、工具使用、产出文件、网络记录与会话谱系；归档/取消归档（`sessions.archive` / `sessions.unarchive`）需确认，宿主拒绝（例如运行中的会话）会如实显示。不提供删除。
+  - **会话分析** —— 只读分析面板（归档/删除交给宿主官方侧栏与设置 → 「会话管理」插件 message-ops，不再提供第三套重复管理入口）：`sessions.list` 支持按标题/ID 搜索、仅看已归档切换、分页与刷新；`sessions.detail` 展示深度统计（轮次/消息/工具调用错误/附件）、工具使用排名、产出文件、Web 记录与会话谱系。不提供删除，也不在面板里提供归档写按钮。
   - **工作区** —— 展示观察到的根目录与忽略规则（`workspace.pack.info`）、干跑扫描与跳过计数（`workspace.pack.scan`）、保存忽略规则（`workspace.pack.setIgnore`）、确认后在后台打包（`workspace.pack.start`）、轮询进度与取消/清除确认，以及从 `GET /__agent-control-center/pack?token=…` 下载 ZIP。上限：文件 5,000、总量 256 MiB、单文件 32 MiB、深度 24；一次只跑一个任务；读取走宿主 `fs` 服务，压缩包只存在插件存储里。
   - **远程访问** —— 初始只读本地状态（`remote.status`）；保存/清除 Cloudflare API 令牌（密码框永不回显已存令牌；清除需确认）；点击后才加载 `remote.zones` / `remote.tunnels`；`remote.preview` → 确认 → `remote.apply` 执行 Cloudflare Tunnel/DNS 操作。插件不启动本机进程，只返回连接器令牌与可直接使用的 `cloudflared`/Docker/systemd 命令。`remote.apply` 属于宿主写方法，受只读兼容闸限制；`remote.connector` 与 `remote.verify` 可读取连接器命令并探测公网地址。
 - **诊断** —— 一行结论（`系统正常` 或 `N 项需处理`），只展开失败/告警项；「指令链」组的问题卡/全部检查行提供「打开 AGENTS.md」跳转。影响与建议改为两列弱标签；复制按钮通过 `aria-live` 宣告结果。导出预览超过 60,000 字符时显示截断说明，复制/下载仍为完整报告。「全部检查」分组显示通过 `x/y`。**技术详情**首次展开才调用 `health.summary`，展示聚合行与子视图 pills——**概览 / 插件 / 设置 / 分区 / 漂移 / 兼容 / 来源**——切换时按需调用 `health.plugins`、`health.settings`、`health.sections`、`health.drift`、`health.compat`、`health.origins`，结果缓存于本次展开、独立错误可重试。漂移在 `checked=false` 时显示「未检查」，并提供可选的 bundle 深检按钮（点击才发 `includeBundles:true`）；来源支持可选只读探测按钮（点击才发 `probe`）。最近访问结论映射真实的 `admitted` / `host-rejected` code（旧 legacy code 仍保留标签），说明中写明 `config.allowedOrigins` 仅为旧配置兼容保留并展示、不再参与来源判定。「生成 AI 追问」、导出报告（Markdown/JSON）与仅限插件自有存储的安全修复保留。
@@ -32,15 +32,16 @@
 - 顶部一行：日期导航、采集开关（保持 `role=switch` 与可见文案的轻量 pill）、更新时间与「刷新」；顶部刷新同时刷新用量与额度。
 - 唯一主卡采用四指标网格：**花费**、总 tokens、调用次数、缓存命中率，卡头有峰谷 Badge；下方四桶为四个小格（输入、缓存读、缓存写、输出），并显示更新时间与一行价格/峰谷脚注。部分模型未定价时花费旁有 `+N 未定价` 徽标；缺少币种或多币种不可合并时显示 `—`，不会猜成美元。
 - 只有存在可用额度来源时才出现紧凑的「订阅额度」卡；卡头显示来源数与「刷新额度」按钮，每个来源两行布局（来源/套餐/状态 + 紧凑窗口摘要）。完整窗口名、进度条、检测详情与 OpenDesign 登录收进「额度详情」。
+- 模型/Provider 表还会显示每百万 tokens 均价（`$/M`）、相对上一窗口的成本环比（`delta.cost`）以及异常高价提示徽标（偏离倍数超过 `usageOutlierFactor` 时显示，帮助发现单价单位配错）。
 - 同一个容器里的三个默认收起区域，首次展开才加载：*趋势与模型*（单焦点每日图表带 `role=img` 与汇总 `aria-label`；**模型 / Provider** 切换，Provider 首次切换才懒加载 `usage.byProvider({days:30})`，有独立错误重试并跟随刷新）、*用量记录*（时间、模型/路由、分桶明细、tokens、费用，支持 50/200 条切换并保留所选条数）、*高级*（日志上限、按钮触发的台账自检 `usage.diagnose`、展开时懒加载额度来源指南 `quota.catalog`、统计范围/价格来源/一致性/回放信息，以及增量 `window` / 完整 `full` 的台账重算——必须先确认才调用 `usage.recompute`，成功后刷新总览/自检/上限，错误如实显示）。
-- *趋势与模型* 内新增 **用量日历**（`usage.calendar`）：4/13/26/52 周热力图、Tokens / 成本切换、选中日期读数与 range 滑块链盘选日，并展示近 N 天汇总、峰值日、连续使用天数与未定价天数。
-- *高级* 内新增 **价格与峰谷** 面板（`usage.prices`）：查看价格来源、已解析单价、峰谷/节假日配置与近期未定价模型；可为未定价模型一键补价，新增/编辑/删除插件内价格覆盖（`usage.prices.set`，写入插件自有 state，受只读闸限制，确认后保存并重新计算成本）。价格优先级：配置 `usagePrices` > 插件内覆盖 > 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率。
+- *趋势与模型* 内新增 **用量日历**（`usage.calendar`）：4/13/26/52 周热力图、Tokens / 成本切换、选中日期读数与 range 滑块键盘选日，并展示近 N 天汇总、峰值日、当前/最长连续天数与含未定价模型天数。
+- *高级* 内新增 **价格与峰谷** 面板（`usage.prices`）：查看价格来源、已解析单价、峰谷/节假日配置与近期未定价模型；可为未定价模型一键补价，新增/编辑/删除插件内价格覆盖（`usage.prices.set`，写入插件自有 state，受只读闸限制，确认后保存并重新计算成本）。价格优先级：配置 `usagePrices` > 插件内覆盖 > 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率；同一供应商+模型只保留一条覆盖，保存后立即按新价重算成本（不重跑会话回放），多币种日按币种分别展示不合并。
 - 侧栏左下角 chip 显示今日 tokens 与估算花费，悬停可看峰谷与价格来源。
 
 ### 设置 → 模型
 
 - 官方模型设置页底部的 **温度** 小条：一个开关、快捷档位（`0.00`–`1.00`）、0–2 自定义数值（步进 0.05）、可见的 warning 文案与保存。开启时所有 `agent/request` 带上该 `temperature`；关闭时只移除本插件此前写入的值，恢复服务商默认值。状态存在插件自己的 `state.json`。
-- 可选的 **time-context 时区覆盖**（`timeContextTimeZone`）：把宿主 `@deepseek-ai/dsh-time-context` 提醒里的时间戳时区与浏览器时区说明行改写成固定 IANA 时区，真实时刻与 elapsed 保持不变。
+- **时间上下文时区覆盖**（模型页「时间上下文时区」小条 + `timezone.get`/`timezone.set`）：把宿主 `@deepseek-ai/dsh-time-context` 提醒里的时间戳时区偏移与浏览器时区说明行改写成固定 IANA 时区，真实时刻与 elapsed 保持不变。界面可开关、选择或输入任意合法 IANA 时区（带自动补全与目标时区实时时钟预览）、一键恢复 `cordis.patch.yml` 的 `timeContextTimeZone`；保存在插件 `state.json`，**下一轮模型对话立即生效，无需重启**，初始默认值来自 `timeContextTimeZone`（例如 `America/Los_Angeles`）。
 
 ### 跑在哪些 DSH 版本上
 
@@ -58,11 +59,11 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 
 ```bash
 # 从 npm（推荐）
-dsh plugin --profile web add dsh-agent-control-center@0.39.1
+dsh plugin --profile web add dsh-agent-control-center@0.39.2
 
 # 或从打包文件
-npm pack                       # → dsh-agent-control-center-0.39.1.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.1.tgz
+npm pack                       # → dsh-agent-control-center-0.39.2.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.39.2.tgz
 
 # 或从本地源码（绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -74,7 +75,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.1","modules":[ … 14 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.39.2","modules":[ … 15 项 … ], …}}
 ```
 
 ### 升级
@@ -114,10 +115,16 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![总览](docs/assets/overview.png) | ![使用统计](docs/assets/usage.png) |
-| **总览** —— 关注区、今日用量、环境条与收起的技术详情。 | **使用统计** —— 唯一主卡：花费、四桶与采集开关。 |
+| ![总览](docs/assets/overview.png) | ![更多](docs/assets/more.png) |
+| **总览** —— 单行四入口、关注项、今日用量、15 模块就绪环境条与收起的技术详情。 | **更多** —— 工具、运行时、指令预览、会话分析、工作区、远程六面板按需加载。 |
 | ![AGENTS.md](docs/assets/agents.png) | ![诊断](docs/assets/diagnostics.png) |
-| **AGENTS.md** —— 编辑器优先，模板与备份在弹窗里。 | **诊断** —— 先给结论与失败项，其余收起。 |
+| **AGENTS.md** —— 编辑器优先，模板、写入预览与备份在弹窗里。 | **诊断** —— 先给结论与需处理项，全部检查与健康明细收起按需展开。 |
+| ![使用统计](docs/assets/usage.png) | ![用量日历](docs/assets/usage-calendar.png) |
+| **使用统计** —— 花费、四桶、缓存命中与订阅额度。 | **用量日历** —— 4/13/26/52 周热力图、峰值与连续统计、$/M 均价与环比。 |
+| ![温度与时区](docs/assets/temperature-timezone.png) | |
+| **模型页温度与时间上下文时区** —— 温度采样开关与模型 time-context 时区覆盖（下一轮对话热生效，支持恢复配置默认）。 | |
+
+
 
 ---
 
@@ -146,13 +153,13 @@ dsh plugin --profile web why dsh-agent-control-center
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | 台账、状态、备份、模板与快照的位置 |
 | `usagePrices` | `[]` | 手写价格：`{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}`，单位 $/1M |
 | `usagePriceTablePath` | `''` | 本地 LiteLLM `model_prices_and_context_window.json` |
-| `timeContextTimeZone` | `''` | 宿主 time-context 提醒使用的 IANA 时区（时间戳标签/偏移与浏览器时区行）；为空不改动宿主消息 |
+| `timeContextTimeZone` | `''` | 宿主 time-context 提醒时区覆盖的默认 IANA 时区；模型页「时间上下文时区」卡片可查看、热修改或恢复此默认值（state 覆盖存 `state.json`） |
+| `STATE settings.timezone` / `timezoneEnabled` | 未设置（跟随 `timeContextTimeZone`） | 模型页时区小条保存的开关与 IANA 时区，写入 `state.json` 后下一轮模型请求即生效 |
 | `usageRetentionDays` | `180` | 台账保留天数 |
 | `usageOffPeakRatio` | `0.5` | 谷时比例，只对声明了谷时价的价格生效 |
 | `quotaProviders` | `[]` | 显式额度来源；为空即无显式来源 |
 | `quotaAutoDetect` | `true` | 自动采纳这个 profile 真正在用的供应商 |
 | `STATE pricing.overrides` | `[]` | 使用统计高级区维护的插件内价格覆盖（`usage.prices.set`）；优先级在配置之后、价格表/内置之前 |
-| `STATE settings.endpoints` | `{}` | 使用统计页里改的端口（`opendesignPortal`） |
 
 完整清单与语义：[docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md)。
 
@@ -161,10 +168,10 @@ dsh plugin --profile web why dsh-agent-control-center
 ## 安全与隐私
 
 - **不编造数据**：宿主服务缺失时给出 `PARTIAL` 或明确原因；量不到的值不会显示为 `0`。
-- **写入有范围且需显式触发**：插件状态只存在自有存储目录。唯一涉及宿主或外部资源的写入都是你确认过的动作：保存/恢复指令文件（宿主 `fs`，写前备份 + 版本守卫）、经宿主工作区原语归档/取消归档会话、把模板写入已存在的指令文件、用户模板新建/编辑/删除/导入（只写插件模板目录）、写入导入快照（只写插件自有 `meta/imports/`），以及远程访问里对 Cloudflare 隧道/DNS 的修改。兼容判定为只读时，所有宿主写方法（`agents.save/restore`、`sessions.archive/unarchive`、`templates.apply/create/update/delete/import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`quota.opendesign.start/poll/signOut`）返回 `forbidden`；只读页面与预览不受影响。
+- **写入有范围且需显式触发**：插件状态只存在自有存储目录。唯一涉及宿主或外部资源的写入都是你确认过的动作：保存/恢复指令文件（宿主 `fs`，写前备份 + 版本守卫）、把模板写入已存在的指令文件、用户模板新建/编辑/删除/导入（只写插件模板目录）、写入导入快照（只写插件自有 `meta/imports/`），以及远程访问里对 Cloudflare 隧道/DNS 的修改。兼容判定为只读时，所有宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 `forbidden`；只读页面与预览不受影响。
 - **不越权处理凭据**：额度密钥通过 `credentials` 解析；OpenDesign 登录也把 control key 存在那里。Cloudflare API 令牌存在插件状态或读取 `CLOUDFLARE_API_TOKEN`，绝不在响应或审计中回显；连接器令牌只展示一次，由你自己启动连接器。
 - **不自建来源信任围栏**：宿主 `connection` 先判定每个路由，插件只转发并记录结论。`config.allowedOrigins` 仍接受旧配置并在诊断中展示，但不再参与来源判定——请使用宿主的 `--trusted-host` / `publicUrl` / BrowserAuth。
-- **不起子进程、不执行工具**：工作区打包通过宿主 `fs` 服务读取，压缩包只写到插件存储；工具只列出和分析，绝不执行；会话只提供归档/取消归档，不提供删除；远程访问不启动本机进程，只返回连接器说明。
+- **不起子进程、不执行工具**：工作区打包通过宿主 `fs` 服务读取，压缩包只写到插件存储；工具只列出和分析，绝不执行；会话分析面板只读展示深度统计与谱系（不提供删除，也不重复提供归档按钮）；远程访问不启动本机进程，只返回连接器说明。
 - **按需联网**：用量统计不发网络请求；额度检查只针对显式来源或自动发现的路由；远程访问只在显式点击后调用 Cloudflare；诊断的来源探测是本机只读回环请求。
 
 ---

@@ -188,7 +188,7 @@
 
 ## 8. 已知风险与未决项
 
-当前接线状态（`index.js`）：`createCompatibility` 在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`。**只读写闸已经接线**：`dispatch` 在调用 `registry.dispatch(...)` 前检查 `HOST_WRITE_METHODS`（`agents.save`、`agents.restore`、`sessions.archive`、`sessions.unarchive`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`）；当判定尚未就绪（`status !== 'ready'`）或 `readOnly === true` 时返回 403 `forbidden`，只读方法与预览不受影响。
+当前接线状态（`index.js`）：`createCompatibility` 在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`。**只读写闸已经接线**：`dispatch` 在调用 `registry.dispatch(...)` 前检查 `HOST_WRITE_METHODS`（`agents.save`、`agents.restore`、`sessions.archive`、`sessions.unarchive`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`）；当判定尚未就绪（`status !== 'ready'`）或 `readOnly === true` 时返回 403 `forbidden`，只读方法与预览不受影响。
 
 | 风险 | 现状 | 后续动作 |
 |---|---|---|

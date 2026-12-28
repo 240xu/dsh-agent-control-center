@@ -1,7 +1,7 @@
 /**
  * DSH Agent Control Center — Host half.
  *
- * One row, one HTTP channel (`/__agent-control-center`), fourteen feature modules.
+ * One row, one HTTP channel (`/__agent-control-center`), fifteen feature modules.
  * The row never blocks activation: no host service is a hard dependency, the
  * route mounts only where a Web carrier exists, and every module reports its
  * own FULL/PARTIAL/BLOCKED state through `/health`.
@@ -14,11 +14,10 @@ import nodeHttps from 'node:https'
 import { createHttp } from './lib/core/http.js'
 import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
-import { installTimeContextOverride } from './lib/core/time-context.js'
 
 export const name = 'dsh-agent-control-center'
 /** Plugin version, mirrored in package.json. */
-export const VERSION = '0.39.1'
+export const VERSION = '0.39.2'
 /** Browser transport prefix. The client fetches it document-relative. */
 export const HTTP_PREFIX = '/__agent-control-center'
 
@@ -30,7 +29,7 @@ export const HTTP_PREFIX = '/__agent-control-center'
  * import). A compatibility verdict of readOnly or unknown refuses all of them;
  * read-only inspection and repair entry points stay available.
  */
-const HOST_WRITE_METHODS = Object.freeze([
+export const HOST_WRITE_METHODS = Object.freeze([
   'agents.save',
   'agents.restore',
   'sessions.archive',
@@ -44,10 +43,27 @@ const HOST_WRITE_METHODS = Object.freeze([
   'diagnostics.fix',
   'remote.apply',
   'usage.prices.set',
+  'timezone.set',
   'quota.opendesign.start',
   'quota.opendesign.poll',
   'quota.opendesign.signOut',
 ])
+/**
+ * Pure read-only gate: refuses every method in HOST_WRITE_METHODS unless the
+ * compatibility verdict is ready and explicitly writable.
+ * @param {string} method
+ * @param {{ status?: string, readOnly?: boolean, level?: string, version?: string }} verdict
+ * @param {(message: string, detail: object) => Error} makeForbidden
+ */
+export function assertWriteAllowed(method, verdict, makeForbidden) {
+  if (!HOST_WRITE_METHODS.includes(method)) return
+  if (verdict.status === 'ready' && verdict.readOnly !== true) return
+  const level = verdict.status === 'ready' ? `${verdict.level} ${String(verdict.version ?? '')}`.trim() : String(verdict.status)
+  throw makeForbidden('宿主版本未验证：写操作已按只读模式拒绝', {
+    hint: `compatibility=${level}; 插件自有存储与只读页面不受影响，详见 /health 的 compat 字段`,
+  })
+}
+
 /** No hard service dependency: absence degrades a module, never the row. */
 export const inject = []
 
@@ -71,6 +87,7 @@ const MODULE_MANIFEST = Object.freeze([
   { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
   { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
   { id: 'temperature', load: () => import('./lib/modules/o-temperature.js') },
+  { id: 'timezone', load: () => import('./lib/modules/p-timezone.js') },
 ])
 
 /**
@@ -127,10 +144,9 @@ export function apply(ctx, rawConfig) {
   const registry = createRegistry({ core, log: log.info })
   core.registry = registry
   registry.begin(MODULE_MANIFEST)
-  if (typeof config.timeContextTimeZone === 'string' && config.timeContextTimeZone !== '') {
-    installTimeContextOverride(ctx, config.timeContextTimeZone)
-    log.info(`time-context zone override -> ${config.timeContextTimeZone}`)
-  }
+  // time-context zone override is owned by the `timezone` module so profile config
+  // and state.json overrides share one hook and live UI changes need no restart.
+
 
   const boot = (async () => {
     try {
@@ -197,15 +213,7 @@ export function apply(ctx, rawConfig) {
           .catch(() => {})
       },
       dispatch: async (method, params, context) => {
-        if (HOST_WRITE_METHODS.includes(method)) {
-          const verdict = compatibilityHealth()
-          if (verdict.status !== 'ready' || verdict.readOnly === true) {
-            const level = verdict.status === 'ready' ? `${verdict.level} ${String(verdict.version ?? '')}`.trim() : verdict.status
-            throw core.errors.forbidden('宿主版本未验证：写操作已按只读模式拒绝', {
-              hint: `compatibility=${level}; 插件自有存储与只读页面不受影响，详见 /health 的 compat 字段`,
-            })
-          }
-        }
+        assertWriteAllowed(method, compatibilityHealth(), (msg, detail) => core.errors.forbidden(msg, detail))
         return registry.dispatch(method, params, context)
       },
       // Streams a finished workspace package; the module owns the file and the

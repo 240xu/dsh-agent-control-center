@@ -1537,7 +1537,7 @@ test('usage: the headline hit rate covers routes that report cache activity', as
 
 test('usage.records: off-peak rows use the off-peak price without throwing', async (t) => {
   const home = await makeTempHome(t)
-  const today = localDayKey()
+  const shanghaiToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   const now = Date.now()
   const events = [
     routeEvent(1, 'deepseek', 'deepseek-flash', now - 60_000),
@@ -1545,9 +1545,7 @@ test('usage.records: off-peak rows use the off-peak price without throwing', asy
   ]
   const env = buildUsage({
     home,
-    // Marking today as a holiday makes every event today off-peak regardless of
-    // the wall-clock hour, so the off-peak pricing branch is deterministic.
-    config: { usageBuiltinPrices: true, usagePeakHolidays: [today] },
+    config: { usageBuiltinPrices: true, usagePeakHolidays: [shanghaiToday] },
     services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, title: 'demo', events } }) },
   })
   await env.module.init()
@@ -1659,4 +1657,156 @@ test('usage.prices: overrides persist, price unpriced models, and keep config pr
   const removed = await env.module.methods['usage.prices.set']({ action: 'delete', provider: 'relay', model: 'mystery' })
   assert.equal(removed.overrides.length, 0)
   assert.equal((await env.module.methods['usage.prices']()).counts.overrides, 0)
+})
+
+test('usage.prices.set: deleting a model-only override never deletes provider-scoped overrides of the same model', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await env.module.methods['usage.prices.set']({ action: 'upsert', entry: { model: 'm', input: 5, output: 6 } })
+  await env.module.methods['usage.prices.set']({ action: 'upsert', entry: { provider: 'p1', model: 'm', input: 1, output: 2 } })
+  // Also same model on p2 in CNY.
+  await env.module.methods['usage.prices.set']({ action: 'upsert', entry: { provider: 'p2', model: 'm', currency: 'CNY', input: 7, output: 8 } })
+  assert.equal((await env.module.methods['usage.prices']()).overrides.length, 3)
+
+  // Omitting/null provider targets ONLY the model-only (unscoped) override (the UI sends provider:null).
+  const afterGlobal = await env.module.methods['usage.prices.set']({ action: 'delete', model: 'm', currency: 'USD', provider: null })
+  assert.deepEqual(afterGlobal.overrides.map((entry) => `${entry.provider ?? '*'}|${entry.model}`).sort(), ['p1|m', 'p2|m'])
+  // Omitting currency deletes any currency for that exact provider+model.
+  const afterP1 = await env.module.methods['usage.prices.set']({ action: 'delete', provider: 'p1', model: 'm' })
+  assert.deepEqual(afterP1.overrides.map((entry) => `${entry.provider ?? '*'}|${entry.model}`), ['p2|m'])
+})
+
+test('usage.prices.set: concurrent upserts do not lose overrides (read-modify-write inside the lock)', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await Promise.all(Array.from({ length: 12 }, (_, index) =>
+    env.module.methods['usage.prices.set']({ action: 'upsert', entry: { provider: 'relay', model: `m-${index}`, input: index + 1, output: 2 } }),
+  ))
+  const after = await env.module.methods['usage.prices']()
+  assert.equal(after.overrides.length, 12)
+  assert.equal(new Set(after.overrides.map((entry) => entry.model)).size, 12)
+})
+
+test('usage.prices.set: corrupt stored overrides refuse to write instead of silently wiping all overrides', async (t) => {
+  const home = await makeTempHome(t)
+  const env = buildUsage({ home, services: {} })
+  await env.module.init()
+  await env.core.storage.updateState((draft) => {
+    draft.pricing = { overrides: [{ model: 'broken', input: -5, output: 2 }] }
+    return draft
+  })
+  const view = await env.module.methods['usage.prices']()
+  assert.equal(typeof view.overridesError, 'string')
+  assert.ok(view.overridesError.length > 0)
+  await assert.rejects(
+    env.module.methods['usage.prices.set']({ action: 'upsert', entry: { model: 'new', input: 1, output: 1 } }),
+    /覆盖/,
+  )
+  await assert.rejects(
+    env.module.methods['usage.prices.set']({ action: 'delete', model: 'broken' }),
+    /覆盖/,
+  )
+  const raw = JSON.parse(await readFile(env.core.storage.paths.state, 'utf8'))
+  assert.equal(raw.pricing.overrides[0].input, -5, 'the original stored data must not be wiped')
+})
+
+test('usage.prices: provider+model override wins by normalized model spelling over the built-in family fallback', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const env = buildUsage({
+    home,
+    config: {
+      usageBuiltinPrices: true,
+      usagePrices: [{ provider: 'other', model: 'deepseek-v4.1-flash', input: 50, output: 50 }],
+    },
+    services: {},
+  })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: {
+      relay: { 'deepseek/deepseek-v4.1-flash': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+      other: { 'deepseek-v4.1-flash': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+  await env.module.methods['usage.prices.set']({ action: 'upsert', entry: { provider: 'relay', model: 'deepseek-v4.1-flash', input: 9, output: 9 } })
+  const byProvider = await env.module.methods['usage.byProvider']({ days: 7 })
+  const relay = byProvider.providers.find((row) => row.provider === 'relay')
+  assert.equal(relay.cost, 9, 'override normalization (strip vendor prefix + case) beats built-in family price')
+  const other = byProvider.providers.find((row) => row.provider === 'other')
+  assert.equal(other.cost, 50, 'config usagePrices still wins over overrides')
+})
+
+test('usage.calendar: multi-currency days report costByCurrency and never a combined total', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const env = buildUsage({
+    home,
+    config: {
+      usageBuiltinPrices: false,
+      usagePrices: [
+        { provider: 'us', model: 'm-usd', currency: 'USD', input: 2, output: 4 },
+        { provider: 'cn', model: 'm-cny', currency: 'CNY', input: 10, output: 20 },
+      ],
+    },
+    services: {},
+  })
+  await env.module.init()
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({
+    [today]: {
+      us: { 'm-usd': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+      cn: { 'm-cny': { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 } },
+    },
+  }))}\n`)
+  const calendar = await env.module.methods['usage.calendar']({ days: 7 })
+  const row = calendar.days.find((day) => day.date === today)
+  assert.equal(row.cost, null)
+  assert.deepEqual(row.currencies, ['CNY', 'USD'])
+  assert.deepEqual(row.costByCurrency, { CNY: 10, USD: 2 })
+})
+
+test('usage.prices: unpriced list reports the true total and fallback cacheWrite matches billing', async (t) => {
+  const home = await makeTempHome(t)
+  const today = localDayKey()
+  const env = buildUsage({ home, config: { usageBuiltinPrices: true }, services: {} })
+  await env.module.init()
+  const models = {}
+  for (let i = 0; i < 35; i += 1) {
+    models[`unpriced-${i}`] = { inputTokens: 1000 * (i + 1), outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 1 }
+  }
+  await writeFile(env.ledgerPath, `${JSON.stringify(ledgerDoc({ [today]: { relay: models } }))}\n`)
+  const view = await env.module.methods['usage.prices']()
+  assert.equal(view.unpriced.length, 30)
+  assert.equal(view.totalUnpriced, 35)
+  const flash = view.entries.find((entry) => entry.model === 'deepseek-flash')
+  assert.equal(flash.cacheWrite, flash.input, 'billing falls back cacheWrite to input, so the table must show it')
+})
+
+test('usage: flushNow waits for a flush already queued on flushChain (no read-before-write race)', async (t) => {
+  const home = await makeTempHome(t)
+  const now = Date.now()
+  const env = buildUsage({
+    home,
+    services: { sessionQuery: fakeSessionQuery({ s1: { createdAt: now, events: [] } }) },
+  })
+  await env.module.init()
+  // Wrap updateLedger to delay the queued write so we deterministically hit the
+  // window where flushChain is mid-write when usage.overview calls flushNow.
+  const origUpdateLedger = env.core.storage.updateLedger
+  let delayWrites = false
+  env.core.storage.updateLedger = async (mutate) => {
+    if (delayWrites) await new Promise((r) => setTimeout(r, 80))
+    return origUpdateLedger(mutate)
+  }
+  const time = Date.now()
+  env.emit({ id: 's1' }, routeEvent(1, 'deepseek', 'deepseek-flash', time))
+  delayWrites = true
+  env.emit({ id: 's1' }, callEvent(2, time + 1000, { inputTokens: 42, outputTokens: 7 }))
+  // Wait past the 250ms debounce timer so scheduleFlush enqueues flushPending on flushChain,
+  // then immediately read via usage.overview while that write is still sleeping in our delay.
+  await new Promise((r) => setTimeout(r, 270))
+  const overview = await env.module.methods['usage.overview']({})
+  const day = localDayKey(new Date(time + 1000))
+  assert.ok((overview.day.totals.totalTokens ?? 0) >= 49 || (overview.day.hasData === true), `overview must already include the flushed batch, got ${JSON.stringify(overview.day.totals)} for ${day}`)
 })

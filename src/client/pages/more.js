@@ -5,7 +5,7 @@
  * build is running). Write operations are always confirmed first.
  *
  * Areas: tools inventory, runtime agents/presets + config export/import,
- * instruction preview, sessions browser/archive, workspace packaging and
+ * instruction preview, session analysis, workspace packaging and
  * Cloudflare remote access.
  */
 (function morePage() {
@@ -2181,12 +2181,6 @@
     }, [appliedQuery, archived, page])
     const [detailId, setDetailId] = useState('')
     const [detailVersion, setDetailVersion] = useState(0)
-    const [action, setAction] = useState(null)
-    const [stopActivity, setStopActivity] = useState(false)
-    const [actionBusy, setActionBusy] = useState(false)
-    const [actionError, setActionError] = useState(null)
-    const [notice, setNotice] = useState(null)
-    const actionGuard = useRef(false)
     const reload = useCallback(() => {
       refreshRef.current = true
       if (page === 1) list.reload()
@@ -2217,52 +2211,6 @@
     const toggleArchived = () => {
       setArchived(!archived)
       setPage(1)
-    }
-    const openAction = (type, row) => {
-      const value = isRecord(row) ? row : {}
-      setAction({ type, row: value })
-      setStopActivity(false)
-      setActionError(null)
-      setNotice(null)
-    }
-    const runAction = () => {
-      if (action === null || actionGuard.current) return
-      const id = String(isRecord(action.row) ? action.row.id ?? '' : '')
-      if (id === '') return
-      const type = action.type
-      actionGuard.current = true
-      setActionBusy(true)
-      setActionError(null)
-      const request = type === 'archive'
-        ? ACC.api('sessions.archive', { ids: [id], stopActivity: stopActivity === true })
-        : ACC.api('sessions.unarchive', { ids: [id] })
-      request
-        .then((value) => {
-          const result = isRecord(value) ? value : {}
-          const failures = Array.isArray(result.results) ? result.results.filter((entry) => isRecord(entry) && entry.ok !== true) : []
-          const failed = typeof result.failed === 'number' ? result.failed : failures.length
-          if (failed > 0 || (result.available === false)) {
-            const first = failures.length > 0 && isRecord(failures[0]) ? failures[0] : {}
-            const message = hostText(first.message) || hostText(result.reason) || t('more.sessions.conflict')
-            const activityKinds = Array.isArray(first.activity)
-              ? first.activity.map((entry) => hostText(entry)).filter((entry) => entry.length > 0)
-              : []
-            const activity = activityKinds.length > 0 ? `${t('more.sessions.activity')}: ${activityKinds.join(', ')}` : undefined
-            setActionError(new ACC.ApiError(String(first.code || 'conflict'), message, { hint: activity }))
-            return
-          }
-          setAction(null)
-          setActionError(null)
-          setNotice({ tone: 'success', text: type === 'archive' ? t('more.sessions.archiveDone') : t('more.sessions.unarchiveDone') })
-          setDetailVersion((value) => value + 1)
-          if (page === 1) list.reload()
-          else setPage(1)
-        })
-        .catch((failure) => setActionError(failure))
-        .finally(() => {
-          actionGuard.current = false
-          setActionBusy(false)
-        })
     }
     const data = isRecord(list.data) ? list.data : null
     const loading = list.status === 'loading'
@@ -2350,7 +2298,6 @@
         render: (row) => {
           const value = isRecord(row) ? row : {}
           const id = String(value.id ?? '')
-          const archivedRow = value.archived === true
           return h(
             'div',
             { className: 'acc-row', style: { gap: '4px', justifyContent: 'flex-end' } },
@@ -2366,17 +2313,6 @@
                 },
               },
               t('common.detail'),
-            ),
-            h(
-              C.Btn,
-              {
-                tone: archivedRow ? 'default' : 'danger',
-                onClick: (event) => {
-                  if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
-                  openAction(archivedRow ? 'unarchive' : 'archive', value)
-                },
-              },
-              archivedRow ? t('more.sessions.unarchive') : t('more.sessions.archive'),
             ),
           )
         },
@@ -2420,14 +2356,11 @@
           h(C.Btn, { tone: 'ghost', disabled: data.hasMore !== true || loading, onClick: () => setPage(page + 1) }, t('more.sessions.nextPage')),
         )
       : null
-    const actionTitle = action !== null && action.type === 'archive' ? t('more.sessions.archiveConfirmTitle') : t('more.sessions.unarchiveConfirmTitle')
-    const actionRow = action !== null && isRecord(action.row) ? action.row : {}
-    const isArchive = action !== null && action.type === 'archive'
     return h(
       'div',
       { style: STACK_STYLE },
       error !== null ? h(C.ErrorBox, { error: displayError(error, t('common.loadFailed')), onRetry: reload, label: t('common.loadFailed') }) : null,
-      notice !== null ? h(C.Notice, { tone: notice.tone || 'info' }, notice.text) : null,
+      h(C.Notice, { tone: 'info' }, t('more.sessions.readOnlyScope')),
       h(
         C.Card,
         { title, subtitle, actions: headerActions },
@@ -2455,48 +2388,6 @@
           }),
         ),
       ),
-      action !== null
-        ? h(
-            ConfirmModal,
-            {
-              t,
-              title: actionTitle,
-              confirmLabel: isArchive ? t('more.sessions.archiveCta') : t('more.sessions.unarchiveCta'),
-              busy: actionBusy,
-              danger: isArchive,
-              onClose: () => { if (!actionBusy) { setAction(null); setActionError(null) } },
-              onConfirm: runAction,
-            },
-            h(C.KeyValues, {
-              items: [
-                { label: t('more.sessions.metaTitle'), value: String(actionRow.title || t('more.sessions.untitled')) },
-                { label: t('more.sessions.metaId'), value: h('span', { className: 'acc-mono', style: { wordBreak: 'break-all' } }, String(actionRow.id ?? '')) },
-                { label: t('more.sessions.colStatus'), value: sessionBadges(actionRow, t) },
-              ],
-            }),
-            h(C.Notice, { tone: 'warn' }, isArchive ? t('more.sessions.archiveConfirmBody') : t('more.sessions.unarchiveConfirmBody')),
-            isArchive
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      role: 'switch',
-                      'aria-checked': stopActivity,
-                      className: stopActivity ? 'acc-btn acc-btn-primary' : 'acc-btn',
-                      onClick: () => setStopActivity(!stopActivity),
-                      style: { alignSelf: 'flex-start' },
-                    },
-                    `${t('more.sessions.stopActivity')}: ${stopActivity ? t('more.sessions.stopActivityOn') : t('more.sessions.stopActivityOff')}`,
-                  ),
-                  h('span', { className: 'acc-muted', style: SMALL_MUTED_STYLE }, t('more.sessions.stopActivityHint')),
-                )
-              : null,
-            actionError !== null ? h(C.Notice, { tone: 'danger' }, errorNoticeText(t('more.sessions.actionFailed'), actionError)) : null,
-          )
-        : null,
       detailId !== ''
         ? h(SessionDetailModal, {
             key: detailId,
@@ -2504,10 +2395,6 @@
             version: detailVersion,
             t,
             onClose: () => setDetailId(''),
-            onRequestAction: (type, session) => {
-              setDetailId('')
-              openAction(type, session)
-            },
           })
         : null,
     )
@@ -2531,27 +2418,13 @@
     )
     const data = isRecord(state.data) ? state.data : null
     const session = data !== null && isRecord(data.session) ? data.session : {}
-    const archived = session.archived === true
     let body
     if (state.status === 'loading' && data === null) body = h(C.Loading, { label: t('common.loading') })
     else if (state.status === 'error' && data === null) body = h(C.ErrorBox, { error: displayError(state.error, t('more.sessions.detailFailed')), onRetry: state.reload, label: t('more.sessions.detailFailed') })
     else if (data !== null && data.available === false) body = h(C.ErrorBox, { error: toError(t, data, 'more.sessions.detailUnavailable'), onRetry: state.reload, label: t('more.sessions.detailFailed') })
     else if (data === null) body = h(C.Empty, { icon: 'sessions', title: t('more.sessions.detailUnavailable') })
     else body = h('div', { style: STACK_STYLE }, state.status === 'error' ? h(C.ErrorBox, { error: displayError(state.error, t('more.sessions.detailFailed')), onRetry: state.reload, label: t('more.sessions.detailFailed') }) : null, h(SessionDetailBody, { t, data }))
-    const footer = h(
-      'div',
-      { className: 'acc-row', style: { justifyContent: 'flex-end' } },
-      h(
-        C.Btn,
-        {
-          tone: archived ? 'default' : 'danger',
-          disabled: session.id === null || session.id === undefined,
-          onClick: () => props.onRequestAction(archived ? 'unarchive' : 'archive', session),
-        },
-        archived ? t('more.sessions.unarchive') : t('more.sessions.archive'),
-      ),
-      h(C.Btn, { onClick: props.onClose }, t('common.close')),
-    )
+    const footer = h(C.Btn, { onClick: props.onClose }, t('common.close'))
     return h(C.Modal, { title: t('more.sessions.detailTitle'), onClose: props.onClose, footer }, body)
   }
 

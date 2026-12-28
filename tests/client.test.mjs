@@ -387,10 +387,10 @@ async function loadApp(answers = {}) {
   }
   exported.apply(ctx)
   acc = exported.__acc
-  acc.api = async (name) => {
+  acc.api = async (name, params) => {
     const answer = answers[name]
     if (answer === undefined) throw new Error(`unexpected API call: ${name}`)
-    return typeof answer === 'function' ? answer() : answer
+    return typeof answer === 'function' ? answer(params) : answer
   }
   return { slots, react, ACC: acc, translate, answers }
 }
@@ -702,7 +702,7 @@ test('console: four pages in a single navigation row, usage stays its own sectio
   // The shared hook shim stores cells by traversal index, not per mounted
   // component, so only the page registration is asserted through the shell;
   // the panels themselves are rendered directly in the More tests below.
-  for (const label of ['工具', '运行时', '指令预览', '会话', '工作区', '远程']) {
+  for (const label of ['工具', '运行时', '指令预览', '会话分析', '工作区', '远程']) {
     assert.ok(findButton(view, label), `MorePage tab ${label} must render after switching`)
   }
   for (const cleanup of app.react.store.cleanups.splice(0)) cleanup()
@@ -1792,107 +1792,47 @@ test('more: instruction panel renders the chain, file-side preview and session c
   assert.match(view.text, /line differs/)
 })
 
-test('more: sessions panel lists, opens detail and archives only after confirmation', async () => {
+test('more: session analysis panel is read-only (no archive write UI) and shows deep detail', async () => {
   const client = await loadClient({})
   primeMoreTools(client)
-  let archiveParams = null
-  let listCalls = 0
+  let archiveCalls = 0
+  client.answers['sessions.archive'] = () => { archiveCalls += 1; return { ok: 1, results: [] } }
+  client.answers['sessions.unarchive'] = () => { archiveCalls += 1; return { ok: 1, results: [] } }
   const rows = [
-    {
-      id: 'sess-1', title: 'Session One', updatedAt: '2026-12-06T10:00:00.000Z', sizeBytes: 1024, eventCount: 12,
-      running: 'idle', archived: false, live: true, workspace: { id: 'w1', title: 'Work One' },
-    },
-    {
-      id: 'sess-2', title: 'Session Two', updatedAt: '2026-12-05T10:00:00.000Z', sizeBytes: 2048, eventCount: 20,
-      running: 'running', archived: true,
-    },
+    { id: 'sess-1', title: 'Session One', updatedAt: '2026-12-06T10:00:00.000Z', sizeBytes: 1024, eventCount: 12, running: 'idle', archived: false, live: true, workspace: { id: 'w1', title: 'Work One' } },
   ]
-  client.answers['sessions.list'] = () => {
-    listCalls += 1
-    return { items: rows, total: 2 }
-  }
-  client.answers['sessions.detail'] = {
+  client.answers['sessions.list'] = () => ({ available: true, items: rows, total: 1, page: 1, pageSize: 30, hasMore: false })
+  client.answers['sessions.detail'] = () => ({
     available: true,
-    session: {
-      id: 'sess-1', title: 'Session One', archived: false, pinned: true, running: 'idle', live: true, persisted: true,
-      formatStatus: 'ok', origin: 'subagent', parentSessionId: 'parent-1', isSeeded: false, delegationDepth: 2,
-      sizeBytes: 1024, eventCount: 12, createdAt: '2026-12-06T09:00:00.000Z', updatedAt: '2026-12-06T10:00:00.000Z',
-      cwd: '/work/proj', workspace: { id: 'w1', title: 'Work One' },
-    },
-    stats: {
-      available: true, turns: 3, steps: 5, userMessages: 2, humanUserMessages: 2, injectedUserMessages: 0, replies: 3,
-      interruptedReplies: 0, toolCalls: 4, toolResults: 4, toolErrors: 1, source: 'live',
-      attachments: { available: true, images: 1, files: 0, total: 1 },
-    },
-    toolUsage: { available: true, items: [{ name: 'read_file', count: 3 }], total: 1, truncated: false },
-    files: { available: true, items: [{ path: '/work/proj/A.md', tool: 'write_file', time: '2026-12-06T10:00:00.000Z', confirmed: true }], truncated: false },
-    web: { available: true, items: [{ tool: 'search', query: 'hello world', time: '2026-12-06T10:00:00.000Z' }], truncated: false },
-    lineage: {
-      available: true, complete: true,
-      target: { id: 'sess-1', title: 'Session One' },
-      root: { id: 'root-1', title: 'Root One' },
-      parents: [],
-      children: [{ id: 'child-1', title: 'Child One', kind: 'subagent', depth: 1 }],
-      counts: { parents: 0, children: 1, forks: 0, subagents: 1 },
-      truncated: false,
-    },
-    caveats: [],
-  }
-  client.answers['sessions.archive'] = (params) => {
-    archiveParams = params
-    return { results: [{ ok: true, id: 'sess-1' }], failed: 0 }
-  }
-  let view = await openMoreTab(client, 'sessions')
-  assert.ok(listCalls >= 1)
-  assert.match(view.text, /Session One/)
-  assert.match(view.text, /sess-1/)
-  assert.match(view.text, /Work One/)
-  assert.match(view.text, /12 事件/)
-  assert.match(view.text, /在线/)
-  assert.match(view.text, /已归档/)
-
-  // Detail modal is read-only and loads sessions.detail.
-  const detailButton = findButtons(view, client.translate('common.detail'))[0]
-  assert.ok(detailButton)
-  detailButton.props.onClick()
+    session: { id: 'sess-1', title: 'Session One', archived: false, cwd: '/w/one', agentPreset: 'standard' },
+    stats: { available: true, turns: 3, steps: 8, userMessages: 3, assistantMessages: 5, toolCalls: 4, toolResults: 4, toolErrors: 1, attachments: 0 },
+    toolUsage: { available: true, items: [{ name: 'bash', count: 3 }] },
+    files: { available: true, items: [] },
+    web: { available: true, items: [] },
+    lineage: { available: true, rootId: 'sess-1', targetId: 'sess-1', parents: [], children: [], fork: null, subagent: null, depth: 0, unresolved: false, complete: true },
+  })
+  let view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  // Open Session analysis tab.
+  const tab = view.hosts.find((node) => node.type === 'button' && plainText(node.children).trim() === client.translate('more.tab.sessions'))
+  assert.ok(tab, 'Session analysis tab renders')
+  tab.props.onClick()
   view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.ok(client.apiCalls.includes('sessions.detail'))
-  assert.match(view.text, /会话详情/)
-  assert.match(view.text, /read_file/)
-  assert.match(view.text, /\/work\/proj\/A\.md/)
-  assert.match(view.text, /hello world/)
-  assert.match(view.text, /Root One/)
-  assert.match(view.text, /Child One/)
-  assert.match(view.text, /子代理/)
+  assert.match(view.text, /会话分析/)
+  assert.match(view.text, /Session One/)
+  assert.match(view.text, /归档、批量管理与删除已交给宿主侧栏/)
+  assert.equal(findExactButtons(view, '归档').length, 0, 'no archive write button in the analysis panel')
+
+  // Click row to open detail modal and verify stats / toolUsage / lineage render read-only.
+  const detailBtn = findExactButtons(view, client.translate('common.detail'))[0]
+  assert.ok(detailBtn)
+  detailBtn.props.onClick()
+  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /bash/)
+  assert.equal(findExactButtons(view, '归档').length, 0, 'detail modal is also read-only')
+  assert.equal(archiveCalls, 0, 'no sessions.archive/unarchive request was sent')
   findButtons(view, client.translate('common.close')).at(-1).props.onClick()
   view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
   assert.equal(view.text.includes('会话详情'), false)
-
-  // Opening the confirmation must not write; cancelling also writes nothing.
-  const archiveButton = findExactButtons(view, client.translate('more.sessions.archive'))[0]
-  assert.ok(archiveButton, 'the row archive action must render')
-  archiveButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /确认归档会话/)
-  assert.equal(archiveParams, null, 'opening the confirmation must not archive')
-  const cancel = findExactButtons(view, client.translate('common.cancel')).at(-1)
-  cancel.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(archiveParams, null, 'cancelling the confirmation must not archive')
-  assert.equal(view.text.includes('确认归档会话'), false)
-
-  // Confirming archives the row and reloads the list.
-  findExactButtons(view, client.translate('more.sessions.archive'))[0].props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  const listCallsBeforeConfirm = listCalls
-  const confirms = findExactButtons(view, client.translate('more.sessions.archiveCta'))
-  assert.ok(confirms.length > 0)
-  confirms.at(-1).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(JSON.stringify(archiveParams.ids), JSON.stringify(['sess-1']))
-  assert.equal(archiveParams.stopActivity, false)
-  assert.match(view.text, /已归档会话/)
-  assert.ok(listCalls > listCallsBeforeConfirm, 'successful archive reloads the session list')
 })
 
 test('more: workspace panel shows info, scans, confirms packaging and renders the download link', async () => {
@@ -2616,14 +2556,35 @@ test('usage page: calendar heatmap renders, switches metric and selects a day', 
   const svgAfter = view.hosts.find((node) => node.type === 'svg' && String(node.props.className || '').includes('acc-heatmap'))
   assert.match(String(svgAfter.props['aria-label']), /成本|Cost/)
 
+  // Grid alignment: with today=2026-12-06 (Sunday), 26 weeks = 182 days runs
+  // 2026-06-08 (Monday) .. 2026-12-06 (Sunday), 7 consecutive days per column.
+  const allRects = view.hosts.filter((node) => node.type === 'rect')
+  assert.equal(allRects[0].props.x, 0)
+  assert.match(plainText(allRects[0].children), /^2026-06-08/, `first cell must be 2026-06-08, got ${plainText(allRects[0].children)}`)
+  assert.match(plainText(allRects[allRects.length - 1].children), /^2026-12-06/, 'last cell must be today 2026-12-06')
+  assert.equal(allRects[allRects.length - 1].props.x, 25 * 14, 'today sits in the last column')
+  for (let col = 0; col < 26; col += 1) {
+    const days = allRects.slice(col * 7, col * 7 + 7).map((rect) => plainText(rect.children).slice(0, 10))
+    for (let row = 1; row < 7; row += 1) {
+      const prev = new Date(`${days[row - 1]}T12:00:00Z`).getTime()
+      const curr = new Date(`${days[row]}T12:00:00Z`).getTime()
+      assert.equal(curr - prev, 86_400_000, `column ${col} dates must be consecutive: ${days.join(',')}`)
+    }
+  }
+
   // The range slider is the keyboard path: selecting index 180 picks 2026-12-05.
   const range = view.hosts.find((node) => node.type === 'input' && node.props.type === 'range')
   assert.ok(range, 'the day-range slider renders')
   range.props.onChange({ target: { value: '180' } })
   view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /2026-12-05 · \$1\.50/)
+  const rangeAfter = view.hosts.find((node) => node.type === 'input' && node.props.type === 'range')
+  assert.equal(rangeAfter.props['aria-valuetext'], '2026-12-05 · $1.50', 'readout/aria-valuetext must show the chosen day cost')
   const selected = view.hosts.find((node) => node.type === 'rect' && node.props['data-selected'] === 'true')
   assert.ok(selected)
+  assert.match(plainText(selected.children), /^2026-12-05/, 'the selected cell itself is 2026-12-05')
+  const readout = view.hosts.find((node) => node.props?.['data-heatmap-readout'] === 'true')
+  assert.ok(readout, 'readout node has a dedicated marker for exact assertions')
+  assert.equal(plainText(readout.children), '2026-12-05 · $1.50')
 })
 
 test('usage page: pricing panel surfaces unpriced models and saves a price override', async () => {
@@ -2704,4 +2665,179 @@ test('usage page: pricing panel surfaces unpriced models and saves a price overr
     entry: { model: 'mystery', currency: 'USD', input: 10, output: 20, provider: 'relay' },
   })
   assert.match(view.text, /价格已保存/)
+})
+
+test('usage page: mixed-currency day heatmap explains per-currency amounts instead of no cost', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [], series: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.calendar'] = {
+    available: true, today: '2026-12-06', from: '2026-06-08', to: '2026-12-06', retentionDays: 180,
+    days: [
+      { date: '2026-12-05', hasData: true, totals: { totalTokens: 2000, calls: 2 }, cost: null, currency: null, currencies: ['USD', 'CNY'], costByCurrency: { USD: 1.2, CNY: 7 }, priced: true, unpricedCount: 0 },
+      { date: '2026-12-06', hasData: true, totals: { totalTokens: 1000, calls: 1 }, cost: 0.5, currency: 'USD', currencies: ['USD'], costByCurrency: { USD: 0.5 }, priced: true, unpricedCount: 0 },
+    ],
+  }
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const trend = findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle'))
+  trend.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const costButton = view.hosts.find((node) => node.type === 'button' && plainText(node.children).trim() === client.translate('usage.heatmapCost'))
+  costButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const range = view.hosts.find((node) => node.type === 'input' && node.props.type === 'range')
+  range.props.onChange({ target: { value: '180' } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const readout = view.hosts.find((node) => node.props?.['data-heatmap-readout'] === 'true')
+  assert.ok(readout)
+  const readoutText = plainText(readout.children)
+  assert.match(readoutText, /2026-12-05/)
+  assert.match(readoutText, /1\.2|1\.20/, 'USD amount shown')
+  assert.match(readoutText, /7\.0|7|¥|CNY/, 'CNY amount shown')
+  assert.doesNotMatch(readoutText, /没有可计成本|No priced cost/, 'a priced mixed-currency day is not mislabeled as unpriced')
+  assert.match(view.text, /多币种|Multiple currencies/, 'the multi-currency footnote appears')
+})
+
+test('usage page: pricing override edit/delete and off-peak toggle behave precisely', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [], series: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  let overrides = [{ model: 'm-scopedless', currency: 'USD', input: 1, output: 2 }]
+  client.answers['usage.prices'] = () => ({
+    available: true, generatedAt: '2026-12-06T10:00:00.000Z', source: 'override', builtinAsOf: '2026-12-02',
+    tablePath: null, counts: { configured: 0, overrides: overrides.length, table: 0, builtin: 2 },
+    totalEntries: overrides.length, entries: [], overrides, unpriced: [], totalUnpriced: 0,
+    peak: { state: 'peak', offPeakRatio: 0.5, holidaysConfigured: false }, retentionDays: 180,
+  })
+  const calls = []
+  client.answers['usage.prices.set'] = (params) => {
+    calls.push(JSON.parse(JSON.stringify(params)))
+    return { available: true, overrides }
+  }
+
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  findCollapsedDisclosure(view, client.translate('usage.advancedTitle')).props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+
+  // 1) Off-peak ratio input is disabled until the switch is checked.
+  const ratioBefore = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeakRatio'))
+  assert.equal(ratioBefore.props.disabled, true, 'ratio input disabled when discount switch is off')
+  const switchLabel = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeak'))
+  switchLabel.props.onChange({ target: { checked: true } })
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const ratioAfter = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('usage.pricingFormOffPeakRatio'))
+  assert.notEqual(ratioAfter.props.disabled, true, 'ratio input enabled after switching on off-peak discount')
+
+  // 2) Delete confirmation sends provider:null for an unscoped override.
+  const deleteButton = findButton(view, client.translate('usage.pricingDelete'))
+  assert.ok(deleteButton, 'override row renders delete button')
+  deleteButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /删除这个价格覆盖？/)
+  const confirmButtons = findExactButtons(view, client.translate('usage.pricingDelete'))
+  const confirm = confirmButtons[confirmButtons.length - 1]
+  confirm.props.onClick()
+  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  const delCall = calls.find((call) => call.action === 'delete')
+  assert.ok(delCall, 'delete RPC was called')
+  assert.equal(delCall.provider, null, 'unscoped override deletion explicitly passes provider:null')
+  assert.equal(delCall.model, 'm-scopedless')
+})
+
+test('design: the model time-zone card renders on Models footer, saves a zone and resets to config', async () => {
+  const calls = []
+  const { slots, react, translate } = await loadApp({
+    'timezone.get': {
+      available: true, enabled: true, value: 'America/Los_Angeles', source: 'config',
+      configValue: 'America/Los_Angeles', systemZone: 'UTC',
+      presets: ['Asia/Shanghai', 'America/Los_Angeles', 'UTC', 'America/New_York'],
+    },
+    'timezone.set': (params) => {
+      calls.push(JSON.parse(JSON.stringify(params)))
+      if (params.reset === true) {
+        return { available: true, enabled: true, value: 'America/Los_Angeles', source: 'config' }
+      }
+      return { available: true, enabled: params.enabled, value: params.value, source: 'state' }
+    },
+  })
+  const footer = slots.find((slot) => slot.descriptor.name === 'settings.models.footer' && slot.descriptor.id === 'acc-timezone')
+  assert.ok(footer !== undefined, 'timezone card registers in settings.models.footer')
+  assert.equal(footer.descriptor.label(), translate('tz.title'))
+  let view = await renderInteractive(footer.component, { t: translate }, react.store)
+  assert.match(view.text, /America\/Los_Angeles/)
+  const zoneInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === translate('tz.customLabel'))
+  assert.ok(zoneInput, 'timezone input renders')
+  assert.equal(zoneInput.props.value, 'America/Los_Angeles')
+
+  // Invalid zone disables save and shows inline alert, never calling RPC.
+  zoneInput.props.onChange({ target: { value: 'Not/AZone' } })
+  view = await renderInteractive(footer.component, { t: translate }, react.store)
+  assert.equal(calls.length, 0)
+  assert.ok(view.text.includes(translate('tz.invalid')))
+
+  // Valid IANA alias canonicalises on save and marks source as state.
+  const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === translate('tz.customLabel'))
+  inputAfter.props.onChange({ target: { value: 'Asia/Shanghai' } })
+  view = await renderInteractive(footer.component, { t: translate }, react.store)
+  const saveBtn = findExactButtons(view, translate('common.save'))[0]
+  assert.ok(saveBtn && saveBtn.props.disabled !== true)
+  saveBtn.props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(footer.component, { t: translate }, react.store)
+  assert.ok(calls.length > 0, `expected timezone.set call, got calls=${JSON.stringify(calls)} view=${view.text}`)
+  assert.deepEqual(calls[0], { enabled: true, value: 'Asia/Shanghai' })
+  assert.match(view.text, /Asia\/Shanghai/)
+
+  // Reset button appears when source is state, and calls timezone.set({ reset: true }).
+  const resetBtn = findExactButtons(view, translate('tz.resetConfig'))[0]
+  assert.ok(resetBtn, 'reset-to-config button renders after saving an override')
+  resetBtn.props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(footer.component, { t: translate }, react.store)
+  assert.deepEqual(calls[1], { reset: true })
+})
+
+test('usage page: model table surfaces backend perMillion, cost delta and outlier badge', async () => {
+  const client = await loadClient({})
+  const page = client.pages.get('usage')
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-06', hasData: true, totals: zero },
+    today: { date: '2026-12-06' }, availableDays: [], trend: { providers: [], days: [], series: [] },
+  }
+  client.answers['quota.list'] = { available: false, reason: 'none' }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
+  client.answers['usage.byModel'] = {
+    available: true,
+    pricesConfigured: 2,
+    currencies: ['USD'],
+    models: [
+      { model: 'cheap-flash', currency: 'USD', cost: 1.2, perMillion: 0.3, outlier: false, multiple: 1, totals: { ...zero, totalTokens: 4_000_000, calls: 2 }, delta: { totalTokens: -10, cost: 25.4, calls: 5 } },
+      { model: 'overpriced-relay', currency: 'USD', cost: 90, perMillion: 45, outlier: true, multiple: 150, totals: { ...zero, totalTokens: 2_000_000, calls: 1 }, delta: { totalTokens: null, cost: -12.5, calls: null } },
+    ],
+  }
+  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle')).props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  assert.match(view.text, /\/M 均价|\/M avg/)
+  assert.match(view.text, /\$0\.3|\$0\.300/)
+  assert.match(view.text, /\+25\.4%/, 'cost delta vs previous window renders')
+  assert.match(view.text, /-12\.5%/)
+  assert.match(view.text, /150/, 'outlier multiple badge renders')
 })

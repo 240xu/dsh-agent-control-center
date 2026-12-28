@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Agent Control Center",
-    "description": "One entry point for AGENTS.md editing with backups and built-in/user templates, tools, runtime config, instruction previews, sessions, workspace packaging, remote access, token usage with quotas, and diagnostics.",
+    "description": "Unified console for AGENTS.md editing and templates, tool inventory, runtime presets, instruction previews, read-only session analysis, workspace packages, remote access, usage pricing and calendar heatmaps, model time zone & temperature, and diagnostics.",
     "detail": "docs/DETAIL.en.md"
   }
 }

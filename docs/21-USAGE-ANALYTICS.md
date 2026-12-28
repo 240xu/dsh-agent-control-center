@@ -56,13 +56,16 @@
 | --- | --- |
 | `usage.byProvider { days? }` | 窗口内 `totals`、`providers[]`（含 `models[]`、`cost`）、`models[]`、`unpriced[]`、`cost`、`currencies[]` |
 | `usage.byModel { days? }` | 同上，`grouped: 'model'` |
+| `usage.calendar { days? }` | 日历热力图：窗口内逐日 `totals` / `cost` / `currencies` / `costByCurrency` / `unpricedCount` 与统计起点、回放状态 |
+| `usage.prices` | 价格来源/计数、已解析价格（含 `origin`）、覆盖项、`overridesError`、近期未定价模型与总数、峰谷配置 |
+| `usage.prices.set { action, entry?/model/provider?/currency? }` | 写入 `state.json` 的 `pricing.overrides`（锁内读改写 + 校验；受只读闸限制；删除无 provider 仅移除未限定供应商的覆盖） |
 
 两者共用 `windowUsage()`，因此与 `usage.overview` 的日表**同源**，数字不可能分叉。
 窗口上限 370 天，默认 30 天。
 
 ### 3.3 配置 `usagePrices`
 
-0.39.1 起价格解析优先级为：**`config.usagePrices` > 插件内价格覆盖（高级区编辑，存 `state.json`）> 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率**（`DEEPSEEK_PRICE_AS_OF=2026-12-02`，Flash/Pro 按模型族匹配；仅 DeepSeek）。未定价条目成本为 `null`，不猜价格。配置写法：
+0.39.1 起价格解析优先级为：**`config.usagePrices` > 插件内价格覆盖（高级区编辑，存 `state.json`）> 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率**（同一供应商+模型只允许一条覆盖；模型名匹配会去掉供应商前缀并忽略大小写；单条覆盖精确命中失败时也按规范化模型名参与回退查找，优先于内置族价），`DEEPSEEK_PRICE_AS_OF=2026-12-02`，Flash/Pro 按模型族匹配；仅 DeepSeek）。未定价条目成本为 `null`，不猜价格。配置写法：
 
 ```yaml
 - id: agent-control-center
@@ -86,8 +89,8 @@
 ### 3.4 用量日历（0.39.1）
 
 - `usage.calendar { days? }` 返回窗口内每天（含无数据日期）的 `hasData/totals/cost/currency/currencies/priced/unpricedCount`，窗口受保留期与统计起点限制，上限 730 天。
-- 趋势区在展开时懒加载最多 182 天；前端生成 4/13/26/52 周日历热力图（周一为第一列），4 档颜色按非零值的 25/50/75 分位阈值；Tokens / 成本可切换；滑块与点击选日共用 `aria-live` 读数。
-- 统计条显示窗口汇总、峰值日、有数据天数、当前/最长连续与含未定价模型天数；多币种成本只按数值着色，不计算合计。
+- 趋势区在展开时懒加载最多 182 天；前端生成 4/13/26/52 周日历热力图（7 行为周一至周日，列从每周一开始；最后一列为本周，`today` 落在末列自然位置），4 档颜色按非零值的 25/50/75 分位阈值；Tokens / 成本可切换；滑块与点击选日共用 `aria-live` 读数；切换周数或保存价格覆盖后会按对应窗口重新拉取。
+- 统计条显示窗口汇总、峰值日、有数据天数、当前/最长连续与含未定价模型天数；单币种日直接按成本数值着色；同日出现多币种时，`cost=null` 但 `costByCurrency` 分别列出各币种金额（如 `$1.2 USD + ¥7 CNY`），格子颜色只取其中一个币种的金额作强度参考、绝不跨币种相加，底部说明提示多币种不可合计。
 
 ### 3.5 面板
 

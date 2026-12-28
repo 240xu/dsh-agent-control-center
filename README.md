@@ -22,7 +22,7 @@ Built only on official host services. It never fabricates a number, never spawns
   - **Tools** — `tools.list` inventory with search, source, visibility to the current agent, call counts, success rate and last call; `tools.detail` shows schema, three-layer visibility (registered / visible / called), definition checks, history and error clusters. Read-only: the plugin never executes or probes a tool.
   - **Runtime** — active agents, preset roster and preset detail (`meta.agents` / `meta.presets` / `meta.preset`, default model, composition rows, redacted YAML); `meta.export` downloads a redacted JSON snapshot; `meta.importPreview` shows a field-level diff and `meta.importApply` (confirmed) writes only a plugin-owned snapshot under `meta/imports/` — host presets, models and agents are never modified. Like every host-write method, it is refused while the compatibility verdict is read-only.
   - **Instruction preview** — `instruction.summary` / `instruction.chain` (budget, file chain, effective/dedup/omitted/truncated status), `instruction.preview` (files-side rendered text plus metadata, not an exact host injection), `instruction.session` / `instruction.compare` (exact blocks recorded in a session and the comparison; the session list must be loaded first), and `instruction.trend` (expanded on demand).
-  - **Sessions** — `sessions.list` with search, archived-only toggle and refresh; `sessions.detail` with stats, tool usage, files, web activity and lineage; confirmed `sessions.archive` / `sessions.unarchive`. A host refusal (for example for a running session) is shown honestly. Deletion is not offered.
+  - **Session analysis** — a read-only analysis view (archive/delete live in the host sidebar and Settings → Session manager via message-ops, avoiding a duplicate management surface): `sessions.list` search by title/ID, archived-only toggle, pagination and refresh; `sessions.detail` with deep stats, tool ranking, files, web activity and lineage. Neither deletion nor archive write buttons are offered.
   - **Workspace** — observed workspace roots and ignore rules (`workspace.pack.info`), a dry-run `workspace.pack.scan` with skip counters, saving ignore rules (`workspace.pack.setIgnore`), a confirmed background `workspace.pack.start`, progress polling plus cancel/clear confirmations, and a ZIP download from `GET /__agent-control-center/pack?token=…`. Limits: 5,000 files, 256 MiB total, 32 MiB per file, depth 24; one job at a time; reads go through the host `fs` service and the archive lives only in plugin storage.
   - **Remote access** — local status only at first (`remote.status`), save/clear Cloudflare API token (a password field that never echoes the stored token; clearing is confirmed), on-click `remote.zones` / `remote.tunnels`, and `remote.preview` → confirm → `remote.apply` for Cloudflare Tunnel/DNS changes. The plugin starts no local process: it returns the connector token and ready commands for `cloudflared`/Docker/systemd. `remote.apply` is a host-write method and is refused by the read-only compatibility gate; `remote.connector` and `remote.verify` remain available to read the connector command and probe the public hostname.
 - **Diagnostics** — a plain conclusion (`All good` or `N items need attention`), only failing/warning checks expanded first, *All checks* folded and grouped with passing counts (`x/y`), and an **Open AGENTS.md** jump on the instruction group. Impact and suggested action appear as two weak-label columns; copy buttons announce via `aria-live`. Export previews over 60,000 characters show a clipping note while copy and download still contain the full report. *Technical details* loads `health.summary` lazily on first open with aggregate rows and sub-view pills — **Overview / Plugins / Settings / Sections / Drift / Compatibility / Origins** — each fetching its own method (`health.plugins`, `health.settings`, `health.sections`, `health.drift`, `health.compat`, `health.origins`) on selection, cached for that open and retryable independently. Drift displays *Not checked* when `checked=false` and offers an optional bundle deep-check button that sends `includeBundles:true` only when clicked; Origins offers an optional read-only probe button that sends `probe` only when clicked. Recent origin verdicts map the real `admitted` / `host-rejected` codes (legacy codes still render a label), and notes explain that `config.allowedOrigins` is kept only for old-config compatibility and no longer participates in source trust. “Generate AI follow-up”, report export (Markdown/JSON) and safe plugin-storage fixes remain available.
@@ -32,15 +32,16 @@ Built only on official host services. It never fabricates a number, never spawns
 - One row with date navigation, the collection switch (a lightweight pill that keeps `role=switch` and its visible label), the last update time and **Refresh**; Refresh reloads both usage and quotas.
 - A single headline card in a four-metric grid: **spend**, total tokens, calls and cache-hit rate, with a peak/off-peak badge, a four-cell bucket row (input, cache read, cache write, output), the update time and a one-line price/peak footnote. An incomplete spend (some models unpriced) carries a visible `+N unpriced` badge, and a missing or multi-currency amount shows `—` instead of guessing USD.
 - Subscription quotas appear as a compact card only when a quota source is available; its header shows the source count and a **Refresh quota** button, and each source uses a two-line layout (provider/plan/status plus a compact window summary). Full window names, progress bars, detection details and OpenDesign sign-in fold under *Quota details*.
+- Model/Provider tables also show the blended rate per million tokens (`$/M`), cost change versus the previous window (`delta.cost`) and an outlier badge when a model costs far above the peer median (`usageOutlierFactor`) to catch wrong price units.
 - Three collapsed sections in one container, each loaded on first open: *Trend and models* (a single-focus daily chart with `role=img` and a summary `aria-label`; a **Model / Provider** toggle where the Provider table lazily calls `usage.byProvider({days:30})` on first switch, has its own retry and follows refresh), *Usage records* (time, model/route, per-bucket breakdown, tokens and cost, with a 50/200 row toggle that keeps the chosen size), and *Advanced* (log-size limit, button-triggered ledger self-check via `usage.diagnose`, lazy quota-source catalog via `quota.catalog`, scope/price/consistency/replay details, and ledger rebuild with incremental `window` or full `full` modes — both require confirmation before `usage.recompute`, success refreshes the overview/self-check/limits, and failures are shown as-is).
 - *Trend and models* adds a **Usage calendar** (`usage.calendar`): a 4/13/26/52-week heatmap with a Tokens / Cost switch, a selected-day readout and a keyboard-friendly range slider, plus summary stats for peak day, active days, current/longest streak and unpriced days.
-- *Advanced* adds a **Pricing and peak** panel (`usage.prices`): price source, resolved rates, peak/holiday settings and recently unpriced models; fill an unpriced model with one click and add/edit/delete plugin-owned price overrides (`usage.prices.set`, stored in plugin state, subject to the read-only gate, confirmed and persisted, then costs are recalculated). Resolution order: `usagePrices` config > plugin overrides > local LiteLLM table > dated built-in DeepSeek rates.
+- *Advanced* adds a **Pricing and peak** panel (`usage.prices`): price source, resolved rates, peak/holiday settings and recently unpriced models; fill an unpriced model with one click and add/edit/delete plugin-owned price overrides (`usage.prices.set`, stored in plugin state, subject to the read-only gate, confirmed and persisted, then costs are recalculated). Resolution order: `usagePrices` config > plugin overrides > local LiteLLM table > dated built-in DeepSeek rates; one override per provider+model, saved transactionally with immediate cost recalculation (no session-log replay), and mixed-currency days list per-currency amounts without summing.
 - A chip at the bottom-left of the sidebar shows today's tokens and estimated spend, with peak state and price source in its tooltip.
 
 ### Settings → Models
 
 - A compact **Temperature** strip at the bottom of the official Models page: one switch, quick levels (`0.00`–`1.00`), a custom 0–2 value in 0.05 steps, a visible warning line, and Save. When on, every `agent/request` carries that `temperature`; when off, only a value this plugin applied is removed so the provider default returns. State lives in the plugin's own `state.json`.
-- An optional **time-context zone override** (`timeContextTimeZone`): rewrites the host `@deepseek-ai/dsh-time-context` reminder's timestamp zone and browser-zone policy line to one fixed IANA zone while keeping the real instant and elapsed duration.
+- **Time-context time zone override** (Models page **Model time zone** strip + `timezone.get`/`timezone.set`): rewrites the timestamp zone/offset and browser-zone policy line in the host `@deepseek-ai/dsh-time-context` reminder to one fixed IANA zone while keeping the real instant and elapsed duration. Toggle, pick or type any valid IANA zone (with autocomplete and live clock preview), or reset to `timeContextTimeZone` from `cordis.patch.yml`; saved in plugin `state.json` and effective on the **next model turn without restart**. Defaults to `timeContextTimeZone` (e.g. `America/Los_Angeles`).
 
 ### Which DSH versions it runs on
 
@@ -58,11 +59,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.39.1
+dsh plugin --profile web add dsh-agent-control-center@0.39.2
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.39.1.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.39.1.tgz
+npm pack                       # → dsh-agent-control-center-0.39.2.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.39.2.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -74,7 +75,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.39.1","modules":[ … 14 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.39.2","modules":[ … 15 entries … ], …}}
 ```
 
 ### Upgrade
@@ -114,10 +115,14 @@ dsh plugin --profile web why dsh-agent-control-center
 
 | | |
 |---|---|
-| ![Overview](docs/assets/overview.png) | ![Usage](docs/assets/usage.png) |
-| **Overview** — attention, today's usage, environment strip and folded technical details. | **Usage** — one headline card with cost, four buckets and the collection switch. |
+| ![Overview](docs/assets/overview.png) | ![More](docs/assets/more.png) |
+| **Overview** — four-entry row, attention, today's usage, 15-module readiness strip and folded technical details. | **More** — Tools, Runtime, Instructions, Session analysis, Workspace and Remote panels on demand. |
 | ![AGENTS.md](docs/assets/agents.png) | ![Diagnostics](docs/assets/diagnostics.png) |
-| **AGENTS.md** — editor-first with template and backup modals. | **Diagnostics** — conclusion and failing checks first; everything else folded. |
+| **AGENTS.md** — editor-first with template/preview-apply and backup modals. | **Diagnostics** — conclusion and attention items first; all checks and health details fold lazily. |
+| ![Usage](docs/assets/usage.png) | ![Usage calendar](docs/assets/usage-calendar.png) |
+| **Usage** — spend, buckets, cache hit and subscription quotas. | **Usage calendar** — 4/13/26/52-week heatmap, streaks, $/M average and period deltas. |
+| ![Temperature and model time zone](docs/assets/temperature-timezone.png) | |
+| **Models page temperature and model time zone** — sampling temperature switch and time-context zone override (effective next turn, resettable to `timeContextTimeZone`). | |
 
 ---
 
@@ -146,13 +151,13 @@ Everything lives in the profile's `cordis.patch.yml` entry; a typo fails at load
 | `storageDir` | `$DSH_HOME/dsh-agent-control-center` | Where the ledger, state, backups, templates and snapshots live |
 | `usagePrices` | `[]` | Hand-written rates: `{provider?, model, currency?, input, output, cacheRead?, cacheWrite?, offPeak?, offPeakRatio?}` per 1M tokens |
 | `usagePriceTablePath` | `''` | Local LiteLLM `model_prices_and_context_window.json` |
-| `timeContextTimeZone` | `''` | IANA zone for the host time-context reminder (timestamp label/offset and browser-zone line); empty leaves the host message untouched |
+| `timeContextTimeZone` | `''` | Default IANA zone for the time-context override; editable live in the Models page time-zone card (state override stored in `state.json`) |
+| `STATE settings.timezone` / `timezoneEnabled` | unset (follows `timeContextTimeZone`) | Switch and IANA zone saved by the Models page time-zone card, effective on the next model request |
 | `usageRetentionDays` | `180` | Ledger retention window |
 | `usageOffPeakRatio` | `0.5` | Off-peak fraction, applied only to prices that declare it |
 | `quotaProviders` | `[]` | Explicit quota sources; empty means no explicit source |
 | `quotaAutoDetect` | `true` | Adopt providers this profile actually routes |
 | `STATE pricing.overrides` | `[]` | Plugin-owned price overrides edited in Usage → Advanced (`usage.prices.set`); resolved after config, before table/built-in |
-| `STATE settings.endpoints` | `{}` | Port overrides edited in the Usage page (`opendesignPortal`) |
 
 Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).
 
@@ -161,7 +166,7 @@ Full list and semantics: [docs/19-FEATURE-MAP.md](docs/19-FEATURE-MAP.md).
 ## Security and privacy posture
 
 - **No fabricated data.** A host service that is missing yields `PARTIAL` or an explicit reason; an unmeasured value is never shown as `0`.
-- **Writes stay scoped and explicit.** Plugin state lives in its own storage directory. The only host-side or external writes are actions you confirm: saving/restoring instruction files (host `fs` with backup and version guard), archiving/unarchiving sessions through host workspace primitives, applying a template to an existing instruction file, user-template create/update/delete/import (plugin template directory only), writing an import snapshot (plugin-owned `meta/imports/` only), and Cloudflare tunnel/DNS changes in Remote access. While the compatibility verdict is read-only, all host-write methods (`agents.save/restore`, `sessions.archive/unarchive`, `templates.apply/create/update/delete/import`, `meta.importApply`, `diagnostics.fix`, `remote.apply`, `quota.opendesign.start/poll/signOut`) return `forbidden`; read-only inspection and previews remain available.
+- **Writes stay scoped and explicit.** Plugin state lives in its own storage directory. The only host-side or external writes are actions you confirm: saving/restoring instruction files (host `fs` with backup and version guard), applying a template to an existing instruction file, user-template create/update/delete/import (plugin template directory only), writing an import snapshot (plugin-owned `meta/imports/` only), time-zone override on the Models page (`timezone.set`, plugin `state.json` only), price overrides (`usage.prices.set`, plugin `state.json` only), and Cloudflare tunnel/DNS changes in Remote access. While the compatibility verdict is read-only, all host-write methods (`agents.save`/`agents.restore`, `sessions.archive`/`sessions.unarchive`, `templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`, `meta.importApply`, `diagnostics.fix`, `remote.apply`, `usage.prices.set`, `timezone.set`, `quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`) return `forbidden`; read-only inspection and previews remain available.
 - **No credential handling beyond the host.** Quota keys resolve through `credentials`; the OpenDesign sign-in stores its control key there too. The Cloudflare API token is stored in plugin state or read from `CLOUDFLARE_API_TOKEN`, never echoed in responses or audit records; a connector token is shown once so you can start the connector yourself.
 - **No source-trust fence of its own.** The host's `connection` admits every route first; the plugin only forwards and records that verdict. `config.allowedOrigins` is still accepted for old configurations and shown in Diagnostics, but it no longer participates in source-trust decisions — use the host's `--trusted-host` / `publicUrl` / BrowserAuth.
 - **No subprocesses and no tool execution.** Workspace packaging reads through the host `fs` service and writes the archive only to plugin storage; tools are listed and analyzed, never executed. Sessions offer archive/unarchive only, never deletion. Remote access starts no local process and only returns connector instructions.

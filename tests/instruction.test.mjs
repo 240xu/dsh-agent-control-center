@@ -361,3 +361,22 @@ test('instruction: an unavailable preview records nothing and the trend stays re
   assert.equal(trend.recordedDays, 0)
   assert.equal(trend.deltaBytes, 0)
 })
+
+test('instruction.preview: concurrent requests share one agents.render call (no self-inflicted 4s timeouts)', async (t) => {
+  const home = await makeTempHome(t)
+  let renderCalls = 0
+  const { mod } = build({
+    home,
+    siblings: {
+      'agents.render': async () => {
+        renderCalls += 1
+        await new Promise((resolve) => setTimeout(resolve, 450))
+        return renderValue()
+      },
+    },
+  })
+  await mod.init()
+  const results = await Promise.all(Array.from({ length: 6 }, () => mod.methods['instruction.preview']({})))
+  assert.equal(renderCalls, 1, 'six concurrent previews must share a single in-flight agents.render')
+  for (const item of results) assert.equal(item.available, true, `preview must succeed: ${JSON.stringify(item.reason ?? null)}`)
+})
