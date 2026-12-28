@@ -2,12 +2,12 @@
 
 > Read by the DSH plugin manager through `locale/en.json` → `meta.detail`.
 
-## What it is (0.41.0 streamlined edition)
+## What it is (0.41.1 streamlined edition)
 
 `dsh-agent-control-center` is a calm, local-first DSH plugin: **3 console entries + 1 dedicated Usage analytics view** for managing `AGENTS.md` files and templates, everyday plugin preferences (temperature, model time zone, usage, pricing/peak, quotas and backups), a read-only tool inventory, real token spend and subscription quotas, and health diagnostics.
 
 - **Official DSH services only**: no third-party plugin dependencies, no child processes, no tool execution for probing, no edits to `cordis.patch.yml` and no writes to session logs.
-- **No external infrastructure writes**: since 0.41.0 it does **not** create Cloudflare tunnels/DNS records and does **not** store Cloudflare tokens. Source trust belongs to the host (`--trusted-host` / `publicUrl` / BrowserAuth).
+- **No external infrastructure writes**: since 0.41.1 it does **not** create Cloudflare tunnels/DNS records and does **not** store Cloudflare tokens. Source trust belongs to the host (`--trusted-host` / `publicUrl` / BrowserAuth).
 - **No fabricated numbers**: missing values show `—` or an explicit reason, never `0`; mixed currencies are never summed into a guessed total.
 - **Hot preferences**: **16** config fields can be edited in *Settings & About*, stored in `settings.configOverrides` inside plugin-owned `state.json`, taking effect on the next read without touching YAML.
 
@@ -17,7 +17,7 @@
 
 | Entry | What it does |
 |---|---|
-| **Settings & About** (opens on *Model & time zone*) | Compact identity card at the top (version, `11/11 modules ready`, read-only/writable badge, today's tokens/spend) + horizontal category tabs:<br>• **Model & time zone**: sampling temperature (*Save temperature*) and model time-context IANA zone override (*Save time zone*, next-turn effect, resets to `timeContextTimeZone`).<br>• **Usage**: live collection switch (instant), per-session log limit in **MiB**, retention days; replay/scan knobs fold under *Advanced replay parameters*.<br>• **Pricing & peak**: built-in DeepSeek rates switch (with a warning when off) and off-peak ratio; *Advanced* holds outlier factor, `Asia/Shanghai` holidays and peak windows (UTC input with Beijing time preview); *Manage overrides…* modal adds/edits/deletes price overrides.<br>• **Quotas**: auto-detect and local-login switches; *Advanced* holds cache seconds, `quotaProxy` and custom `quotaProviders` JSON (`apiKey` displays `[redacted]`).<br>• **Advanced & backups**: max backups per file.<br>• **Tools**: search, source filter and tool description/Schema/visibility details (read-only).<br>• **Environment**: install/cwd/storage paths and the 11-module status table.<br><br>All `prefs` settings in a category share **one sticky bottom save bar** that submits a single atomic `prefs.set({ entries, reset })`. Row-level reset is staged, invalid inputs show inline range errors without clearing drafts, and switching tabs with unsaved edits asks for confirmation. |
+| **Settings & About** (opens on *Model & time zone*) | Compact identity card (version, `11/11 modules ready`, read/write badge, today tokens/cost) plus 5 horizontal category tabs: *Model & time zone* (temperature + time-context zone), *Usage* (collection switch, retention and log limit in MiB), *Advanced & backups* (max backups per file), *Tools* (inventory search and Schema details) and *Environment* (paths and module states). One save bar per category writes all edits and staged resets in a single `prefs.set` call; switching categories with unsaved drafts asks for confirmation. Quota source settings and price overrides live on the Usage dashboard. |
 | **AGENTS.md** | Chain discovery and editor, all 11 validation rules reported in full, pre-save backup + optimistic-lock conflict diff + backup restore, toolbar **View effective instructions** (calls `agents.render` directly, read-only), *Range and budget* chain/budget meter, and a *Use / Manage* templates modal (built-in + user templates, variable forms, `templates.preview` → `templates.apply` write preview, user template CRUD and template JSON import/export via `templates.import` / `templates.export`). |
 | **Diagnostics** | Issue-first cards with severity left borders, *All checks* folded with passing counts and no boilerplate noise on passing checks, safe fixes for plugin-owned storage only, **Export report** (Markdown / JSON, redacted), and on-demand lazy-loaded *Technical details* (plugins / settings / sections / drift / compatibility / local origins view). |
 
@@ -30,7 +30,7 @@
   - **Usage records**: per-call rows (50/200 toggle).
   - **Data maintenance**: ledger self-check (`usage.diagnose`) and confirmed `window`/`full` rebuild (`usage.recompute`) plus accounting scope facts. Log-limit and price settings now live in *Settings & About*.
 
-## What was retired in 0.41.0 (for existing users)
+## What was retired in 0.41.1 (for existing users)
 
 Backend modules drop from 16 to **11** and RPC methods from 105 to **56**:
 
@@ -46,7 +46,7 @@ Backend modules drop from 16 to **11** and RPC methods from 105 to **56**:
 
 - Plugin data lives in `$DSH_HOME/dsh-agent-control-center/` (configurable via `storageDir`): `state.json`, `usage-ledger.json`, `backups/`, `templates/` and `audit.jsonl`. Audits record only operation, target and outcome — never file bodies or credential values.
 - Usage accounting makes **no** network requests. Quota checks contact only explicit `quotaProviders` or auto-detected routes (set `quotaAutoDetect: false` and leave `quotaProviders: []` for complete offline mode). The plugin never issues model calls.
-- Price precedence: `usagePrices` (YAML) > plugin price overrides (*Pricing & peak → Manage overrides…*) > local LiteLLM table (YAML `usagePriceTablePath`, capped at 20 MiB) > built-in dated DeepSeek rates.
+- Price precedence: `usagePrices` (YAML) > plugin price overrides (Usage footnote *Price overrides & add price* or a model row's *Add price* button) > local LiteLLM table (YAML `usagePriceTablePath`, capped at 20 MiB) > built-in DeepSeek rates. Peak windows, holidays and off-peak ratio are configured in `cordis.patch.yml`, not UI forms.
 - Templates apply only to existing instruction files through the backup + optimistic-lock save pipeline; built-in templates are read-only.
 - When compatibility is `readOnly`, the 16 `HOST_WRITE_METHODS` (`agents.save`/`agents.restore`, `templates.apply`/`create`/`update`/`delete`/`import`, `diagnostics.fix`, `usage.prices.set`, `timezone.set`, `temperature.set`, `usage.setEnabled`, `prefs.set`, `quota.opendesign.start`/`poll`/`signOut`) return 403 `forbidden`; read-only pages still work.
 - Host range: `dsh >=0.2.1-rc.1 <0.3.0`.

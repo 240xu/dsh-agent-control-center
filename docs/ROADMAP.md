@@ -1,6 +1,6 @@
 # DSH Agent Control Center · 产品路线图（0.1.0 → v0.5）
 
-> **0.41.0 精简落地说明（现行路线已转向）**：0.41.0 已完成一轮「去除低价值功能」的收敛精简——后端收敛为 11 个模块、56 个 RPC、16 项 `HOST_WRITE_METHODS`；正式退役了工作区打包（`workspace`）、Cloudflare 隧道/Token 托管（`remote`）、运行时名册与伪导入导出（`meta`）、会话分析面板（`sessions`）与独立指令预览模块（`instruction`），移除了「忽略检查项」「生成 AI 追问」与来源回环自探测；「设置与关于」整合偏好设置并默认进入「模型与时区」。本文其余部分记录 0.1.0 → v0.5 时期的历史调研与候选方向，已不再作为当前执行路线图，现行功能以 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+> **0.41.1 精简落地说明（现行路线已转向）**：0.41.1 已完成一轮「去除低价值功能」的收敛精简——后端收敛为 11 个模块、56 个 RPC、16 项 `HOST_WRITE_METHODS`；正式退役了工作区打包（`workspace`）、Cloudflare 隧道/Token 托管（`remote`）、运行时名册与伪导入导出（`meta`）、会话分析面板（`sessions`）与独立指令预览模块（`instruction`），移除了「忽略检查项」「生成 AI 追问」与来源回环自探测；「设置与关于」整合偏好设置并默认进入「模型与时区」。本文其余部分记录 0.1.0 → v0.5 时期的历史调研与候选方向，已不再作为当前执行路线图，现行功能以 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
 
 > 范围：**只读分析，不含实现**。除本文件外未修改任何代码、未重启实例。
 > 输入：当前工作树（`docs/`、`lib/modules/*`、`src/client/*`）；真实界面审计 `/tmp/ux/AUDIT.md`（173 张截图 + `getComputedStyle` 实测）；`docs/05-ACCEPTANCE-EVIDENCE.md`；`docs/06-UX-OPTIMIZATION.md`；`/tmp/ux/PAGES.md`；宿主源码 `/opt/dsh-0222/node_modules/@deepseek-ai/**`；只读实例 `http://127.0.0.1:38080`。

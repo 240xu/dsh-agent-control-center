@@ -3,7 +3,7 @@
 > 本文描述**当前代码**的结构与不变量，事实来源是 `index.js`、`lib/**`、`src/client/**`、`package.json`、`cordis.patch.yml`。
 > 行为规格与宿主能力依据见 [01-CONTRACT.md](01-CONTRACT.md)、[05-ACCEPTANCE-EVIDENCE.md](05-ACCEPTANCE-EVIDENCE.md)；
 > 面向用户的操作步骤见 [07-GUIDE.md](07-GUIDE.md)。
-> 验收基线：DSH `0.2.2-rc.5` / `0.2.3-alpha.3`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile；当前版本 `0.41.0`。
+> 验收基线：DSH `0.2.2-rc.5` / `0.2.3-alpha.3`，Node `v24.22.2`，`profile=web` 与隔离的 `accverify` profile；当前版本 `0.41.1`。
 
 ---
 
@@ -43,7 +43,7 @@ DSH Web GUI (browser)
 
 ### 2.1 入口 `index.js`
 
-- 导出：`name`、`VERSION`（`0.41.0`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
+- 导出：`name`、`VERSION`（`0.41.1`，与 `package.json` 同步）、`HTTP_PREFIX`（`/__agent-control-center`）、`inject = []`、`apply(ctx, rawConfig)`。
 - `inject = []` 是硬约束：**任何宿主服务缺失都不阻止插件激活**，只让对应模块降级为 PARTIAL/BLOCKED。
 - 启动序列（`apply`）：
   1. `normalizeConfig(rawConfig)`：未知字段/类型错误/越界 → **加载期直接抛错**（fail loud，不做静默兜底）；
@@ -63,7 +63,7 @@ DSH Web GUI (browser)
 | G 模板 | `lib/modules/g-templates.js` | `templates` | AGENTS.md 模板弹窗 | `templates.*` 9 个（`list`/`get`/`preview`/`apply`/`create`/`update`/`delete`/`import`/`export`） |
 | H 概览聚合 | `lib/modules/h-overview.js` | `overview` | 设置与关于名片与「环境与模块」 | `overview.summary`（1，轻量并行聚合） |
 | L 健康 | `lib/modules/l-health.js` | `health` | 诊断「技术详情」 | `health.compat`/`drift`/`origins`/`plugins`/`sections`/`settings`/`summary`（7） |
-| M 额度 | `lib/modules/m-quota.js` | `quota` | 使用统计额度卡 / 订阅额度设置与目录 | `quota.catalog`/`list`/`opendesign.poll`/`signOut`/`start`/`status`（6） |
+| M 额度 | `lib/modules/m-quota.js` | `quota` | 使用统计额度卡与「额度来源与设置」折叠 | `quota.catalog`/`list`/`opendesign.poll`/`signOut`/`start`/`status`（6） |
 | O 温度 | `lib/modules/o-temperature.js` | `temperature` | 设置与关于 → 模型与时区 | `temperature.get`/`set`（2） |
 | P 时区 | `lib/modules/p-timezone.js` | `timezone` | 设置与关于 → 模型与时区 | `timezone.get`/`set`（2） |
 | Q 设置 | `lib/modules/q-prefs.js` | `prefs` | 设置与关于偏好草稿表单 | `prefs.get`/`set`（2） |
@@ -331,11 +331,11 @@ node scripts/verify.mjs            # 契约门禁：必需文件、模块完整�
 
 ## 10. 版本、迁移与兼容
 
-- 插件版本 `0.41.0`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
+- 插件版本 `0.41.1`；宿主兼容 `>=0.2.1-rc.1 <0.3.0`（`engines.dsh` 与 `dsh.compatibility.dsh` 同值），
   在 `0.2.2-rc.5` 上开发与验收；Node `>=22.19`；支持 `web` 与 `desktop` profile（同一 Web 客户端）。
 - 版本窗口、能力依赖矩阵与升级检查清单见 [08-COMPATIBILITY.md](08-COMPATIBILITY.md)（兼容层模块 `lib/core/compat.js`，接线状态以当前 `index.js` 为准）。
 - DSH 公共 API 处于 pre-stable：插件通过能力表探测与模块降级保证「宿主缺服务时不炸整个插件」，
   但升级到兼容区间外仍可能改变接线；升级后先看 `/health` 的 `capabilities`/`modules` 与诊断页。
 - 存储文档都带 `version`：低版本按迁移函数升级；**高于插件支持的版本 → 只读 + 明确报错**，绝不覆盖。
   `client.js` 头部注释带包名与版本，便于确认 GUI 实际加载的是哪一份产物。
-- 卸载残留只有自有存储目录；升级 0.41.0 时 `store.js` 自动清理旧 `state.remote` Token、`settings.workspacePack`、`ignoredIssues`、`trend`/`meta` 残留并把 `settings.limits.maxLogBytes` 迁移到 `configOverrides.usageMaxLogBytes`，无需手工迁移。
+- 卸载残留只有自有存储目录；升级 0.41.1 时 `store.js` 自动清理旧 `state.remote` Token、`settings.workspacePack`、`ignoredIssues`、`trend`/`meta` 残留并把 `settings.limits.maxLogBytes` 迁移到 `configOverrides.usageMaxLogBytes`，无需手工迁移。

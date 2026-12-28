@@ -1,13 +1,13 @@
-# 功能全景（v0.41.0）
+# 功能全景（v0.41.1）
 
 > 当前状态：**11 个后端模块、56 个 RPC 方法**；客户端 **4 个活动页面**（`src/client/pages/` 下 `about` / `agents` / `diagnostics` / `usage`）+ **1 个共享页面组件** `src/client/components/tools-panel.js`（工具清单）。
 > 控制台 3 个一级入口（**设置与关于**、AGENTS.md、诊断）+ 设置左侧一级入口 **使用统计**（纯看板）+ 侧栏底部今日用量 chip。
-> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,238 个键**（zh/en 完全对齐）；`client.js` 约 **685 KB**（683,329 字节，较 0.40.0 的 983,177 字节下降约 30.3%）。
+> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,213 个键**（zh/en 完全对齐）；`client.js` 约 **675 KB**。
 > 复核方式：`node scripts/build-client.mjs && node scripts/verify.mjs` + `node --test tests/*.test.mjs` + `/__agent-control-center/health`。
 
 ---
 
-## 一、界面（0.41.0）
+## 一、界面（0.41.1）
 
 ### 设置 → Agent 控制台（`agent-control-center`，order 200）
 
@@ -15,7 +15,7 @@
 
 | 入口 | 能力与交互 | 数据来源 / RPC |
 |---|---|---|
-| **设置与关于** | 顶部紧凑身份名片：名称、`v0.41.0`、模块就绪 `N/11`（异常数提示）、只读/可写徽标、DSH/Profile/Node 一行信息、今日 tokens 与估算花费（来自 `usage.today`），右侧「刷新 / AGENTS.md / 诊断」按钮（刷新只重拉 `overview.summary`，不动草稿）。下方横向分类标签（`.acc-subtabs`）共 **7 个**，默认 **`model`（模型与时区）**：<br>1. **模型与时区**（`model`，默认）：温度卡片（按钮「保存温度」`temp.save`）与时区卡片（按钮「保存时区」`tz.save`），组件由 `app.js` 的 `ACC.settingsCards` 提供。<br>2. **用量采集**（`usage`）：采集总开关（`usage.setEnabled` 即时生效）+ 日志上限（MiB 输入）、台账保留天数（7–730）进统一草稿；「高级回放参数」折叠放回放窗口天数、单次回放会话数、用量记录扫描会话数。<br>3. **价格与峰谷**（`pricing`）：内置 DeepSeek 官方价开关（关闭显示常驻警告）与谷时比例进一级表单；「高级」折叠放异常价倍数（2–20）、节假日（`Asia/Shanghai` 日期）、峰谷窗口（UTC 输入 + 北京时间对照预览）；底部「我的价格覆盖」卡片提供「管理价格覆盖…」弹窗（复用 `PricingPanel`，`usage.prices` / `usage.prices.set` 即时生效）。<br>4. **订阅额度**（`quota`）：自动发现与本机登录探测开关进一级表单；「高级」折叠放额度缓存秒数、`quotaProxy` 与 `quotaProviders` JSON（`apiKey` 显示 `[redacted]`、原样提交保留原值）；底部折叠懒加载 `quota.catalog` 目录。<br>5. **高级与备份**（`system`）：最大备份份数 `maxBackups`（1–200）统一草稿保存。<br>6. **工具清单**（`tools`）：挂载 `ACC.toolsPanel.ToolsPanel`（`src/client/components/tools-panel.js`），搜索、来源筛选、工具列表与描述/Schema/可见性详情，只读不执行工具。<br>7. **环境与模块**（`env`）：放最后且去重，只展示安装目录、工作目录、数据目录、能力与计数摘要以及 11 模块状态表。<br><br>**统一 `PrefsForm` 草稿机制**：增量 `edits` + 暂存 `pendingReset`（行级恢复默认不立即发请求）+ 行内精确范围/格式校验错误（不合法不发请求、不清草稿）+ 每分类底部唯一吸底 `.acc-pref-savebar`（放弃修改 / 保存）一次原子 `prefs.set({ entries, reset })`；切分类有未保存草稿时弹 `C.Modal` 确认。 | `overview.summary`（轻量并行聚合）、`prefs.get` / `prefs.set`、`usage.setEnabled`、`temperature.get/set`、`timezone.get/set`、`usage.prices` / `usage.prices.set`、`quota.catalog`、`tools.list` / `tools.detail` |
+| **设置与关于** | 顶部紧凑身份名片 + 5 个横向分类标签：`model` 模型与时区（默认）、`usage` 用量采集、`system` 高级与备份、`tools` 工具清单（直接渲染 `ToolsPanel`）、`env` 环境与模块。价格与峰谷、订阅额度已从设置中心移除。prefs 分类复用统一 `PrefsForm`（增量 `edits` + `pendingReset` 暂存重置，一次 `prefs.set({ entries, reset })` 原子提交；切分类脏草稿弹确认 Modal）；`PrefsForm` 通过 `ACC.prefsForm` 共享给使用统计的额度设置复用。 |
 | **AGENTS.md** | 工具栏：文件选择下拉、**保存**、**模板**、**备份**、**查看生效指令**（从折叠内提升到工具栏）、未保存状态。11 条核心内容校验完整报告（**已删除忽略检查项按钮与 `agents.ignored`**）。保存走确认 + 写前备份 + 乐观锁 + 回读校验 + 冲突/截断 diff 提示。生效预览直接调用 `agents.render({cwd})` 在弹窗展示只读文本，不写文件、不写趋势采样。「范围与预算」折叠只保留工作目录/项目根/预算链/文件状态 Badge 与预算条（不再内嵌会话精确对比卡或体积趋势表）。「模板」弹窗：使用（变量、预览写入 diff → 确认 → 应用）与管理（用户模板增删改/导入/导出 JSON，只写插件模板目录）。 | `agents.files/read/save/validate/backups/diff/restore/render`；`templates.list/get/preview/apply/create/update/delete/import/export` |
 | **诊断** | 结论行 + 「重新检查」与「导出报告」（**已删除「生成 AI 追问」按钮与 PromptPanel**）。问题卡按 error/warn 带左侧严重度色条，`ImpactActionGrid` 使用 `max-content` 紧凑标签列；指令链问题可「打开 AGENTS.md」。全部检查分组显示 `x/y`，通过项不显示样板影响/建议。导出 Markdown / JSON（`diagnostics.export`），预览超 60,000 字符标注截断而复制/下载为全文。「技术详情」折叠首次展开懒加载 `health.summary`，子视图 `.acc-subtabs` 按需加载各健康方法；漂移支持可选 `includeBundles:true`；来源视图只读展示监听地址、对外地址与最近请求判定，**无自探测按钮**。 | `diagnostics.run` / `diagnostics.fix` / `diagnostics.export`；`health.summary` / `health.plugins` / `health.settings` / `health.sections` / `health.drift` / `health.compat` / `health.origins` |
 
@@ -25,7 +25,7 @@
 |---|---|---|
 | 控制行 | 日期切换、采集开关（`role=switch`）、更新时间、刷新（同刷用量与额度） | `usage.setEnabled`、`usage.overview`、`quota.list` |
 | 主卡 | **4 列指标网格** `.acc-metric-grid`（花费、总 tokens、调用、缓存命中率）+ **4 列桶网格** `.acc-bucket-grid`（输入、缓存读、缓存写、输出），根容器 `.acc-usage-page` 设 `container-type: inline-size`，窄容器回退 2×2；峰谷 Badge、`+N 未定价`、多币种不合并（显示 `—`） | `usage.overview` |
-| 订阅额度 | 仅在有可用来源时出现；来源数 + 「刷新额度」、两行来源摘要；完整窗口进度条与 OpenDesign 登录收进「额度详情」 | `quota.list`、`quota.opendesign.status` / `start` / `poll` / `signOut` |
+| 订阅额度 | 收起态每窗口迷你进度条与百分比；「额度详情」完整进度条、余额与 OpenDesign 登录；「额度来源与设置」折叠内嵌 `PrefsForm`（`quotaAutoDetect`/`quotaDetectLocalLogins`/高级缓存/代理/`quotaProviders`）并懒加载 `prefs.get`，保存后自动刷新 `quota.list`；附 `QuotaCatalog` 折叠目录 | `quota.list`、`quota.catalog`、`prefs.get`/`prefs.set`、`quota.opendesign.*` |
 | 趋势与模型 | 默认收起懒加载：**用量日历**（`usage.calendar` 4/13/26/52 周热力图、Tokens/成本切换、紧凑滑块 `.acc-heatmap-range` 与 `data-heatmap-readout` 同行、峰值/连续统计）；模型 / Provider 切换；**3 列模型表**（模型名 + Provider + `$/M` 均价副行 ／ tokens + 调用次数副行 ／ 成本 + 环比 + 异常价徽标） | `usage.byModel`、`usage.byProvider`、`usage.calendar` |
 | 用量记录 | 默认收起懒加载；时间、模型/路由、分桶明细、tokens、费用；50/200 切换 | `usage.records` |
 | 数据维护 | 原「高级」改名（`usage.advancedTitle` = 「数据维护」）：台账自检（按钮触发 `usage.diagnose`）、统计范围/保留/计价口径/回放/一致性 KeyValues、超大日志跳过提示，以及确认后 `window`/`full` 重算（`usage.recompute`）。**不含日志上限或价格设置表单**（`LimitsEditor` 已删除） | `usage.diagnose`、`usage.recompute` |
@@ -47,7 +47,7 @@
 | `templates` | `lib/modules/g-templates.js` | AGENTS.md 模板弹窗（9） | `templates.apply`、`templates.create`、`templates.delete`、`templates.export`、`templates.get`、`templates.import`、`templates.list`、`templates.preview`、`templates.update` |
 | `overview` | `lib/modules/h-overview.js` | 设置与关于（名片 + 环境与模块）（1） | `overview.summary` |
 | `health` | `lib/modules/l-health.js` | 诊断「技术详情」子视图（7） | `health.compat`、`health.drift`、`health.origins`、`health.plugins`、`health.sections`、`health.settings`、`health.summary` |
-| `quota` | `lib/modules/m-quota.js` | 使用统计额度卡 / 设置与关于订阅额度设置与目录（6） | `quota.catalog`、`quota.list`、`quota.opendesign.poll`、`quota.opendesign.signOut`、`quota.opendesign.start`、`quota.opendesign.status` |
+| `quota` | `lib/modules/m-quota.js` | 使用统计额度卡与额度来源设置（6） | `quota.catalog`、`quota.list`、`quota.opendesign.poll`、`quota.opendesign.signOut`、`quota.opendesign.start`、`quota.opendesign.status` |
 | `temperature` | `lib/modules/o-temperature.js` | 设置与关于 → 模型与时区（2） | `temperature.get`、`temperature.set` |
 | `timezone` | `lib/modules/p-timezone.js` | 设置与关于 → 模型与时区（2） | `timezone.get`、`timezone.set` |
 | `prefs` | `lib/modules/q-prefs.js` | 设置与关于全部 prefs 草稿表单（2） | `prefs.get`、`prefs.set` |
@@ -94,7 +94,7 @@
 
 `enabled`、`storageDir`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageRecordsSessions`、`usageReplayDays`、`usageMaxLogBytes`、`quotaProviders`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`usagePrices`、`usagePriceTablePath`、`usageBuiltinPrices`、`usageOutlierFactor`、`usagePeakWindows`、`usagePeakHolidays`、`usageOffPeakRatio`、`timeContextTimeZone`。
 
-- 写错未知字段名/类型/范围 → 加载时抛错（fail loud），**除了 `REMOVED_FIELDS` 中的 15 个历史退役键**：`autoContinue`、`autoContinueMode`、`autoContinueMaxAttempts`、`autoContinueCooldownMs`、`autoContinueStaleMs`、`autoContinueTurnTimeoutMs`、`autoContinueMaxPerPass`、`autoContinueFirstPassDelayMs`、`autoContinueCopyRetry`、`autoContinueTextFallback`、`autoContinuePrompt`、以及 0.41.0 新增的 **`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy`** —— 这 4 个新退役键在旧 YAML 中出现时只打印警告并忽略，**不会报错**。
+- 写错未知字段名/类型/范围 → 加载时抛错（fail loud），**除了 `REMOVED_FIELDS` 中的 15 个历史退役键**：`autoContinue`、`autoContinueMode`、`autoContinueMaxAttempts`、`autoContinueCooldownMs`、`autoContinueStaleMs`、`autoContinueTurnTimeoutMs`、`autoContinueMaxPerPass`、`autoContinueFirstPassDelayMs`、`autoContinueCopyRetry`、`autoContinueTextFallback`、`autoContinuePrompt`、以及 0.41.1 新增的 **`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy`** —— 这 4 个新退役键在旧 YAML 中出现时只打印警告并忽略，**不会报错**。
 
 ### 4.2 界面可热覆盖字段（`EDITABLE_CONFIG_FIELDS`，16 项）
 
@@ -129,7 +129,7 @@
 
 ---
 
-## 六、性能、缓存与安全强化要点（0.41.0）
+## 六、性能、缓存与安全强化要点（0.41.1）
 
 1. **动态缓存 TTL 即时生效**：`lib/core/cache.js` 的 `entryOf` / `pruneExpired` 按当前生效 `currentTtl()` 判断过期（`ttl<=0` 或存活时间超 TTL 即淘汰），改小或设为 0 立即作用于旧条目。
 2. **`core.config` 非 Proxy 原地更新**：支持 `structuredClone`，`applyConfigOverrides` 内容未变不触发 listener。
@@ -144,7 +144,7 @@
 
 ## 七、测试与门禁
 
-- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,238 键，产物 683,329 字节（远低于 1.5 MiB 上限）。
+- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,213 键，产物 675,000 字节（远低于 1.5 MiB 上限）。
 - `node scripts/verify.mjs`：11 个模块在 `MODULES` 表中逐一登记 Host 文件、客户端页面/组件、i18n 文件与测试文件；`tools` 指向 `src/client/components/tools-panel.js` + `src/client/i18n/tools.js`；`temperature`/`timezone`/`prefs`/`overview` 指向 `pages/about.js` + `i18n/about.js`；`quota` 指向 `pages/usage.js` + `i18n/usage.js`；`templates` 指向 `pages/agents.js` + `i18n/templates.js`；`health` 指向 `pages/diagnostics.js` + `i18n/diagnostics.js`。校验范围覆盖 `components/` 目录的字面 `t('key')` 扫描、zh/en parity、禁用模式与视觉规范（字重 ≤ 500 等）。
 - `TMPDIR=/home/dsh/.tmp-acc-tests node --test tests/*.test.mjs`：行为测试（含 `client.test.mjs` 中 About 多字段+暂存重置单次保存、范围错误不发请求、切分类确认 Modal 等集成用例）。
-- `scripts/interaction-regression.py`：已按 0.41.0 新 UI（About 7 分类、工具栏生效预览、诊断无 AI 追问、使用统计数据维护与 3 列模型表）同步更新（真机回归由发布流程执行）。
+- `scripts/interaction-regression.py`：已按 0.41.1 新 UI（About 7 分类、工具栏生效预览、诊断无 AI 追问、使用统计数据维护与 3 列模型表）同步更新（真机回归由发布流程执行）。

@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-**A calm control room for a [DSH] profile.** `Settings → Agent Control Center` is streamlined into **three entries**: **Settings & About** (opens on *Model & time zone* by default, with a compact identity card and horizontal category tabs: Model & time zone / Usage / Pricing & peak / Quotas / Advanced & backups / Tools / Environment), **AGENTS.md** and **Diagnostics** — plus `Settings → Usage`, a dedicated first-level read-only analytics view.
+**A calm control room for a [DSH] profile.** `Settings → Agent Control Center` is streamlined into **three entries**: **Settings & About** (opens on *Model & time zone* by default, with a compact identity card and five horizontal category tabs: Model & time zone / Usage / Advanced & backups / Tools / Environment), **AGENTS.md** and **Diagnostics** — plus `Settings → Usage`, a dedicated first-level read-only analytics view.
 
 Built only on official host services: it never fabricates a number, never spawns a subprocess and never executes a tool to probe it, and keeps its own state in one directory under `$DSH_HOME`. Usage accounting makes no network requests. Quota checking contacts only providers explicitly configured in `quotaProviders` or sources auto-detected from this profile's active routes while `quotaAutoDetect` is on (the default); set `quotaAutoDetect: false` and leave `quotaProviders` empty to keep quota checking fully offline. Since 0.41.0 the plugin **never modifies Cloudflare tunnels/DNS and never stores Cloudflare tokens** — it stays focused on local administration, read-only checks and plugin-owned storage.
 
@@ -19,8 +19,7 @@ Built only on official host services: it never fabricates a number, never spawns
 - **Settings & About** (default category: **Model & time zone**) — a compact identity card at the top (name, version badge, `11/11 modules ready`, read-only/writable state, DSH/Profile/Node line, today's tokens and estimated spend, plus **Refresh / AGENTS.md / Diagnostics** shortcuts), followed by horizontal category tabs:
   - **Model & time zone** — sampling temperature switch, quick levels and custom value (**Save temperature**, applied on the next model request) and model time-context zone override (**Save time zone**, rewriting the timestamp zone offset and browser-zone policy line in host `@deepseek-ai/dsh-time-context` reminders, applied on the next turn without restart, with one-click reset to `timeContextTimeZone`). Neither strip is duplicated on the official Models page footer.
   - **Usage** — live collection switch (instant via `usage.setEnabled`), per-session log size limit entered in **MiB** (converted to bytes and saved through `prefs.set`) and ledger retention days (7–730). Replay window days, max sessions per replay and records scan session cap fold under *Advanced replay parameters*.
-  - **Pricing & peak** — built-in DeepSeek rate switch (with a persistent warning when turned off, since unmatched models become unpriced) and off-peak ratio (`0.1–1`). The *Advanced* disclosure holds the outlier threshold (`2–20`), holidays (`Asia/Shanghai` dates) and a peak-window editor (select **UTC** times with a live **Beijing** time preview; window edits only affect newly folded events — rebuild historical days from Usage → *Data maintenance*). **Manage overrides…** opens the price-override and unpriced-model modal (`usage.prices.set`, persisted in plugin state and recalculated immediately without replay).
-  - **Quotas** — auto-detect quota sources (`quotaAutoDetect`) and probe local tool logins (`quotaDetectLocalLogins`, off by default). The *Advanced* disclosure holds cache seconds, `quotaProxy` and custom `quotaProviders` JSON (`apiKey` shows `[redacted]` and is preserved when unchanged; prefer `apiKeyEnv`), plus a collapsible read-only *Quota source catalog* (`quota.catalog`).
+  - Peak windows, holidays and off-peak ratio rules are configured in `cordis.patch.yml` rather than UI forms. **Price overrides and unpriced-model top-ups** live right on the Usage dashboard (see below), where you read spend.
   - **Advanced & backups** — max backups per file `maxBackups` (`1–200`).
   - **Tools** — `src/client/components/tools-panel.js`: tool search, source filter, tool list and click-to-view description / Schema / visibility details (`tools.list` / `tools.detail`). Strictly read-only: tools are never executed or probed.
   - **Environment** — placed last and deduplicated from the card: install directory, working directory, storage root, capability/count summary and the 11-module status table (`overview.summary`).
@@ -78,11 +77,11 @@ Use the host's own plugin entry — never hand-edit the profile. `web` and `desk
 
 ```bash
 # from npm (recommended)
-dsh plugin --profile web add dsh-agent-control-center@0.41.0
+dsh plugin --profile web add dsh-agent-control-center@0.41.1
 
 # or from a packed tarball
-npm pack                       # → dsh-agent-control-center-0.41.0.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.41.0.tgz
+npm pack                       # → dsh-agent-control-center-0.41.1.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.41.1.tgz
 
 # or from a local checkout (absolute path)
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -94,7 +93,7 @@ Check the channel without the browser:
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.41.0","modules":[ … 11 entries … ], …}}
+# → {"ok":true,"value":{"version":"0.41.1","modules":[ … 11 entries … ], …}}
 ```
 
 ### Upgrade
@@ -125,7 +124,7 @@ dsh plugin --profile web why dsh-agent-control-center
 1. **Settings → Agent Control Center → Settings & About** — starts on *Model & time zone*; switch among the horizontal tabs for usage, pricing & peak, quotas, backups, tools and environment, then press the single sticky save bar once.
 2. **AGENTS.md** — pick a file and save; **Templates** inserts or applies built-in/user templates with variable forms and diff preview; **View effective instructions** on the toolbar calls `agents.render` directly, and *Range and budget* shows the chain and budget meter; **Backups** restores older versions.
 3. **Diagnostics** — press **Recheck** when something looks wrong; expand problem cards or *All checks* / *Technical details*, and use **Export report** (Markdown / JSON) to share or archive.
-4. **Usage** (first-level entry in the left settings nav) — the ledger starts recording once enabled. Read spend and buckets, check quotas, and expand *Trend and models*, *Usage records* or *Data maintenance* on demand. Prices and overrides live under *Settings & About → Pricing & peak*.
+4. **Usage** (first-level entry in the left settings nav) — the ledger starts recording once enabled. Read spend and buckets, check quotas, and expand *Trend and models*, *Usage records* or *Data maintenance* on demand. Quota sources and price overrides are both managed right on this page.
 
 ---
 
@@ -135,8 +134,8 @@ dsh plugin --profile web why dsh-agent-control-center
 |---|---|
 | ![Settings & About](docs/assets/about.png) | ![Usage settings](docs/assets/about-usage.png) |
 | **Settings & About** — compact identity card, horizontal category tabs and unified settings rows. | **Model & time zone** — temperature and time-context zone in one place, off the Models footer. |
-| ![Pricing & peak](docs/assets/about-pricing.png) | ![Tool inventory](docs/assets/tools.png) |
-| **Pricing & peak** — off-peak ratio, peak windows (UTC with Beijing preview), holidays and overrides. | **Tool inventory** — search, source filter and description/Schema/visibility details, read-only. |
+| ![Quotas & settings](docs/assets/usage-quota.png) | ![Tool inventory](docs/assets/tools.png) |
+| **Quotas & settings** — per-window bars and quota source/proxy settings directly on Usage. | **Tool inventory** — search, source filter and description/Schema/visibility details, read-only. |
 | ![AGENTS.md](docs/assets/agents.png) | ![Diagnostics](docs/assets/diagnostics.png) |
 | **AGENTS.md** — editor, templates, backups, toolbar preview and scope/budget. | **Diagnostics** — issues first with severity accent, export and technical sub-views. |
 | ![Usage](docs/assets/usage.png) | ![Usage calendar](docs/assets/usage-calendar.png) |
@@ -151,7 +150,7 @@ dsh plugin --profile web why dsh-agent-control-center
 | Where do the numbers come from? | `session/event` while the plugin runs, plus a bounded replay of session logs at boot; nothing is estimated and no remote API is used. |
 | Why four buckets? | The host's `TokenUsageProjection` defines uncached input, output, cache read and cache write as disjoint. Reasoning is already inside output, so it is never added twice. |
 | What stops double counting? | A per-session `seq` cursor, fork-inherited prefixes skipped, and an idempotent replay. |
-| Which prices are used? | `usagePrices` config > plugin-owned price overrides (*Settings & About → Pricing & peak → Manage overrides…*) > local LiteLLM table (YAML `usagePriceTablePath`) > dated built-in DeepSeek family rates. Built-ins match by model family (`deepseek/…`, `~deepseek/…`, `-1017`, `-eco`, `-latest`), and provider-scoped entries beat model-only entries. |
+| Which prices are used? | `usagePrices` config > plugin-owned price overrides (Usage footnote *Price overrides & add price* or a model row's *Add price* button) > local LiteLLM table (YAML `usagePriceTablePath`) > dated built-in DeepSeek family rates. Built-ins match by model family (`deepseek/…`, `~deepseek/…`, `-1017`, `-eco`, `-latest`), and provider-scoped entries beat model-only entries. |
 | Why is a huge token count so cheap? | Cache reads cost a fraction of input; the headline card shows cache-hit rate on a cache-capable scope. |
 | Peak / off-peak? | DeepSeek's published UTC windows classified per event time, plus `Asia/Shanghai` calendar holidays billed fully off-peak. |
 | Unpriced rows? | Reported as a `+N unpriced` count, never as `0` (if many models become unpriced, check whether *Built-in DeepSeek rates* was turned off). |
@@ -204,8 +203,8 @@ Written in the profile's `cordis.patch.yml` entry. Unknown keys or invalid types
 | The section is absent from Settings | The host half did not mount: reload or restart the Web GUI after installing. |
 | `unavailable` / `unknown` on a check | The host exposes no basis for a verdict; unavailable values carry a reason. |
 | Usage stays empty | The ledger starts when the plugin is enabled; nothing shows until a model call happens. |
-| Many models show unpriced | Check whether *Built-in DeepSeek rates* is turned off in *Settings & About → Pricing & peak*, or add overrides via *Manage overrides…*. |
-| Quota card is missing | No quota source is configured or detected; enable auto-detect or add sources under *Settings & About → Quotas*. |
+| Many models show unpriced | Add overrides via *Price overrides & add price* or the model row's *Add price* button on Usage (or check `usageBuiltinPrices` in `cordis.patch.yml`). |
+| Quota card is missing | No quota source is configured or detected; enable auto-detect or add sources under *Usage → Quota sources & settings*. |
 | A write is refused as read-only | Compatibility verdict is `readOnly` (untested/unknown DSH version): the 16 `HOST_WRITE_METHODS` are blocked; check *Diagnostics → Technical details → Compatibility*. |
 | Startup log warns about removed config keys | `exposeDelete` / `aiAnalysisEnabled` / `allowedOrigins` / `remoteProxy` (or legacy `autoContinue*`) are retired. The warning is harmless; you can delete those lines from `cordis.patch.yml`. |
 

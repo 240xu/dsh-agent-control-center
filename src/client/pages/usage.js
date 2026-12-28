@@ -783,6 +783,31 @@
   }
 
   /** Expanded quota details: full windows, balance, detection, sign-in and refresh. */
+  function miniWindowBar(window, t) {
+    const used = typeof window.usedPercent === 'number' ? window.usedPercent : null
+    const percentText = used === null ? '—' : `${used}%`
+    const tone = used !== null && used >= 90 ? TOKENS.barAlt[2] : used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.bar
+    const percentColor = used !== null && used >= 90 ? TOKENS.dangerText : used !== null && used >= 70 ? TOKENS.warnText : TOKENS.text
+    return h(
+      'div',
+      {
+        key: String(window.label || window.windowSeconds || 'window'),
+        style: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 80px', maxWidth: '170px' },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', fontSize: '11px' } },
+        h('span', { className: 'acc-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, windowLabel(window, t)),
+        h('span', { style: { color: percentColor, fontVariantNumeric: 'tabular-nums', flexShrink: 0 } }, percentText),
+      ),
+      h(
+        'div',
+        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' } },
+        h('div', { style: { width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`, height: '100%', borderRadius: '2px', background: `color-mix(in srgb, ${tone} 82%, transparent)` } }),
+      ),
+    )
+  }
+
   function QuotaDetails(props) {
     const { data, t, onRefresh, openDesignRelevant, refreshing } = props
     const od = useOpenDesignSession({ t, onDone: onRefresh, enabled: openDesignRelevant === true })
@@ -870,10 +895,66 @@
     )
   }
 
+  function QuotaSettingsPanel(props) {
+    const { t, onQuotaSaved } = props
+    const [savedView, setSavedView] = useState(null)
+    const prefsState = ACC.useAsync((context) => ACC.api('prefs.get', {}, context), [])
+    const view = savedView || prefsState.data
+    const [catalogOpen, setCatalogOpen] = useState(false)
+    const spec = [
+      { key: 'quotaAutoDetect', kind: 'bool', labelKey: 'usage.qset.autoDetect', hintKey: 'usage.qset.hAutoDetect' },
+      { key: 'quotaDetectLocalLogins', kind: 'bool', labelKey: 'usage.qset.localLogins', hintKey: 'usage.qset.hLocalLogins' },
+      { key: 'quotaCacheSeconds', kind: 'int', min: 0, max: 3600, unitKey: 'usage.qset.unitSec', labelKey: 'usage.qset.cacheSeconds', hintKey: 'usage.qset.hCacheSeconds', advanced: true },
+      { key: 'quotaProxy', kind: 'text', placeholderKey: 'usage.qset.proxyPlaceholder', labelKey: 'usage.qset.proxy', hintKey: 'usage.qset.hProxy', advanced: true },
+      { key: 'quotaProviders', kind: 'json-array', placeholderKey: 'usage.qset.providersPlaceholder', labelKey: 'usage.qset.providers', hintKey: 'usage.qset.hProviders', advanced: true },
+    ]
+    const PrefsFormComp = ACC.prefsForm?.PrefsForm
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+      view && PrefsFormComp
+        ? h(PrefsFormComp, {
+            categoryId: 'quotaInUsage',
+            t,
+            fields: view.fields !== null && typeof view.fields === 'object' && !Array.isArray(view.fields) ? view.fields : {},
+            spec,
+            title: t('usage.qset.title'),
+            hint: t('usage.qset.hint'),
+            advancedLabelKey: 'usage.qset.advanced',
+            stickyBar: false,
+            onSavedView: (nextView) => {
+              setSavedView(nextView)
+              if (typeof onQuotaSaved === 'function') onQuotaSaved()
+            },
+          })
+        : prefsState.status === 'error'
+          ? h(C.ErrorBox, { error: prefsState.error, label: t('usage.qset.loadFailed') })
+          : h(C.Loading, { label: t('usage.qset.loading') }),
+      h(
+        'div',
+        { style: { border: `0.5px solid ${TOKENS.border}`, borderRadius: 'var(--acc-radius)' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'acc-disclosure-head',
+            'aria-expanded': catalogOpen,
+            onClick: () => setCatalogOpen(!catalogOpen),
+            style: { width: '100%', background: 'none', border: 0, textAlign: 'left' },
+          },
+          h('span', { 'aria-hidden': 'true', className: 'acc-muted', style: { marginRight: '6px' } }, catalogOpen ? '▾' : '▸'),
+          h('span', { style: { fontSize: 12 } }, t('usage.qset.catalogLabel')),
+        ),
+        catalogOpen ? h('div', { style: { padding: '0 12px 10px' } }, h(QuotaCatalog, { t })) : null,
+      ),
+    )
+  }
+
   /** Compact quota card: one row per source, details folded underneath. */
   function QuotaCard(props) {
     const { data, t, onRefresh, refreshing, error } = props
     const [detailsOpen, setDetailsOpen] = useState(false)
+    const [settingsOpen, setSettingsOpen] = useState(false)
     const providers = Array.isArray(data.providers) ? data.providers : []
     const openDesignRelevant = openDesignRelevantOf(data)
     const actions = h(
@@ -927,14 +1008,19 @@
               plan.length > 0 ? h(C.Badge, { tone: 'neutral' }, plan) : null,
               provider.status === 'ok' ? null : h(C.Badge, { tone: 'warn' }, quotaStatusLabel(provider.status, t)),
             ),
-            h(
-              'span',
-              {
-                title: quotaSummary(provider, t),
-                style: { fontSize: 12, lineHeight: '18px', color: TOKENS.weak, textAlign: 'left', overflowWrap: 'anywhere', minWidth: 0 },
-              },
-              quotaSummaryShort(provider, t),
-            ),
+            provider.status === 'ok' && Array.isArray(provider.windows) && provider.windows.length > 0
+              ? h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap', minWidth: 0, marginTop: '2px' } }, ...provider.windows.map((w) => miniWindowBar(w, t)))
+              : h(
+                  'span',
+                  {
+                    title: quotaSummary(provider, t),
+                    style: { fontSize: 12, lineHeight: '18px', color: TOKENS.weak, textAlign: 'left', overflowWrap: 'anywhere', minWidth: 0 },
+                  },
+                  quotaSummaryShort(provider, t),
+                ),
+            provider.status === 'ok' && provider.balance
+              ? h('span', { style: { fontSize: '12px', color: TOKENS.text, fontVariantNumeric: 'tabular-nums' } }, `${t('usage.quotaBalance')} ${amountText(provider.balance, t)}`)
+              : null,
           )
         }),
         h(C.Disclosure, {
@@ -942,6 +1028,12 @@
           label: t('usage.quotaDetails'),
           onToggle: () => setDetailsOpen((value) => !value),
           children: h(QuotaDetails, { data, t, onRefresh, openDesignRelevant, refreshing }),
+        }),
+        h(C.Disclosure, {
+          open: settingsOpen,
+          label: t('usage.qset.disclosureLabel'),
+          onToggle: () => setSettingsOpen((value) => !value),
+          children: settingsOpen ? h(QuotaSettingsPanel, { t, onQuotaSaved: () => onRefresh({ force: true }) }) : null,
         }),
       ),
     )
@@ -1383,9 +1475,13 @@
   function ModelTable(props) {
     const t = props.t
     const nonce = Number(props.nonce ?? 0)
+    const onOpenPricing = props.onOpenPricing
+    const [query, setQuery] = useState('')
+    const [sortBy, setSortBy] = useState('cost')
+    const [onlyUnpriced, setOnlyUnpriced] = useState(false)
     const state = ACC.useAsync((context) => ACC.api('usage.byModel', { days: TREND_DAYS }, context), [nonce])
-    if (state.status === 'loading') return h(C.Loading, { label: t('usage.modelsLoading'), list: true })
-    if (state.status === 'error') {
+    if (state.status === 'loading' && !state.data) return h(C.Loading, { label: t('usage.modelsLoading'), list: true })
+    if (state.status === 'error' && !state.data) {
       const error = state.error || {}
       const unknownMethod = error.code === 'not_found' || /未知方法|unknown method/i.test(String(error.message ?? ''))
       if (unknownMethod) return h('span', { className: 'acc-muted', style: { fontSize: 12 } }, t('usage.modelsUnavailable'))
@@ -1398,56 +1494,143 @@
     const rows = Array.isArray(data.models) ? data.models : []
     if (rows.length === 0) return h(C.Empty, { title: t('usage.modelsEmpty'), hint: t('usage.modelsEmptyHint'), icon: 'inbox' })
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
-    return h(
-      C.Table,
+    const isUnpriced = (row) => row === null || typeof row !== 'object' || row.cost === null || row.cost === undefined
+    const unpricedCount = rows.filter(isUnpriced).length
+    const needle = query.trim().toLowerCase()
+    const filtered = rows.filter((row) => {
+      if (onlyUnpriced && !isUnpriced(row)) return false
+      if (needle.length === 0) return true
+      const model = String(row?.model ?? '').toLowerCase()
+      const providers = Array.isArray(row?.providers) ? row.providers.map((e) => String(e?.provider ?? '').toLowerCase()).join(' ') : ''
+      return model.includes(needle) || providers.includes(needle)
+    })
+    const sorted = [...filtered].sort((left, right) => {
+      const lt = left?.totals || {}
+      const rt = right?.totals || {}
+      if (sortBy === 'tokens') return Number(rt.totalTokens ?? 0) - Number(lt.totalTokens ?? 0)
+      if (sortBy === 'calls') return Number(rt.calls ?? 0) - Number(lt.calls ?? 0)
+      const lc = typeof left?.cost === 'number' ? left.cost : -1
+      const rc = typeof right?.cost === 'number' ? right.cost : -1
+      if (rc !== lc) return rc - lc
+      return Number(rt.totalTokens ?? 0) - Number(lt.totalTokens ?? 0)
+    })
+
+    const sortBtn = (id, label) => h(
+      'button',
       {
-        columns: [
-          {
-            key: 'model',
-            label: t('usage.byModelColumnModel'),
-            render: (row) => {
-              const modelName = hostText(row.model) || '—'
-              const providers = Array.isArray(row.providers)
-                ? row.providers.map((entry) => hostText(entry?.provider)).filter((entry) => entry.length > 0)
-                : []
-              const price = typeof row.perMillion === 'number' && Number.isFinite(row.perMillion)
-                ? `${ACC.fmt.money(row.perMillion, row.currency || singleCurrency || 'USD', 3)}/M`
-                : null
-              const sub = [providers.join(', '), price].filter(Boolean).join(' · ')
-              return h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
-                h('span', { title: modelName, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelName),
-                sub.length > 0
-                  ? h('span', { style: { fontSize: 11, color: TOKENS.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sub)
-                  : null,
-              )
-            },
-          },
-          {
-            key: 'tokens',
-            label: t('usage.byModelColumnTokens'),
-            align: 'right',
-            render: (row) => {
-              const calls = num(Number(row?.totals?.calls ?? 0))
-              return h(
-                'div',
-                { style: { display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: 0 } },
-                h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, num(Number(row?.totals?.totalTokens ?? 0))),
-                h('span', { style: { fontSize: 11, color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, t('usage.callsShort', { count: calls })),
-              )
-            },
-          },
-          {
-            key: 'cost',
-            label: t('usage.byModelColumnCost'),
-            align: 'right',
-            render: (row) => costWithInsights(row, row.currency || singleCurrency, t),
-          },
-        ],
-        rows,
+        key: id,
+        type: 'button',
+        className: `acc-tab${sortBy === id ? ' is-active' : ''}`,
+        'aria-pressed': sortBy === id,
+        onClick: () => setSortBy(id),
       },
+      label,
     )
+
+    const toolbar = h(
+      'div',
+      { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 } },
+      h('input', {
+        type: 'search',
+        className: 'acc-input',
+        value: query,
+        placeholder: t('usage.modelFilterPlaceholder'),
+        'aria-label': t('usage.modelFilterLabel'),
+        style: { flex: '1 1 140px', minWidth: 0, width: 'auto' },
+        onChange: (event) => setQuery(event.target.value),
+      }),
+      h('div', { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.modelSortLabel') },
+        sortBtn('cost', t('usage.statCost')),
+        sortBtn('tokens', 'Tokens'),
+        sortBtn('calls', t('usage.modelSortCalls')),
+      ),
+      unpricedCount > 0
+        ? h(
+            C.Btn,
+            {
+              tone: onlyUnpriced ? 'primary' : 'ghost',
+              onClick: () => setOnlyUnpriced(!onlyUnpriced),
+              ariaLabel: t('usage.modelOnlyUnpriced', { count: num(unpricedCount) }),
+            },
+            t('usage.modelOnlyUnpriced', { count: num(unpricedCount) }),
+          )
+        : null,
+      needle.length > 0 || onlyUnpriced
+        ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.modelFilteredCount', { shown: num(sorted.length), total: num(rows.length) }))
+        : null,
+    )
+
+    const table = sorted.length === 0
+      ? h(C.Empty, { title: t('usage.modelFilterEmpty'), icon: 'inbox' })
+      : h(
+          C.Table,
+          {
+            columns: [
+              {
+                key: 'model',
+                label: t('usage.byModelColumnModel'),
+                render: (row) => {
+                  const modelName = hostText(row.model) || '—'
+                  const providers = Array.isArray(row.providers)
+                    ? row.providers.map((entry) => hostText(entry?.provider)).filter((entry) => entry.length > 0)
+                    : []
+                  const price = typeof row.perMillion === 'number' && Number.isFinite(row.perMillion)
+                    ? `${ACC.fmt.money(row.perMillion, row.currency || singleCurrency || 'USD', 3)}/M`
+                    : null
+                  const sub = [providers.join(', '), price].filter(Boolean).join(' · ')
+                  return h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
+                    h('span', { title: modelName, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelName),
+                    sub.length > 0
+                      ? h('span', { style: { fontSize: 11, color: TOKENS.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sub)
+                      : null,
+                  )
+                },
+              },
+              {
+                key: 'tokens',
+                label: t('usage.byModelColumnTokens'),
+                align: 'right',
+                render: (row) => {
+                  const calls = num(Number(row?.totals?.calls ?? 0))
+                  return h(
+                    'div',
+                    { style: { display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: 0 } },
+                    h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, num(Number(row?.totals?.totalTokens ?? 0))),
+                    h('span', { style: { fontSize: 11, color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, t('usage.callsShort', { count: calls })),
+                  )
+                },
+              },
+              {
+                key: 'cost',
+                label: t('usage.byModelColumnCost'),
+                align: 'right',
+                render: (row) => h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' } },
+                  costWithInsights(row, row.currency || singleCurrency, t),
+                  isUnpriced(row) && typeof onOpenPricing === 'function'
+                    ? h(
+                        C.Btn,
+                        {
+                          tone: 'ghost',
+                          onClick: () => {
+                            const prov = Array.isArray(row.providers) && row.providers.length > 0 ? String(row.providers[0].provider || '') : ''
+                            onOpenPricing(String(row.model || ''), prov)
+                          },
+                        },
+                        t('usage.pricingAddPrice'),
+                      )
+                    : null,
+                ),
+              },
+            ],
+            rows: sorted,
+          },
+        )
+
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0 } }, toolbar, table)
   }
 
   /**
@@ -1511,7 +1694,7 @@
    * @param {{ trend: Record<string, any>, tz: string, t: Function, nonce?: number }} props
    */
   function TrendModelsBody(props) {
-    const { trend, tz, t, nonce = 0 } = props
+    const { trend, tz, t, nonce = 0, onOpenPricing } = props
     const [providerView, setProviderView] = useState(false)
     const [providerVisited, setProviderVisited] = useState(false)
     const view = providerView ? 'provider' : 'model'
@@ -1568,7 +1751,7 @@
       h(
         'div',
         { style: { display: view === 'model' ? 'flex' : 'none', flexDirection: 'column', gap: '6px', minWidth: 0 } },
-        h(ModelTable, { t, nonce: props.nonce }),
+        h(ModelTable, { t, nonce: props.nonce, onOpenPricing }),
       ),
       providerVisited
         ? h(
@@ -1581,7 +1764,7 @@
   }
 
   function TrendModelsSection(props) {
-    const { trend, tz, t, nonce } = props
+    const { trend, tz, t, nonce, onOpenPricing } = props
     const [open, setOpen] = useState(false)
     const days = Number(trend?.days)
     const totals = trend?.totals && typeof trend.totals === 'object' ? trend.totals : {}
@@ -1600,7 +1783,7 @@
         tz,
         t,
         nonce,
-        nonce,
+        onOpenPricing,
       }),
     })
   }
@@ -2147,7 +2330,7 @@
   function PricingPanel(props) {
     const { t, onChanged } = props
     const [nonce, setNonce] = useState(0)
-    const [form, setForm] = useState(emptyPriceForm)
+    const [form, setForm] = useState(() => (typeof props.initialModel === 'string' && props.initialModel.length > 0 ? { ...emptyPriceForm(), model: props.initialModel, provider: props.initialProvider || '' } : emptyPriceForm()))
     const [editing, setEditing] = useState(null)
     const [formError, setFormError] = useState(null)
     const [saving, setSaving] = useState(false)
@@ -2736,6 +2919,8 @@
     const [toggleError, setToggleError] = useState(null)
     const [quotaNonce, setQuotaNonce] = useState(0)
     const [tablesNonce, setTablesNonce] = useState(0)
+    const [pricingModal, setPricingModal] = useState(null)
+    const openPricing = useCallback((model = '', provider = '') => setPricingModal({ model: model || '', provider: provider || '' }), [])
     const quotaForceRef = useRef(false)
     const generatedAtRef = useRef(null)
     const quotaState = ACC.useAsync((context) => {
@@ -3054,15 +3239,14 @@
           bucketCell(t('usage.statCacheWrite'), cellValue(totals.cacheWriteTokens)),
           bucketCell(t('usage.statOutput'), cellValue(totals.outputTokens), t('usage.outputHint')),
         ),
-        footParts.length > 0
-          ? h(
-              'p',
-              {
-                style: { margin: 0, fontSize: 11, lineHeight: '16px', color: TOKENS.weak },
-              },
-              footParts.join(' · '),
-            )
-          : null,
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px 10px', flexWrap: 'wrap' } },
+          footParts.length > 0
+            ? h('p', { style: { margin: 0, fontSize: 11, lineHeight: '16px', color: TOKENS.weak, flex: '1 1 200px' } }, footParts.join(' · '))
+            : h('span', null),
+          h(C.Btn, { tone: 'ghost', onClick: () => openPricing('', '') }, t('usage.pricingManageBtn')),
+        ),
       ),
       quotaUsable
         ? h(QuotaCard, { data: quotas, t, onRefresh: refreshQuota, refreshing: quotaRefreshing, error: quotaError })
@@ -3080,7 +3264,7 @@
             background: 'var(--acc-card)',
           },
         },
-        h('div', { style: { padding: '10px 0' } }, h(TrendModelsSection, { trend, tz, t, nonce: tablesNonce })),
+        h('div', { style: { padding: '10px 0' } }, h(TrendModelsSection, { trend, tz, t, nonce: tablesNonce, onOpenPricing: openPricing })),
         h(
           'div',
           { style: { padding: '10px 0', borderTop: `0.5px solid ${TOKENS.border}` } },
@@ -3092,6 +3276,23 @@
           h(AdvancedSection, { overview, t, onRecomputed: refreshOverview, onPricesChanged: refreshAfterPricing }),
         ),
       ),
+      pricingModal !== null
+        ? h(
+            C.Modal,
+            {
+              key: `${pricingModal.model}:${pricingModal.provider}`,
+              title: t('usage.pricingModalTitle'),
+              onClose: () => setPricingModal(null),
+              footer: h(C.Btn, { onClick: () => setPricingModal(null) }, t('common.close')),
+            },
+            h(PricingPanel, {
+              t,
+              initialModel: pricingModal.model,
+              initialProvider: pricingModal.provider,
+              onChanged: refreshAfterPricing,
+            }),
+          )
+        : null,
     ])
   }
 

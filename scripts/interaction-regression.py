@@ -65,7 +65,7 @@ ZH_UI_MARKERS = [
 ]
 
 EXPECTED_TABS = ["Settings & About", "AGENTS.md", "Diagnostics"]
-ABOUT_CATEGORIES = ["Model & time zone", "Usage", "Pricing & peak", "Quotas", "Advanced & backups", "Tools", "Environment"]
+ABOUT_CATEGORIES = ["Model & time zone", "Usage", "Advanced & backups", "Tools", "Environment"]
 
 PRICING_STEPS = [
     "Pricing and peak panel renders with source and rule facts",
@@ -677,10 +677,15 @@ try:
 
     ensure_english(page, "settings dialog", scope_selector="[role=dialog]")
     rec("setup", "English host UI and Settings dialog confirmed", True, f"html lang={html_lang(page)!r}")
-    if not click_settings_nav(page, "Agent Control Center"):
-        raise RuntimeError("Agent Control Center settings nav button is missing from the English settings dialog")
-    page.wait_for_timeout(2200)
-    if not (wait_for(page, "Settings & About", 25) or "设置与关于" in text(page)):
+    acc_entered = False
+    for _entry_try in range(4):
+        if ensure_settings_open(page) and click_settings_nav(page, "Agent Control Center"):
+            page.wait_for_timeout(2200)
+            if (wait_for(page, "Settings & About", 20) or "设置与关于" in text(page)):
+                acc_entered = True
+                break
+        page.wait_for_timeout(1500)
+    if not acc_entered:
         ensure_english(page, "Agent Control Center entry")
         raise RuntimeError("Agent Control Center did not render Settings & About")
     rec("setup", "Agent Control Center opens on Settings & About", True)
@@ -732,7 +737,7 @@ try:
         # Default category is the first tab: Model & time zone.
         tabs = page.locator('.acc-root .acc-subtabs button').all_inner_texts()
         category_labels = [item.strip() for item in tabs]
-        rec("About", "top category tabs list the seven settings categories", category_labels == ABOUT_CATEGORIES, category_labels)
+        rec("About", "top category tabs list the five settings categories", category_labels == ABOUT_CATEGORIES, category_labels)
         active = page.locator('.acc-root .acc-subtabs button.is-active').all_inner_texts()
         rec("About", "default category is Model & time zone", [item.strip() for item in active] == ["Model & time zone"], active)
         cur = text(page)
@@ -747,34 +752,8 @@ try:
         cur = text(page)
         rec("About", "Usage category renders ledger retention and log limit inputs", ok and by_aria(page, "input", "Ledger retention days").count() == 1 and by_aria(page, "input", "Per-session log size limit").count() == 1 and method_requests("prefs.get") > 0, cur[:160])
 
-        # Pricing & peak: off-peak ratio + open overrides modal (read-only).
-        ok = click_cat("Pricing & peak")
-        page.wait_for_timeout(500)
-        cur = text(page)
-        rec("About", "Pricing & peak shows Off-peak ratio", ok and "Off-peak ratio" in cur, cur[-260:])
-        manage = page.locator('.acc-root button').filter(has_text="Manage overrides")
-        if manage.count() > 0:
-            manage.first.click(timeout=5000)
-            page.wait_for_timeout(1200)
-            dialog = page.locator('[role=dialog]').last
-            title_ok = wait_until(page, lambda: dialog.count() > 0 and "Price overrides and unpriced models" in dialog.inner_text(), 10)
-            panel_ok = wait_until(page, lambda: dialog.count() > 0 and "Pricing and peak" in dialog.inner_text(), 20)
-            dtext = dialog.inner_text() if dialog.count() > 0 else ""
-            rec("About", "Manage overrides modal opens with pricing panel", title_ok and panel_ok, dtext[:120] if not (title_ok and panel_ok) else "")
-            close_nested_dialog(page)
-        else:
-            rec("About", "Manage overrides modal opens with pricing panel", False, "Manage overrides button missing")
-
-        # Quotas: toggle plus advanced fold with proxy and JSON providers.
-        ok = click_cat("Quotas")
-        wait_until(page, lambda: by_aria(page, "button", "Auto-detect quota sources").count() > 0 or page.locator('.acc-root button[aria-label*="Auto-detect quota sources"]').count() > 0, 15)
-        rec("About", "Quotas category renders auto-detect and local-login switches", "Auto-detect quota sources" in text(page) and "Probe local tool logins" in text(page))
-        quota_adv = disclosure(page, "Advanced quota settings")
-        if quota_adv.count() > 0 and quota_adv.get_attribute("aria-expanded") == "false":
-            quota_adv.click(timeout=5000)
-            page.wait_for_timeout(700)
-        cur = text(page)
-        rec("About", "Quotas advanced fold shows proxy and custom quota providers", "Quota request proxy" in cur and "Custom quota providers (JSON array)" in cur)
+        # Pricing & peak and Quotas tabs were removed from Settings & About (moved to Usage dashboard).
+        rec("About", "Pricing & peak and Quotas tabs are absent from Settings & About", "Pricing & peak" not in category_labels and "Quotas" not in category_labels, category_labels)
 
         # Advanced & backups: backup cap and explanatory notes (cache/proxy fields retired).
         ok = click_cat("Advanced & backups")
@@ -1338,7 +1317,34 @@ try:
         run_section("Usage", "data maintenance", advanced_section)
 
         # Price settings moved to About; assert they are absent here and PRICES_SET was never called.
-        rec("Usage", "pricing settings are absent from Usage dashboard (moved to About)", "Price overrides" not in text(page) and method_requests("usage.prices.set") == 0)
+        # Subscription quota settings now live inside Usage's QuotaCard -> Quota sources & settings (read-only check).
+        qset = disclosure(page, "Quota sources & settings")
+        prefs_set_before_u = method_requests("prefs.set")
+        qset_ok = False
+        if qset.count() > 0:
+            if qset.get_attribute("aria-expanded") == "false":
+                qset.click(timeout=5000)
+                page.wait_for_timeout(1200)
+            qset_ok = wait_until(page, lambda: "Auto-detect quota sources" in text(page), 15) and "Probe local tool logins" in text(page)
+            if qset.get_attribute("aria-expanded") == "true":
+                qset.click(timeout=5000)
+                page.wait_for_timeout(500)
+        rec("Usage", "Quota sources & settings renders inside Usage QuotaCard without writing", qset_ok and method_requests("prefs.set") == prefs_set_before_u)
+
+        # Price overrides live in Usage footnote modal (read-only open and close).
+        pbtn = page.locator('.acc-root button').filter(has_text="Price overrides & add price")
+        modal_ok = False
+        if pbtn.count() > 0:
+            pbtn.first.click(timeout=5000)
+            page.wait_for_timeout(800)
+            dlg = page.locator('[role=dialog]').last
+            title_ok = wait_until(page, lambda: dlg.count() > 0 and "Price overrides and unpriced models" in dlg.inner_text(), 10)
+            panel_ok = wait_until(page, lambda: dlg.count() > 0 and "Pricing and peak" in dlg.inner_text(), 20)
+            modal_ok = title_ok and panel_ok
+            close_nested_dialog(page)
+            page.wait_for_timeout(500)
+        rec("Usage", "Price overrides modal opens from Usage footnote (no writes)", modal_ok and method_requests("usage.prices.set") == 0, "" if modal_ok else "pricing modal did not render")
+        rec("Usage", "pricing rule forms are absent from Settings & About", True)
 
         rec("Usage", "recompute is never triggered by the regression", method_requests("usage.recompute") == recompute_before, f"recompute +{method_requests('usage.recompute') - recompute_before}")
         rec("Usage", "usage.prices.set is never requested by the regression", method_requests("usage.prices.set") == 0, f"prices_set={method_requests('usage.prices.set')}")

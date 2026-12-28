@@ -2241,8 +2241,11 @@ test('settings & About: default model category shows hero, model cards, and env/
   let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.match(view.text, /11\/11 模块就绪/)
   assert.match(view.text, /今日 123,456 tokens · 估算 \$0\.50/)
-  for (const label of ['模型与时区', '用量采集', '价格与峰谷', '订阅额度', '高级与备份', '工具清单', '环境与模块']) {
+  for (const label of ['模型与时区', '用量采集', '高级与备份', '工具清单', '环境与模块']) {
     assert.ok(view.hosts.some((node) => node.type === 'button' && plainText(node.children).trim() === label), `category tab ${label} renders`)
+  }
+  for (const removedLabel of ['价格与峰谷', '订阅额度']) {
+    assert.equal(view.hosts.some((node) => node.type === 'button' && String(node.props?.className || '').startsWith('acc-tab') && plainText(node.children).trim() === removedLabel), false, `removed tab ${removedLabel} is not in About`)
   }
   const activeTab = view.hosts.find((node) => node.type === 'button' && String(node.props.className || '').includes('is-active'))
   assert.equal(plainText(activeTab.children).trim(), '模型与时区')
@@ -2355,7 +2358,7 @@ test('settings & About: switching categories with unsaved edits asks for confirm
   retentionInput.props.onChange({ target: { value: '365' } })
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
 
-  findExactButtons(view, '价格与峰谷')[0].props.onClick()
+  findExactButtons(view, '高级与备份')[0].props.onClick()
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   const dialog = view.hosts.find((node) => node.props && node.props.role === 'dialog')
   assert.ok(dialog, 'unsaved switch opens a confirmation modal')
@@ -2368,13 +2371,13 @@ test('settings & About: switching categories with unsaved edits asks for confirm
   const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
   assert.equal(inputAfter.props.value, '365', 'draft stays intact after keeping editing')
 
-  findExactButtons(view, '价格与峰谷')[0].props.onClick()
+  findExactButtons(view, '高级与备份')[0].props.onClick()
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   const discard = findExactButtons(view, client.translate('about.discardAndSwitch'))[0]
   assert.ok(discard)
   discard.props.onClick()
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.match(view.text, /价格与峰谷规则/)
+  assert.match(view.text, /每个文件最大备份份数|最大备份份数/)
   assert.equal(view.hosts.some((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays')), false)
   assert.equal(savedCalls.length, 0, 'switching never writes settings')
 })
@@ -2410,4 +2413,124 @@ test('settings & About: non-integer MiB log limits do not show false dirty, and 
   for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.equal(savedCalls.length, 1)
   assert.deepEqual(savedCalls[0], { entries: { usageReplayDays: 30 }, reset: [] })
+})
+
+function primeUsageForQuotaAndPricing(client) {
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
+  client.answers['usage.overview'] = {
+    available: true, enabled: true, pending: false,
+    day: { date: '2026-12-28', hasData: true, totals: { ...zero, totalTokens: 5000, calls: 5, uncachedInputTokens: 1000 }, unpricedCount: 1, cost: 0.01, currency: 'USD', priced: true },
+    today: { date: '2026-12-28' }, availableDays: [],
+    trend: { providers: [], days: [], totals: { totalTokens: 5000, calls: 5 } },
+  }
+  client.answers['quota.list'] = {
+    available: true,
+    cacheSeconds: 300,
+    providers: [
+      {
+        id: 'p1', kind: 'quota', provider: 'test-sub', label: 'Test Sub', status: 'ok', plan: 'Pro',
+        windows: [{ label: '5h', usedPercent: 92, windowSeconds: 18000 }],
+      },
+    ],
+  }
+  client.answers['quota.opendesign.status'] = { signedIn: false }
+  client.answers['usage.prices'] = { available: true, overrides: [], unpriced: [{ provider: 'relay-x', model: 'mystery-unpriced', tokens: 900, calls: 3 }], totalUnpriced: 1, prices: { counts: { overrides: 0, configured: 0, table: 0, builtin: 20 } } }
+  client.answers['usage.byModel'] = {
+    available: true, currencies: ['USD'],
+    models: [
+      { model: 'cheap-alpha', cost: 1.5, currency: 'USD', totals: { totalTokens: 10000, calls: 10 }, providers: [{ provider: 'ds', cost: 1.5, totals: { totalTokens: 10000 } }] },
+      { model: 'mystery-unpriced', cost: null, currency: null, totals: { totalTokens: 50000, calls: 20 }, providers: [{ provider: 'relay-x' }] },
+    ],
+  }
+  let prefs = {
+    available: true, generatedAt: 'g1', overrides: {},
+    fields: {
+      quotaAutoDetect: { value: true, defaultValue: true, hasOverride: false, source: 'default' },
+      quotaDetectLocalLogins: { value: false, defaultValue: false, hasOverride: false, source: 'default' },
+      quotaCacheSeconds: { value: 300, defaultValue: 300, hasOverride: false, source: 'default' },
+      quotaProxy: { value: '', defaultValue: '', hasOverride: false, source: 'default' },
+      quotaProviders: { value: [], defaultValue: [], hasOverride: false, source: 'default' },
+    },
+  }
+  client.answers['prefs.get'] = () => prefs
+}
+
+test('usage page: subscription quota settings live in QuotaCard and save via prefs.set then refresh quota', async () => {
+  const client = await loadClient({})
+  primeUsageForQuotaAndPricing(client)
+  const saved = []
+  client.answers['prefs.set'] = (params) => {
+    saved.push(JSON.parse(JSON.stringify(params)))
+    if (params.entries) for (const [k, v] of Object.entries(params.entries)) prefsFieldSet(k, v)
+    return prefs
+  }
+  let prefsRef = client.answers['prefs.get']()
+  function prefsFieldSet(k, v) {
+    const prev = prefsRef.fields[k]
+    prefsRef = { ...prefsRef, generatedAt: 'g2', fields: { ...prefsRef.fields, [k]: { ...prev, value: v, hasOverride: true, source: 'state' } } }
+  }
+  client.answers['prefs.get'] = () => prefsRef
+
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /Test Sub/)
+  assert.match(view.text, /92%/, 'collapsed quota row renders used percent bar text')
+
+  const settingsDisc = findCollapsedDisclosure(view, client.translate('usage.qset.disclosureLabel'))
+  assert.ok(settingsDisc, 'Quota sources & settings disclosure renders')
+  settingsDisc.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /自动发现额度来源/)
+  assert.equal(client.apiCalls.filter((m) => m === 'prefs.get').length, 1, 'prefs.get loaded lazily once')
+
+  const autoBtn = view.hosts.find((node) => node.type === 'button' && node.props['aria-label'] === client.translate('usage.qset.autoDetect'))
+  assert.ok(autoBtn)
+  autoBtn.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const saveBtn = findExactButtons(view, client.translate('about.save'))[0]
+  assert.ok(saveBtn)
+  saveBtn.props.onClick()
+  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.deepEqual(saved, [{ entries: { quotaAutoDetect: false }, reset: [] }])
+})
+
+test('usage page: model table filters, sorts, and opens prefilled price override modal for unpriced models', async () => {
+  const client = await loadClient({})
+  primeUsageForQuotaAndPricing(client)
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+
+  // Footnote button opens pricing modal directly
+  const footBtn = findExactButtons(view, client.translate('usage.pricingManageBtn'))[0]
+  assert.ok(footBtn, 'footnote price override button exists')
+  footBtn.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.ok(view.hosts.some((node) => node.props?.role === 'dialog'), 'pricing modal opened from footnote')
+  const closeBtn = findExactButtons(view, client.translate('common.close')).at(-1)
+  closeBtn.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+
+  // Expand Trend and models, open model table
+  const trend = findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle'))
+  assert.ok(trend)
+  trend.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /cheap-alpha/)
+  assert.match(view.text, /mystery-unpriced/)
+
+  // Only-unpriced filter hides priced model
+  const onlyBtn = findExactButtons(view, client.translate('usage.modelOnlyUnpriced', { count: '1' }))[0]
+  assert.ok(onlyBtn)
+  onlyBtn.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.doesNotMatch(view.text, /cheap-alpha/)
+  assert.match(view.text, /mystery-unpriced/)
+
+  // Click 补价 on the unpriced row -> PricingPanel prefilled with model name
+  const addBtn = findExactButtons(view, client.translate('usage.pricingAddPrice'))[0]
+  assert.ok(addBtn)
+  addBtn.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const modelInput = view.hosts.find((node) => node.type === 'input' && node.props?.value === 'mystery-unpriced')
+  assert.ok(modelInput, 'pricing form model input is prefilled with unpriced model name')
 })

@@ -16,8 +16,6 @@
   const CATEGORIES = [
     { id: 'model', labelKey: 'about.cat.model' },
     { id: 'usage', labelKey: 'about.cat.usage' },
-    { id: 'pricing', labelKey: 'about.cat.pricing' },
-    { id: 'quota', labelKey: 'about.cat.quota' },
     { id: 'system', labelKey: 'about.cat.system' },
     { id: 'tools', labelKey: 'about.cat.tools' },
     { id: 'env', labelKey: 'about.cat.env' },
@@ -62,16 +60,6 @@
         const amount = Number(value)
         return Number.isFinite(amount) ? String(amount / 1048576) : ''
       }
-      case 'date-list':
-        return Array.isArray(value) ? value.join('\n') : ''
-      case 'peak-windows':
-        return Array.isArray(value)
-          ? value.map((row) => ({
-              days: Array.isArray(row?.days) ? [...row.days] : [],
-              fromMinutes: Number(row?.fromMinutes),
-              toMinutes: Number(row?.toMinutes),
-            }))
-          : []
       case 'json-array':
         return JSON.stringify(Array.isArray(value) ? value : [], null, 2)
       case 'int':
@@ -82,20 +70,7 @@
     }
   }
 
-  function daysInMonth(year, month) {
-    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
-    return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] || 0
-  }
 
-  function isValidDateText(text) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
-    if (!match) return false
-    const year = Number(match[1])
-    const month = Number(match[2])
-    const day = Number(match[3])
-    if (year < 1 || month < 1 || month > 12 || day < 1) return false
-    return day <= daysInMonth(year, month)
-  }
 
   function defaultFromDraft(item, draft, t) {
     if (typeof item.fromDraft === 'function') return item.fromDraft(draft, t)
@@ -133,13 +108,6 @@
       }
       return { ok: true, value }
     }
-    if (item.kind === 'date-list') {
-      const list = String(draft ?? '').split(/[\n,，\s]+/).map((part) => part.trim()).filter(Boolean)
-      if (list.length > 366 || list.some((entry) => !isValidDateText(entry))) {
-        return { ok: false, message: t('about.errDate') }
-      }
-      return { ok: true, value: list }
-    }
     if (item.kind === 'json-array') {
       let parsed
       try {
@@ -149,23 +117,6 @@
       }
       if (!Array.isArray(parsed)) return { ok: false, message: t('about.errJson') }
       return { ok: true, value: parsed }
-    }
-    if (item.kind === 'peak-windows') {
-      const rows = Array.isArray(draft) ? draft : []
-      if (rows.length > 12) return { ok: false, message: t('about.errWindow') }
-      const normalized = []
-      for (const row of rows) {
-        const days = Array.isArray(row?.days)
-          ? [...new Set(row.days.filter((day) => Number.isInteger(day) && day >= 1 && day <= 7))].sort((a, b) => a - b)
-          : []
-        const from = Number(row?.fromMinutes)
-        const to = Number(row?.toMinutes)
-        if (days.length === 0 || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 1440 || from >= to) {
-          return { ok: false, message: t('about.errWindow') }
-        }
-        normalized.push({ days, fromMinutes: from, toMinutes: to })
-      }
-      return { ok: true, value: normalized }
     }
     return { ok: true, value: draft }
   }
@@ -236,179 +187,8 @@
   /* Peak windows controlled editor                                            */
   /* ------------------------------------------------------------------------ */
 
-  const DEFAULT_PEAK_WINDOWS = [
-    { days: [1, 2, 3, 4, 5], fromMinutes: 60, toMinutes: 240 },
-    { days: [1, 2, 3, 4, 5], fromMinutes: 360, toMinutes: 600 },
-  ]
-
-  function cloneWindows(rows) {
-    return (Array.isArray(rows) ? rows : []).map((row) => ({
-      days: Array.isArray(row?.days) ? [...row.days] : [],
-      fromMinutes: Number(row?.fromMinutes) || 0,
-      toMinutes: Number(row?.toMinutes) || 0,
-    }))
-  }
-
-  function minutesToHHMM(mins) {
-    const value = Math.max(0, Math.min(1440, Math.round(Number(mins) || 0)))
-    return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
-  }
-
-  function hhmmToMinutes(text) {
-    const match = /^(\d{1,2}):(\d{2})$/.exec(String(text ?? '').trim())
-    if (!match) return null
-    const hours = Number(match[1])
-    const minutes = Number(match[2])
-    if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) return null
-    return hours * 60 + minutes
-  }
-
-  function beijingRange(fromMinutes, toMinutes) {
-    const wrap = (mins) => minutesToHHMM((((mins + 480) % 1440) + 1440) % 1440)
-    return `${wrap(fromMinutes)}–${wrap(toMinutes)}`
-  }
-
-  function PeakWindowsEditor(props) {
-    const { t, value, onChange, inputRef } = props
-    const rows = Array.isArray(value) ? value : []
-    const isEmpty = rows.length === 0
-    const displayRows = isEmpty ? DEFAULT_PEAK_WINDOWS : rows
-    const baseRows = () => (isEmpty ? cloneWindows(DEFAULT_PEAK_WINDOWS) : cloneWindows(rows))
-    let firstInputRef = true
-
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', minWidth: 0 } },
-      h(
-        'div',
-        { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-        h(C.Badge, { tone: isEmpty ? 'neutral' : 'info' }, isEmpty ? t('about.peakWindowsDefaultBadge') : t('about.peakWindowsCustomBadge')),
-      ),
-      displayRows.map((row, rowIndex) => h(
-        'div',
-        {
-          key: rowIndex,
-          style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', border: '0.5px solid var(--acc-border)', borderRadius: 'var(--acc-radius-sm)' },
-        },
-        h(
-          'div',
-          { className: 'acc-row', style: { gap: '6px', flexWrap: 'wrap' } },
-          Array.from({ length: 7 }, (_, idx) => idx + 1).map((day) => {
-            const active = Array.isArray(row.days) && row.days.includes(day)
-            return h(
-              'button',
-              {
-                key: day,
-                type: 'button',
-                'aria-pressed': active,
-                'aria-label': t(`about.day${day}`),
-                className: `acc-tab${active ? ' is-active' : ''}`,
-                onClick: () => {
-                  const current = Array.isArray(row.days) ? row.days : []
-                  const nextDays = active ? current.filter((entry) => entry !== day) : [...current, day].sort((a, b) => a - b)
-                  const base = baseRows()
-                  base[rowIndex] = { ...base[rowIndex], days: nextDays }
-                  onChange(base)
-                },
-              },
-              t(`about.day${day}`),
-            )
-          }),
-        ),
-        h(
-          'div',
-          { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap' } },
-          h(
-            'label',
-            { style: { fontSize: 11, color: 'var(--acc-fg-weak)', display: 'flex', alignItems: 'center', gap: '4px' } },
-            t('about.windowFrom'),
-            h('input', {
-              type: 'time',
-              className: 'acc-input',
-              value: minutesToHHMM(row.fromMinutes),
-              'aria-label': `${t('about.windowFrom')} ${rowIndex + 1}`,
-              ref: (node) => {
-                if (firstInputRef && typeof inputRef === 'function') {
-                  firstInputRef = false
-                  inputRef(node)
-                }
-              },
-              onChange: (event) => {
-                const mins = hhmmToMinutes(event.target.value)
-                if (mins === null) return
-                const base = baseRows()
-                base[rowIndex] = { ...base[rowIndex], fromMinutes: mins }
-                onChange(base)
-              },
-            }),
-          ),
-          h(
-            'label',
-            { style: { fontSize: 11, color: 'var(--acc-fg-weak)', display: 'flex', alignItems: 'center', gap: '4px' } },
-            t('about.windowTo'),
-            h('input', {
-              type: 'time',
-              className: 'acc-input',
-              value: minutesToHHMM(row.toMinutes),
-              'aria-label': `${t('about.windowTo')} ${rowIndex + 1}`,
-              onChange: (event) => {
-                const mins = hhmmToMinutes(event.target.value)
-                if (mins === null) return
-                const base = baseRows()
-                base[rowIndex] = { ...base[rowIndex], toMinutes: mins }
-                onChange(base)
-              },
-            }),
-          ),
-          h(
-            'span',
-            { style: { fontSize: 11, color: 'var(--acc-fg-weak)' } },
-            (() => {
-              const range = beijingRange(row.fromMinutes, row.toMinutes).split('–')
-              return t('about.windowBeijing', { from: range[0], to: range[1] })
-            })(),
-          ),
-          h(
-            C.Btn,
-            {
-              tone: 'ghost',
-              onClick: () => {
-                const base = baseRows()
-                base.splice(rowIndex, 1)
-                onChange(base)
-              },
-            },
-            t('about.deleteWindow'),
-          ),
-        ),
-      )),
-      h(
-        'div',
-        { className: 'acc-row', style: { gap: '8px' } },
-        h(
-          C.Btn,
-          {
-            tone: 'ghost',
-            onClick: () => {
-              const base = baseRows()
-              const last = base[base.length - 1] || { days: [1, 2, 3, 4, 5], fromMinutes: 600, toMinutes: 720 }
-              base.push({ days: [...last.days], fromMinutes: Math.min(1380, last.toMinutes), toMinutes: Math.min(1440, last.toMinutes + 60) })
-              onChange(base)
-            },
-          },
-          t('about.addWindow'),
-        ),
-        !isEmpty ? h(C.Btn, { tone: 'ghost', onClick: () => onChange([]) }, t('about.clearWindows')) : null,
-      ),
-    )
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Unified PrefsForm — incremental draft + single sticky save bar            */
-  /* ------------------------------------------------------------------------ */
-
   function PrefsForm(props) {
-    const { categoryId, t, fields, spec, title, hint, notices, onSavedView, onDirtyChange, advancedLabelKey, advancedHint } = props
+    const { categoryId, t, fields, spec, title, hint, notices, onSavedView, onDirtyChange, advancedLabelKey, advancedHint, stickyBar = true } = props
     const [edits, setEdits] = useState({})
     const [pendingReset, setPendingReset] = useState({})
     const [rowErrors, setRowErrors] = useState({})
@@ -585,23 +365,6 @@
           draft === true ? t('temp.on') : t('temp.off'),
         )
       }
-      if (item.kind === 'peak-windows') {
-        return h(PeakWindowsEditor, { t, value: draft, onChange: setValue, inputRef: fieldRef })
-      }
-      if (item.kind === 'date-list') {
-        return h('textarea', {
-          className: 'acc-textarea',
-          rows: 3,
-          style: { width: '220px', maxWidth: '100%' },
-          value: draft ?? '',
-          'aria-label': t(item.labelKey),
-          'aria-invalid': rowError ? true : undefined,
-          'aria-describedby': rowError ? `pref-err-${item.key}` : undefined,
-          placeholder: '2026-01-01',
-          ref: fieldRef,
-          onChange: (event) => setValue(event.target.value),
-        })
-      }
       if (item.kind === 'json-array') {
         return h(
           'div',
@@ -755,7 +518,7 @@
         : null,
       h(
         'div',
-        { className: 'acc-pref-savebar' },
+        { className: 'acc-pref-savebar', style: stickyBar === false ? { position: 'static', boxShadow: 'none', marginTop: '8px' } : undefined },
         h(
           'span',
           { style: { fontSize: 11, color: 'var(--acc-fg-weak)', marginRight: 'auto' } },
@@ -872,149 +635,6 @@
 
   /* ------------------------------------------------------------------------ */
   /* Pricing & peak category                                                   */
-  /* ------------------------------------------------------------------------ */
-
-  function PricingCategory(props) {
-    const { t, fields, onSavedView, onDirtyChange } = props
-    const [modalOpen, setModalOpen] = useState(false)
-    const [priceNonce, setPriceNonce] = useState(0)
-    const pricesSummary = ACC.useAsync((context) => ACC.api('usage.prices', {}, context), [priceNonce])
-    const overrideCount = pricesSummary.data && Array.isArray(pricesSummary.data.overrides) ? pricesSummary.data.overrides.length : 0
-    const closeModal = () => {
-      setModalOpen(false)
-      setPriceNonce((nonce) => nonce + 1)
-    }
-
-    const spec = [
-      {
-        key: 'usageBuiltinPrices',
-        kind: 'bool',
-        labelKey: 'about.f.usageBuiltinPrices',
-        hintKey: 'about.h.usageBuiltinPrices',
-        renderNotice: ({ item, t: tt, value, onChange }) => (value !== true
-          ? h(
-              C.Notice,
-              { tone: 'warn' },
-              h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-start' } },
-                h('span', null, tt('about.warnBuiltinPrices')),
-                h(C.Btn, { tone: 'ghost', onClick: () => onChange(true) }, tt('about.reenableBuiltin')),
-              ),
-            )
-          : null),
-      },
-      {
-        key: 'usageOffPeakRatio',
-        kind: 'number',
-        min: 0.1,
-        max: 1,
-        step: 0.05,
-        unitFor: (value) => {
-          const text = String(value ?? '').trim()
-          const amount = Number(text)
-          return text !== '' && Number.isFinite(amount) ? `${Math.round(amount * 100)}%` : ''
-        },
-        labelKey: 'about.f.usageOffPeakRatio',
-        hintKey: 'about.h.usageOffPeakRatio',
-      },
-      { key: 'usageOutlierFactor', kind: 'int', min: 2, max: 20, labelKey: 'about.f.usageOutlierFactor', hintKey: 'about.h.usageOutlierFactor', advanced: true },
-      { key: 'usagePeakHolidays', kind: 'date-list', labelKey: 'about.f.usagePeakHolidays', hintKey: 'about.h.usagePeakHolidays', advanced: true },
-      { key: 'usagePeakWindows', kind: 'peak-windows', labelKey: 'about.peakWindowsLabel', hintKey: 'about.peakWindowsHint', advanced: true },
-    ]
-
-    return h(
-      'div',
-      { style: STACK },
-      h(PrefsForm, {
-        categoryId: 'pricing',
-        t,
-        fields,
-        spec,
-        title: t('about.pricingGroup'),
-        hint: t('about.pricingGroupHint'),
-        advancedLabelKey: 'about.pricingAdvanced',
-        advancedHint: t('about.peakWindowsHistoricalNote'),
-        onSavedView,
-        onDirtyChange,
-      }),
-      h(
-        'section',
-        { className: 'acc-card' },
-        h(
-          'div',
-          { className: 'acc-card-head', style: { borderBottom: 'none' } },
-          h('div', { className: 'acc-card-heading' }, h('h3', { className: 'acc-card-title' }, t('about.overridesRowLabel'))),
-          h(
-            'div',
-            { className: 'acc-card-actions' },
-            h(C.Badge, { tone: overrideCount > 0 ? 'info' : 'neutral' }, ACC.fmt.num(overrideCount)),
-            h(C.Btn, { tone: 'ghost', onClick: () => setModalOpen(true) }, t('about.overridesManage')),
-          ),
-        ),
-      ),
-      modalOpen
-        ? h(
-            C.Modal,
-            {
-              title: t('about.overridesModalTitle'),
-              onClose: closeModal,
-              footer: h(C.Btn, { onClick: closeModal }, t('common.close')),
-            },
-            h(ACC.usageSettings.PricingPanel, { t, onChanged: () => setPriceNonce((nonce) => nonce + 1) }),
-          )
-        : null,
-    )
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Quota category                                                            */
-  /* ------------------------------------------------------------------------ */
-
-  function QuotaCategory(props) {
-    const { t, fields, onSavedView, onDirtyChange } = props
-    const [catalogOpen, setCatalogOpen] = useState(false)
-    const spec = [
-      { key: 'quotaAutoDetect', kind: 'bool', labelKey: 'about.f.quotaAutoDetect', hintKey: 'about.h.quotaAutoDetect' },
-      { key: 'quotaDetectLocalLogins', kind: 'bool', labelKey: 'about.f.quotaDetectLocalLogins', hintKey: 'about.h.quotaDetectLocalLogins' },
-      { key: 'quotaCacheSeconds', kind: 'int', min: 0, max: 3600, unitKey: 'about.unitSeconds', labelKey: 'about.f.quotaCacheSeconds', hintKey: 'about.h.quotaCacheSeconds', advanced: true },
-      { key: 'quotaProxy', kind: 'text', placeholderKey: 'about.quotaProxyPlaceholder', labelKey: 'about.f.quotaProxy', hintKey: 'about.h.quotaProxy', advanced: true },
-      { key: 'quotaProviders', kind: 'json-array', placeholderKey: 'about.quotaProvidersPlaceholder', labelKey: 'about.f.quotaProviders', hintKey: 'about.h.quotaProviders', advanced: true },
-    ]
-    return h(
-      'div',
-      { style: STACK },
-      h(PrefsForm, {
-        categoryId: 'quota',
-        t,
-        fields,
-        spec,
-        title: t('about.quotaGroup'),
-        hint: t('about.quotaGroupHint'),
-        advancedLabelKey: 'about.quotaAdvanced',
-        onSavedView,
-        onDirtyChange,
-      }),
-      h(
-        'div',
-        { style: { border: '0.5px solid var(--acc-border)', borderRadius: 'var(--acc-radius)' } },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'acc-disclosure-head',
-            'aria-expanded': catalogOpen,
-            onClick: () => setCatalogOpen(!catalogOpen),
-            style: { width: '100%', background: 'none', border: 0, textAlign: 'left' },
-          },
-          h('span', { 'aria-hidden': 'true', className: 'acc-muted', style: { marginRight: '6px' } }, catalogOpen ? '▾' : '▸'),
-          h('span', { style: { fontSize: 12 } }, t('about.quotaCatalogLabel')),
-        ),
-        catalogOpen ? h('div', { style: { padding: '0 12px 10px' } }, h(ACC.usageSettings.QuotaCatalog, { t })) : null,
-      ),
-    )
-  }
-
   /* ------------------------------------------------------------------------ */
   /* System / Advanced & backups                                               */
   /* ------------------------------------------------------------------------ */
@@ -1220,10 +840,6 @@
       const shared = { t, fields, onSavedView: setPrefsView, onDirtyChange }
       if (category === 'usage') {
         body = h(UsageCategory, { ...shared, summary: summary.data, onSummaryRefresh: refreshSummary })
-      } else if (category === 'pricing') {
-        body = h(PricingCategory, shared)
-      } else if (category === 'quota') {
-        body = h(QuotaCategory, shared)
       } else {
         body = h(SystemCategory, shared)
       }
@@ -1271,6 +887,9 @@
         : null,
     )
   }
+
+  // Reused by the Usage dashboard for subscription quota source settings.
+  ACC.prefsForm = { PrefsForm }
 
   ACC.registerPage({
     id: 'about',
