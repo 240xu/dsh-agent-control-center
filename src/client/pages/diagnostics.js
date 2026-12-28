@@ -136,11 +136,11 @@
   /** Two-column compact impact/action grid shared by problem cards and check rows. */
   function ImpactActionGrid(props) {
     const { t, id } = props
-    const labelStyle = { fontSize: '11px', lineHeight: '18px', color: 'var(--acc-fg-weak)' }
+    const labelStyle = { fontSize: '11px', lineHeight: '18px', color: 'var(--acc-fg-weak)', whiteSpace: 'nowrap' }
     const bodyStyle = { fontSize: '12px', lineHeight: '18px', color: 'var(--acc-fg)', minWidth: 0, wordBreak: 'break-word' }
     return h(
       'div',
-      { style: { display: 'grid', gridTemplateColumns: 'minmax(36px, 64px) minmax(0, 1fr)', gap: '2px 8px', alignItems: 'start' } },
+      { style: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: '8px', rowGap: '2px', alignItems: 'start' } },
       h('span', { style: labelStyle }, t('diagnostics.impact')),
       h('div', { style: bodyStyle }, t(`diagnostics.impact.${id}`)),
       h('span', { style: labelStyle }, t('diagnostics.action')),
@@ -320,7 +320,14 @@
     const hasActions = row.fixable === true || canNavigate
     return h(
       'div',
-      { className: 'acc-card', style: { padding: '10px 12px', gap: '8px' } },
+      {
+        className: 'acc-card',
+        style: {
+          padding: '10px 12px',
+          gap: '8px',
+          borderLeft: row.status === 'error' ? '3px solid var(--acc-danger)' : row.status === 'warn' ? '3px solid var(--acc-warn)' : undefined,
+        },
+      },
       h(
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
@@ -1002,15 +1009,14 @@
     )
   }
 
-  /** Origins sub-view: allow-list, listener, counts, opt-in probe results and recent decisions. */
+  /** Origins sub-view: listener, advertised address, counts, recent decisions and notes. */
   function OriginsDetail(props) {
-    const { t, data, loading, onProbe } = props
-    const configured = Array.isArray(data.configured) ? data.configured.filter((item) => isRecord(item)) : []
+    const { t, data } = props
     const recent = Array.isArray(data.recent) ? data.recent.filter((item) => isRecord(item)) : []
-    const probes = Array.isArray(data.probes) ? data.probes.filter((item) => isRecord(item)) : []
     const counts = isRecord(data.counts) ? data.counts : {}
     const notes = Array.isArray(data.notes) ? data.notes.map((note) => hostText(note)).filter((note) => note.length > 0) : []
     const listener = isRecord(data.listener) ? data.listener : null
+    const listenerError = listener !== null ? hostText(listener.advertisedError) : ''
     const advertisedUrl = textOf(data.advertisedUrl)
     const enforcement = textOf(data.enforcement)
     return h(
@@ -1028,11 +1034,6 @@
         h(Metric, { label: t('diagnostics.originsCounts403'), value: countText(counts.rejected403) }),
         h(Metric, { label: t('diagnostics.originsCounts401'), value: countText(counts.unauthorized401) }),
         h(Metric, { label: t('diagnostics.originsCountsAllowed'), value: countText(counts.allowed) }),
-        h(
-          C.Btn,
-          { tone: 'ghost', disabled: loading === true || typeof onProbe !== 'function', onClick: onProbe, title: t('diagnostics.originsTestHint') },
-          loading === true ? t('diagnostics.originsProbing') : t('diagnostics.originsTest'),
-        ),
       ),
       h(
         'div',
@@ -1043,7 +1044,7 @@
               'span',
               { className: 'acc-row', style: { gap: '5px', alignItems: 'center' } },
               h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${t('diagnostics.originsListener')}:`),
-              h(C.Mono, { text: `${textOf(listener.host) || EMPTY_VALUE}:${textOf(listener.protocol) || EMPTY_VALUE}` }),
+              h(C.Mono, { text: `${textOf(listener.host) || EMPTY_VALUE}${textOf(listener.protocol) ? ` · ${textOf(listener.protocol)}` : ''}` }),
             ),
         h(
           'span',
@@ -1053,73 +1054,10 @@
             ? h(C.Mono, { text: advertisedUrl })
             : h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.originsNoAdvertised')),
         ),
+        listenerError.length > 0
+          ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, `${t('diagnostics.originsListenerError')}: ${listenerError}`)
+          : null,
       ),
-      h(
-        'div',
-        { className: 'acc-row', style: { gap: '4px 8px', alignItems: 'center' } },
-        h('span', { className: 'acc-muted', style: { fontSize: '11px', flex: '0 0 auto' } }, `${t('diagnostics.originsConfigured')}:`),
-        configured.length === 0
-          ? h('span', { className: 'acc-muted', style: { fontSize: '11px' } }, t('diagnostics.originsConfiguredEmpty'))
-          : configured.map((entry, index) => {
-              const origin = textOf(entry.origin)
-              const authority = [textOf(entry.scheme), textOf(entry.authority)].filter((part) => part.length > 0).join(' · ')
-              return h(C.Mono, { key: `origin-${index}`, text: origin.length > 0 ? origin : EMPTY_VALUE, title: authority.length > 0 ? authority : undefined })
-            }),
-      ),
-      probes.length === 0
-        ? null
-        : h(
-            'div',
-            { style: STACK_STYLE },
-            h('div', { className: 'acc-section-title' }, t('diagnostics.originsProbesTitle')),
-            h(C.Table, {
-              columns: [
-                { key: 'host', label: t('diagnostics.originsColHost'), truncate: true },
-                { key: 'origin', label: t('diagnostics.originsColOrigin'), truncate: true },
-                {
-                  key: 'hostLayer',
-                  label: t('diagnostics.originsProbeHostLayer'),
-                  render: (row) => {
-                    const layer = isRecord(row.hostLayer) ? row.hostLayer : {}
-                    const verdict = textOf(layer.verdict)
-                    const detail = hostText(layer.detail)
-                    const tone = verdict === 'trusted' ? 'success' : verdict === 'untrusted' ? 'danger' : 'warn'
-                    const label = verdict === 'trusted'
-                      ? t('diagnostics.originsLayerTrusted')
-                      : verdict === 'untrusted'
-                        ? t('diagnostics.originsLayerUntrusted')
-                        : t('diagnostics.originsLayerUnknown')
-                    return h(C.Badge, { tone, title: detail || undefined }, label)
-                  },
-                },
-                {
-                  key: 'pluginLayer',
-                  label: t('diagnostics.originsProbePluginLayer'),
-                  render: (row) => {
-                    const layer = isRecord(row.pluginLayer) ? row.pluginLayer : {}
-                    const code = textOf(layer.code)
-                    const hint = originHint(layer, t)
-                    return h(
-                      C.Badge,
-                      { tone: layer.accepted === true ? 'success' : 'danger', title: hint || undefined },
-                      originCodeLabel(code, hostText(layer.verdict), t),
-                    )
-                  },
-                },
-                {
-                  key: 'detail',
-                  label: t('diagnostics.originsProbeDetail'),
-                  render: (row) => {
-                    const hostLayer = isRecord(row.hostLayer) ? row.hostLayer : {}
-                    const pluginLayer = isRecord(row.pluginLayer) ? row.pluginLayer : {}
-                    const detail = hostText(hostLayer.detail) || originHint(pluginLayer, t)
-                    return h('span', { className: 'acc-muted', style: { fontSize: '11px', lineHeight: '16px', wordBreak: 'break-word' } }, detail || EMPTY_VALUE)
-                  },
-                },
-              ],
-              rows: probes,
-            }),
-          ),
       h('div', { className: 'acc-section-title' }, t('diagnostics.originsRecentTitle')),
       recent.length === 0
         ? h('div', { className: 'acc-muted', style: { fontSize: '12px', lineHeight: '18px' } }, t('diagnostics.originsNoRecent'))
@@ -1184,7 +1122,7 @@
     if (tab === 'sections') return h(SectionsDetail, { t, data })
     if (tab === 'drift') return h(DriftDetail, { t, data, loading, onDeep: props.onDeep })
     if (tab === 'compat') return h(CompatDetail, { t, data })
-    if (tab === 'origins') return h(OriginsDetail, { t, data, loading, onProbe: props.onProbe })
+    if (tab === 'origins') return h(OriginsDetail, { t, data })
     return null
   }
 
@@ -1197,7 +1135,7 @@
         if (retained.available === false && (tab !== 'drift' || textOf(retained.reason).length > 0 || textOf(retained.hint).length > 0)) {
           return h(UnavailableBox, { t, data: retained, onRetry: props.onRetry })
         }
-        return h(TechSubBody, { t, tab, data: retained, loading: true, onDeep: props.onDeep, onProbe: props.onProbe })
+        return h(TechSubBody, { t, tab, data: retained, loading: true, onDeep: props.onDeep })
       }
       return h(C.Loading, { label: t('diagnostics.techLoading') })
     }
@@ -1208,7 +1146,7 @@
     if (data.available === false && (tab !== 'drift' || textOf(data.reason).length > 0 || textOf(data.hint).length > 0)) {
       return h(UnavailableBox, { t, data, onRetry: props.onRetry })
     }
-    return h(TechSubBody, { t, tab, data, loading: false, onDeep: props.onDeep, onProbe: props.onProbe })
+    return h(TechSubBody, { t, tab, data, loading: false, onDeep: props.onDeep })
   }
 
   /** Body of the technical details disclosure: summary aggregates plus sub-view tabs. */
@@ -1282,7 +1220,6 @@
             state: props.subStates[props.tab],
             onRetry: () => props.onRetrySub(props.tab),
             onDeep: props.onDeep,
-            onProbe: props.onProbe,
           })
     return h(
       'div',
@@ -1300,7 +1237,7 @@
       }),
       h(
         'div',
-        { className: 'acc-tabs', role: 'tablist', 'aria-label': t('diagnostics.techTabsAria'), 'aria-orientation': 'horizontal' },
+        { className: 'acc-tabs acc-subtabs', role: 'tablist', 'aria-label': t('diagnostics.techTabsAria'), 'aria-orientation': 'horizontal' },
         TECH_TABS.map((key) =>
           h(
             'button',
@@ -1437,22 +1374,6 @@
 
     const checkBundles = () => loadSub('drift', { includeBundles: true })
 
-    const probeOrigins = () => {
-      let host = ''
-      let origin = ''
-      try {
-        if (typeof window !== 'undefined' && window.location) {
-          host = String(window.location.host || '')
-          origin = String(window.location.origin || '')
-        }
-      } catch {
-        host = ''
-        origin = ''
-      }
-      if (host.length === 0) return
-      loadSub('origins', { probe: [{ host, origin }] })
-    }
-
     const toggle = () => {
       if (open) {
         abortAll()
@@ -1502,7 +1423,6 @@
         onSelectTab: selectTab,
         onRetrySub: (key) => loadSub(key, {}),
         onDeep: checkBundles,
-        onProbe: probeOrigins,
       }),
     )
   }
@@ -1588,69 +1508,6 @@
             { disabled: exporting !== null, onClick: () => onExport('json') },
             exporting === 'json' ? t('diagnostics.exporting') : t('diagnostics.exportJson'),
           ),
-        ),
-      ),
-    )
-  }
-
-  /**
-   * The prompt panel: generated text stays editable, and the question line can
-   * be re-aimed and regenerated without losing anything already copied.
-   * @param {{ t: Function, prompt: any, question: string, onQuestion: Function, busy: boolean, onRegenerate: Function, onClose: Function }} props
-   */
-  function PromptPanel(props) {
-    const { t, prompt } = props
-    const [draft, setDraft] = ACC.useState(prompt.text)
-    ACC.useEffect(() => setDraft(prompt.text), [prompt.text])
-    const meta = [
-      t('diagnostics.promptMeta', {
-        kb: (prompt.bytes / 1024).toFixed(1),
-        errors: String(prompt.items.error),
-        warns: String(prompt.items.warn),
-      }),
-      prompt.redactions > 0 ? t('diagnostics.promptRedactions', { count: String(prompt.redactions) }) : null,
-      prompt.truncated > 0 ? t('diagnostics.promptTruncated', { count: String(prompt.truncated) }) : null,
-    ].filter(Boolean)
-    return h(
-      C.Card,
-      {
-        title: t('diagnostics.promptTitle'),
-        subtitle: t('diagnostics.promptSubtitle'),
-        actions: h(C.Btn, { tone: 'ghost', onClick: props.onClose }, t('common.close')),
-      },
-      h(
-        'div',
-        { style: STACK_STYLE },
-        h(
-          'div',
-          { className: 'acc-row', style: { gap: '8px', alignItems: 'center' } },
-          h('span', { id: 'acc-diagnostics-prompt-question', className: 'acc-muted', style: { flex: '0 0 auto' } }, t('diagnostics.promptQuestion')),
-          h('input', {
-            type: 'text',
-            className: 'acc-input',
-            value: props.question,
-            placeholder: t('diagnostics.promptQuestionHint'),
-            'aria-label': t('diagnostics.promptQuestion'),
-            'aria-labelledby': 'acc-diagnostics-prompt-question',
-            onChange: (event) => props.onQuestion(event.target.value),
-            style: { flex: '1 1 260px', minWidth: 0 },
-          }),
-          h(C.Btn, { disabled: props.busy, onClick: props.onRegenerate }, props.busy ? t('diagnostics.promptGenerating') : t('diagnostics.promptRegenerate')),
-        ),
-        h('textarea', {
-          className: 'acc-textarea',
-          value: draft,
-          onChange: (event) => setDraft(event.target.value),
-          spellCheck: 'false',
-          rows: 14,
-          'aria-label': t('diagnostics.promptTitle'),
-          style: { width: '100%', minHeight: '240px' },
-        }),
-        h(
-          'div',
-          { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-          h(CopyButton, { text: draft, t, label: t('diagnostics.promptCopy'), title: t('diagnostics.promptCopyHint') }),
-          h('span', { className: 'acc-muted', 'aria-live': 'polite' }, meta.join(' · ')),
         ),
       ),
     )
@@ -1762,26 +1619,6 @@
     const [exporting, setExporting] = ACC.useState(null)
     const [exported, setExported] = ACC.useState(null)
     const [exportError, setExportError] = ACC.useState(null)
-    const [prompt, setPrompt] = ACC.useState(null)
-    const [promptQuestion, setPromptQuestion] = ACC.useState('')
-    const [promptBusy, setPromptBusy] = ACC.useState(false)
-    const [promptError, setPromptError] = ACC.useState(null)
-    // The server derives the question from the worst failing group; the field
-    // stays empty until the operator types their own wording.
-    const buildPrompt = ACC.useCallback(async (question) => {
-      setPromptError(null)
-      setPromptBusy(true)
-      try {
-        const params = question.length > 0 ? { question } : {}
-        const result = await ACC.api('diagnostics.prompt', params)
-        setPrompt(result)
-      } catch (error) {
-        setPromptError(error)
-      } finally {
-        setPromptBusy(false)
-      }
-    }, [])
-
     const fixingRef = ACC.useRef(false)
     const runFix = ACC.useCallback(async (id) => {
       if (fixingRef.current) return
@@ -1870,7 +1707,6 @@
                   { tone: 'primary', onClick: rerun, disabled: state.status === 'loading' && hasReport },
                   state.status === 'loading' && hasReport ? t('diagnostics.running') : t('diagnostics.run'),
                 ),
-            h(C.Btn, { disabled: promptBusy, onClick: () => buildPrompt(promptQuestion) }, promptBusy ? t('diagnostics.promptGenerating') : t('diagnostics.promptOpen')),
             h(
               C.Btn,
               {
@@ -1888,18 +1724,6 @@
       exportError ? h(C.ErrorBox, { error: exportError, label: t('diagnostics.exportFailed') }) : null,
       fixError ? h(C.ErrorBox, { error: fixError, label: t('diagnostics.fixFailed') }) : null,
       fixReport ? h(FixReportNotice, { report: fixReport, t }) : null,
-      promptError ? h(C.ErrorBox, { error: promptError, label: t('diagnostics.promptFailed') }) : null,
-      prompt === null
-        ? null
-        : h(PromptPanel, {
-            t,
-            prompt,
-            question: promptQuestion,
-            onQuestion: setPromptQuestion,
-            busy: promptBusy,
-            onRegenerate: () => buildPrompt(promptQuestion),
-            onClose: () => setPrompt(null),
-          }),
       items.length === 0
         ? h(C.Empty, {
             title: t('diagnostics.empty'),

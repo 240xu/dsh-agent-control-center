@@ -1244,8 +1244,22 @@
       ),
       h(
         'div',
-        { 'data-heatmap-readout': 'true', 'aria-live': 'polite', style: { fontSize: 12, lineHeight: '18px', color: TOKENS.text, minHeight: '18px' } },
-        selected === null ? '' : describeHeatmapCell(selected, metric, t),
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minHeight: '18px' } },
+        h(
+          'div',
+          { 'data-heatmap-readout': 'true', 'aria-live': 'polite', style: { fontSize: 12, lineHeight: '18px', color: TOKENS.text, minHeight: '18px', minWidth: 0 } },
+          selected === null ? '' : describeHeatmapCell(selected, metric, t),
+        ),
+        h('input', {
+          type: 'range',
+          className: 'acc-heatmap-range',
+          'aria-label': t('usage.heatmapRange'),
+          'aria-valuetext': selected === null ? '' : describeHeatmapCell(selected, metric, t),
+          min: 0,
+          max: Math.max(0, cells.length - 1),
+          value: selectedIndex,
+          onChange: (event) => selectCell(cells[Number(event.target.value)]?.date || today),
+        }),
       ),
       h(
         'svg',
@@ -1277,16 +1291,6 @@
           )
         }),
       ),
-      h('input', {
-        type: 'range',
-        style: { width: '100%' },
-        'aria-label': t('usage.heatmapRange'),
-        'aria-valuetext': selected === null ? '' : describeHeatmapCell(selected, metric, t),
-        min: 0,
-        max: Math.max(0, cells.length - 1),
-        value: selectedIndex,
-        onChange: (event) => selectCell(cells[Number(event.target.value)]?.date || today),
-      }),
       metric === 'cost' && (currencies.size > 1 || hasMixedDay)
         ? h('span', { className: 'acc-muted', style: { fontSize: 11, lineHeight: '16px' } }, t('usage.heatmapMultiCurrencyNote'))
         : null,
@@ -1402,28 +1406,37 @@
             key: 'model',
             label: t('usage.byModelColumnModel'),
             render: (row) => {
+              const modelName = hostText(row.model) || '—'
               const providers = Array.isArray(row.providers)
                 ? row.providers.map((entry) => hostText(entry?.provider)).filter((entry) => entry.length > 0)
                 : []
+              const price = typeof row.perMillion === 'number' && Number.isFinite(row.perMillion)
+                ? `${ACC.fmt.money(row.perMillion, row.currency || singleCurrency || 'USD', 3)}/M`
+                : null
+              const sub = [providers.join(', '), price].filter(Boolean).join(' · ')
               return h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
-                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, hostText(row.model) || '—'),
-                providers.length > 0
-                  ? h('span', { style: { fontSize: 11, color: TOKENS.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, providers.join(', '))
+                h('span', { title: modelName, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelName),
+                sub.length > 0
+                  ? h('span', { style: { fontSize: 11, color: TOKENS.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sub)
                   : null,
               )
             },
           },
-          { key: 'tokens', label: t('usage.byModelColumnTokens'), align: 'right', render: (row) => num(Number(row?.totals?.totalTokens ?? 0)) },
-          { key: 'calls', label: t('usage.byModelColumnCalls'), align: 'right', render: (row) => num(Number(row?.totals?.calls ?? 0)) },
           {
-            key: 'perMillion',
-            label: t('usage.byModelColumnPerMillion'),
+            key: 'tokens',
+            label: t('usage.byModelColumnTokens'),
             align: 'right',
-            render: (row) => (typeof row.perMillion === 'number' && Number.isFinite(row.perMillion) && row.currency
-              ? `${row.currency === 'CNY' ? '¥' : '$'}${Number(row.perMillion.toFixed(3))}`
-              : '—'),
+            render: (row) => {
+              const calls = num(Number(row?.totals?.calls ?? 0))
+              return h(
+                'div',
+                { style: { display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: 0 } },
+                h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, num(Number(row?.totals?.totalTokens ?? 0))),
+                h('span', { style: { fontSize: 11, color: TOKENS.faint, fontVariantNumeric: 'tabular-nums' } }, t('usage.callsShort', { count: calls })),
+              )
+            },
           },
           {
             key: 'cost',
@@ -1716,131 +1729,6 @@
    * is lazy as well.
    * @param {{ t: Function }} props
    */
-  function LimitsEditor(props) {
-    const t = props.t
-    const refreshToken = Number(props.refreshToken ?? 0)
-    const [limit, setLimit] = ACC.useState('')
-    const [busy, setBusy] = ACC.useState(false)
-    const [fieldError, setFieldError] = ACC.useState(null)
-    const [saveError, setSaveError] = ACC.useState(null)
-    const [saved, setSaved] = ACC.useState(false)
-    const [nonce, setNonce] = ACC.useState(0)
-    const state = ACC.useAsync((context) => ACC.api('usage.limits.get', {}, context), [nonce, refreshToken])
-    const FIELD_ERROR_ID = 'acc-max-log-mib-error'
-    const SAVE_ERROR_ID = 'acc-max-log-mib-save-error'
-
-    ACC.useEffect(() => {
-      if (state.status !== 'ready' || state.data === null || state.data === undefined) return
-      const bytes = state.data.maxLogBytes
-      setLimit(typeof bytes === 'number' && Number.isFinite(bytes) ? String(Math.round(bytes / (1024 * 1024))) : '')
-    }, [state.status, state.data])
-
-    ACC.useEffect(() => {
-      setSaved(false)
-    }, [refreshToken])
-
-    const onChange = ACC.useCallback((event) => {
-      setLimit(event.target.value)
-      setSaved(false)
-      setFieldError(null)
-      setSaveError(null)
-    }, [])
-
-    const save = ACC.useCallback(() => {
-      setBusy(true)
-      setFieldError(null)
-      setSaveError(null)
-      setSaved(false)
-      const mib = limit.trim() === '' ? null : Number(limit.trim())
-      if (mib !== null && (!Number.isFinite(mib) || mib < 1)) {
-        setFieldError(t('usage.limitInvalid'))
-        setBusy(false)
-        return
-      }
-      ACC.api('usage.limits.set', { maxLogBytes: mib === null ? null : Math.round(mib * 1024 * 1024) })
-        .then(() => {
-          setSaved(true)
-          setNonce((value) => value + 1)
-        })
-        .catch((reason) => {
-          const record = reason !== null && typeof reason === 'object' ? reason : {}
-          const rawMessage = record.message !== undefined ? record.message : reason
-          const message = hostText(rawMessage)
-          const hint = hostText(record.hint)
-          setSaveError({
-            message: message.length > 0 ? message : t('usage.endpointFailed'),
-            hint,
-          })
-        })
-        .finally(() => setBusy(false))
-    }, [limit, t])
-
-    const data = state.status === 'ready' && state.data && typeof state.data === 'object' ? state.data : {}
-    const source = String(data.source || '')
-    const sourceText =
-      source === 'settings' ? t('usage.endpointFromSettings')
-        : source === 'config' ? t('usage.endpointFromConfig')
-          : source === 'default' ? t('usage.endpointFromDefault')
-            : ''
-    const describedBy = [
-      fieldError !== null ? FIELD_ERROR_ID : '',
-      saveError !== null ? SAVE_ERROR_ID : '',
-    ].filter((id) => id.length > 0).join(' ')
-    const invalid = fieldError !== null || saveError !== null
-
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-      h(
-        'div',
-        { className: 'acc-row', style: { gap: '8px' } },
-        h('strong', { style: { fontSize: 13, color: TOKENS.text } }, t('usage.limitTitle')),
-        sourceText === '' ? null : h('span', { className: 'acc-muted', style: { fontSize: 11 } }, sourceText),
-      ),
-      state.status === 'loading' ? h(C.Loading, { label: t('common.loading') }) : null,
-      state.status === 'error' ? h(C.ErrorBox, { error: state.error, onRetry: state.reload }) : null,
-      state.status === 'ready'
-        ? h(
-            'div',
-            { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-            h('label', { className: 'acc-muted', htmlFor: 'acc-max-log-mib', style: { flex: '0 0 auto', fontSize: 12 } }, t('usage.limitLabel')),
-            h('input', {
-              id: 'acc-max-log-mib',
-              type: 'text',
-              className: 'acc-input acc-mono',
-              value: limit,
-              placeholder: String(Math.round((data.defaultMaxLogBytes || 0) / (1024 * 1024)) || '128'),
-              onChange,
-              spellCheck: 'false',
-              'aria-invalid': invalid ? 'true' : undefined,
-              'aria-describedby': describedBy.length > 0 ? describedBy : undefined,
-              style: { flex: '1 1 140px', maxWidth: '160px', minWidth: 0 },
-            }),
-            h(C.Btn, { tone: 'primary', disabled: busy, onClick: save }, busy ? t('usage.endpointSaving') : t('usage.endpointSave')),
-          )
-        : null,
-      fieldError !== null
-        ? h(C.Notice, { tone: 'danger' }, h('span', { id: FIELD_ERROR_ID }, fieldError))
-        : null,
-      saveError !== null
-        ? h(
-            C.Notice,
-            { tone: 'danger' },
-            h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-              h('span', { id: SAVE_ERROR_ID }, saveError.message),
-              saveError.hint.length > 0
-                ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, saveError.hint)
-                : null,
-            ),
-          )
-        : null,
-      state.status === 'ready' ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.limitHint')) : null,
-      saved ? h('span', { style: { fontSize: 11, color: TOKENS.weak } }, t('usage.endpointSaved')) : null,
-    )
-  }
-
   const DIAGNOSE_ISSUE_KEYS = {
     'invalid-day-keys': 'usage.diagnoseIssueInvalidDayKeys',
     'stale-days': 'usage.diagnoseIssueStaleDays',
@@ -2709,7 +2597,7 @@
 
   /** Advanced body: log limit, scope, price caliber, consistency and replay detail. */
   function AdvancedBody(props) {
-    const { overview, t, quotaState, onRefreshQuota, onRecomputed, onPricesChanged } = props
+    const { overview, t, onRecomputed, onPricesChanged } = props
     const [refreshToken, setRefreshToken] = useState(0)
     const onRecomputeDone = useCallback(() => {
       setRefreshToken((value) => value + 1)
@@ -2761,7 +2649,7 @@
   }
 
   function AdvancedSection(props) {
-    const { overview, t, quotaState, onRefreshQuota, onRecomputed, onPricesChanged } = props
+    const { overview, t, onRecomputed, onPricesChanged } = props
     const [open, setOpen] = useState(false)
     return h(C.Disclosure, {
       open,
@@ -2771,8 +2659,6 @@
       children: h(AdvancedBody, {
         overview,
         t,
-        quotaState,
-        onRefreshQuota,
         onRecomputed,
         onPricesChanged,
       }),
@@ -2835,7 +2721,7 @@
 
   /** Page root: the host content column already scrolls, so no height/overflow. */
   function pageRoot(children) {
-    return h('div', { style: PAGE_STYLE }, children)
+    return h('div', { className: 'acc-usage-page', style: PAGE_STYLE }, children)
   }
 
   /* ------------------------------------------------------------------------ */
@@ -3036,18 +2922,18 @@
           },
         },
         h('span', { style: { fontSize: 11, lineHeight: '16px', color: TOKENS.weak } }, label),
-        ' ',
         h(
           'strong',
           {
             style: {
-              fontSize: 13,
+              fontSize: 12,
               lineHeight: '18px',
               color: hasDayData && pending !== true ? TOKENS.text : TOKENS.faint,
               fontWeight: 500,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
+              fontVariantNumeric: 'tabular-nums',
             },
           },
           value,
@@ -3143,7 +3029,7 @@
         },
         h(
           'div',
-          { className: 'acc-grid-fit', style: { alignItems: 'start' } },
+          { className: 'acc-metric-grid' },
           h(Metric, {
             label: t('usage.statCost'),
             value: costText,
@@ -3162,7 +3048,7 @@
         ),
         h(
           'div',
-          { className: 'acc-grid-fit', style: { gap: '6px' } },
+          { className: 'acc-bucket-grid' },
           bucketCell(t('usage.statInput'), cellValue(totals.uncachedInputTokens), t('usage.statInputTitle')),
           bucketCell(t('usage.statCacheRead'), cellValue(totals.cacheReadTokens)),
           bucketCell(t('usage.statCacheWrite'), cellValue(totals.cacheWriteTokens)),
@@ -3203,13 +3089,13 @@
         h(
           'div',
           { style: { padding: '10px 0', borderTop: `0.5px solid ${TOKENS.border}` } },
-          h(AdvancedSection, { overview, t, quotaState, onRefreshQuota: refreshQuota, onRecomputed: refreshOverview, onPricesChanged: refreshAfterPricing }),
+          h(AdvancedSection, { overview, t, onRecomputed: refreshOverview, onPricesChanged: refreshAfterPricing }),
         ),
       ),
     ])
   }
 
-  ACC.usageSettings = { PricingPanel, QuotaCatalog, LimitsEditor }
+  ACC.usageSettings = { PricingPanel, QuotaCatalog }
 
   ACC.registerPage({
     id: 'usage',

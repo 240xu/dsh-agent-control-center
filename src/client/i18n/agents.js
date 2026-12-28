@@ -50,9 +50,6 @@ ACC.addI18n({
     'agents.line': '行',
     'agents.gotoLine': '定位到第 {line} 行',
     'agents.fix': '建议',
-    'agents.ignore': '忽略',
-    'agents.unignore': '取消忽略',
-    'agents.ignoredBadge': '已忽略',
 
     'agents.scopeTitle': '范围与预算',
     'agents.scopeHint': '工作目录、预算与来源',
@@ -244,9 +241,6 @@ ACC.addI18n({
     'agents.line': 'Line',
     'agents.gotoLine': 'Jump to line {line}',
     'agents.fix': 'Fix',
-    'agents.ignore': 'Ignore',
-    'agents.unignore': 'Unignore',
-    'agents.ignoredBadge': 'Ignored',
 
     'agents.scopeTitle': 'Scope and budget',
     'agents.scopeHint': 'Working directory, budget and sources',

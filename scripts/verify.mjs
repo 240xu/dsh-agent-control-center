@@ -90,8 +90,12 @@ const REQUIRED = [
   'scripts/build-client.mjs',
   'src/client/kernel.js',
   'src/client/app.js',
+  'src/client/components/tools-panel.js',
+  'src/client/pages/about.js',
+  'src/client/i18n/about.js',
   'src/client/i18n/common.js',
   'src/client/i18n/templates.js',
+  'src/client/i18n/tools.js',
 ]
 // The host entry declares its own VERSION literal; a release that bumps one and
 // not the other would report a wrong version in /health.
@@ -107,7 +111,7 @@ for (const relative of REQUIRED) {
 
 const MODULES = [
   ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
-  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/tools.test.mjs'],
+  ['tools', 'lib/modules/b-tools.js', 'src/client/components/tools-panel.js', 'src/client/i18n/tools.js', 'tests/tools.test.mjs'],
   ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
   ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
@@ -136,8 +140,10 @@ for (const [id, host, page, i18n, test] of MODULES) {
 // the dictionaries. A typo used to surface only as a raw key in the rendered
 // panel, so this gate turns it into a build failure.
 {
+  const componentFiles = (await readdir(path.join(ROOT, 'src/client/components'))).filter((name) => name.endsWith('.js')).sort().map((name) => `src/client/components/${name}`)
   const sources = [
     ...MODULES.map(([, , page]) => page).filter((page) => page !== null),
+    ...componentFiles,
     'src/client/app.js',
   ]
   // Scan the directory, not the module table: a fragment bundled by build-client
@@ -287,14 +293,17 @@ if (problems.length > 0) {
  */
 async function checkDesignRules() {
   const dir = path.join(ROOT, 'src', 'client', 'pages')
+  const componentDir = path.join(ROOT, 'src', 'client', 'components')
   const files = (await readdir(dir)).filter((name) => name.endsWith('.js'))
+  const componentFiles = (await readdir(componentDir)).filter((name) => name.endsWith('.js'))
   const ALLOWED_SIZES = new Set([10, 11, 12, 13, 14, 15, 18, 20])
   const sources = [
     await readFile(path.join(ROOT, 'src', 'client', 'app.js'), 'utf8'),
     await readFile(path.join(ROOT, 'src', 'client', 'kernel.js'), 'utf8'),
   ]
   for (const name of files) sources.push(await readFile(path.join(dir, name), 'utf8'))
-  const labels = ['src/client/app.js', 'src/client/kernel.js', ...files.map((name) => `src/client/pages/${name}`)]
+  for (const name of componentFiles) sources.push(await readFile(path.join(componentDir, name), 'utf8'))
+  const labels = ['src/client/app.js', 'src/client/kernel.js', ...files.map((name) => `src/client/pages/${name}`), ...componentFiles.map((name) => `src/client/components/${name}`)]
   for (const [text, label] of sources.map((text, index) => [text, labels[index]])) {
     for (const match of text.matchAll(/font-?weight:\s*['"]?(\d{3})/gi)) {
       if (Number(match[1]) > 500) problems.push(`${label}: font-weight ${match[1]} exceeds the 500 ceiling`)

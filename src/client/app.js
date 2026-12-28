@@ -415,19 +415,18 @@ body, .acc-root {
 .acc-daily-chip .acc-daily-chip-strong { flex: none; font-weight: 500; white-space: nowrap; }
 
 /* ---- Settings & About integrated hub ---------------------------------- */
-.acc-about-hero { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 12px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
-.acc-about-logo { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--acc-radius-sm); background: var(--acc-hover); color: var(--acc-fg); flex-shrink: 0; }
-.acc-about-layout { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
-.acc-about-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
-.acc-about-nav-btn { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--acc-radius-sm); background: transparent; color: var(--acc-fg-weak); font: 12px/18px var(--acc-font); cursor: pointer; }
-.acc-about-nav-btn:hover { background: var(--acc-hover); color: var(--acc-fg); }
-.acc-about-nav-btn.is-active { background: var(--acc-selected); color: var(--acc-fg); font-weight: 500; }
+.acc-about-hero { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); }
+.acc-about-hero-main { min-width: 0; flex: 1 1 260px; }
+.acc-about-logo { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--acc-radius-sm); background: var(--acc-hover); color: var(--acc-fg); flex-shrink: 0; }
 .acc-about-pane { min-width: 0; }
-@media (max-width: 640px) {
-  .acc-about-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .acc-about-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; }
-  .acc-about-nav-btn { width: auto; }
-}
+.acc-pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; min-width: 0; border-top: 0.5px solid var(--acc-border); }
+.acc-pref-row:first-child { border-top: 0; }
+.acc-pref-label { min-width: 0; flex: 1 1 180px; }
+.acc-pref-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.acc-pref-controls .acc-input { width: 110px; min-width: 0; max-width: 100%; }
+.acc-pref-controls .acc-input-wide { width: 220px; }
+.acc-pref-row.is-dirty { background: color-mix(in srgb, var(--acc-accent) 5%, transparent); border-radius: 6px; }
+.acc-pref-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border: 0.5px solid var(--acc-card-stroke); border-radius: var(--acc-radius); background: var(--acc-card); box-shadow: 0 -2px 8px color-mix(in srgb, var(--acc-fg) 6%, transparent); }
 
 /* ---- usage calendar heatmap ------------------------------------------- */
 .acc-heatmap { display: block; width: 100%; max-width: 560px; height: auto; margin: 2px 0; }
@@ -438,6 +437,15 @@ body, .acc-root {
 .acc-heatmap rect[data-level="4"] { fill: var(--acc-accent); }
 .acc-heatmap rect[data-unknown="true"] { opacity: .28; }
 .acc-heatmap rect[data-selected="true"] { stroke: var(--acc-fg); stroke-width: 1.5; }
+.acc-heatmap-range { width: 140px; max-width: 100%; height: 16px; margin: 0; accent-color: var(--acc-accent); }
+
+/* ---- usage page responsive grids --------------------------------------- */
+.acc-usage-page { container-type: inline-size; }
+.acc-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: stretch; min-width: 0; }
+.acc-bucket-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+@container (max-width: 420px) {
+  .acc-metric-grid, .acc-bucket-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* ---- fallback dialog (only when the host Modal primitive is missing) ---- */
 .acc-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--acc-mask); animation: acc-fade-in .16s var(--acc-ease); }
@@ -501,14 +509,6 @@ body, .acc-root {
 `
 
 const ACC_PAGE_STORAGE_KEY = 'dsh-acc:page'
-
-/** Fallback one-line descriptions when a page registers no `descriptionKey`. */
-const ACC_PAGE_DESCRIPTIONS = {
-  overview: 'nav.desc.overview',
-  agents: 'nav.desc.agents',
-  diagnostics: 'nav.desc.diagnostics',
-  usage: 'nav.desc.usage',
-}
 
 /**
  * The one settings page. Owns the single-row page navigation only; each page
@@ -944,7 +944,7 @@ function ModelsTemperatureCard(props) {
       h(
         C.Btn,
         { tone: 'primary', disabled: saving || parsed === null || !dirty, onClick: save },
-        saving ? t('common.loading') : t('common.save'),
+        saving ? t('common.loading') : t('temp.save'),
       ),
       notice === 'saved' && !dirty
         ? h('span', { style: { fontSize: '12px', color: 'var(--acc-fg-weak)' } }, t('temp.saved'))
@@ -1160,7 +1160,7 @@ function ModelsTimezoneCard(props) {
         onBlur: () => { if (canonical !== null) setValueText(canonical) },
       }),
       h('datalist', { id: listId }, allZones.map((zone) => h('option', { key: zone, value: zone }))),
-      h(C.Btn, { tone: 'primary', disabled: saving || canonical === null || !dirty, onClick: save }, saving ? t('common.loading') : t('common.save')),
+      h(C.Btn, { tone: 'primary', disabled: saving || canonical === null || !dirty, onClick: save }, saving ? t('common.loading') : t('tz.save')),
       saved.source === 'state' && configValue
         ? h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetToConfig, title: configValue }, t('tz.resetConfig'))
         : null,

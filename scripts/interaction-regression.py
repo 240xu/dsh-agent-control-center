@@ -2,16 +2,15 @@
 """Per-page interaction regression for the simplified Agent Control Center UI.
 
 Drives a real Chrome against a running verification instance and asserts one or
-two concrete interactions for each current surface: the four console pages
-(Overview, AGENTS.md, Diagnostics and the More hub), the Usage first-level
-section (including the 0.39.x usage calendar heatmap and the pricing/peak
-panel), and the removed pages' absence from the console navigation. The More
-hub is exercised read-only across its six panels (tools, runtime, instruction
-preview, sessions, workspace, remote) without invoking any write action. It is
-read-only (never saves a file, never restores a backup, never applies a fix,
-never archives a session, never writes/clears the remote token, never packages a
-workspace, never applies a Cloudflare change, never rebuilds the usage ledger,
-never saves or deletes a price override) and is intentionally not part of
+two concrete interactions for each current surface: the three console pages
+(Settings & About, AGENTS.md, Diagnostics) and the Usage first-level settings
+section (including the usage calendar heatmap and the pricing/peak panel),
+without invoking any write action. The Settings & About hub is exercised
+read-only across its seven categories (model, usage, pricing, quota, system,
+tools, environment); previews and dialogs are closed without saving.
+It is read-only (never saves a file, never restores a backup, never applies a
+fix, never saves a settings field or price override, never rebuilds the usage
+ledger) and is intentionally not part of
 `node scripts/verify.mjs`: it needs Playwright, a Chrome binary, and a live
 host, so it runs on demand instead of on every gate.
 
@@ -54,21 +53,19 @@ ZH_UI_MARKERS = [
     "趋势与模型",
     "用量记录",
     "用量日历",
+    "数据维护",
     "价格与峰谷",
+    "模型与时区",
+    "用量采集",
+    "工具清单",
+    "环境与模块",
     "添加价格覆盖",
     "没有未定价的模型",
-    "更多功能分类",
-    "工具清单",
-    "运行时概览",
-    "指令预览与文件链",
-    "会话管理",
-    "工作区打包",
-    "远程访问与隧道",
     "使用统计",
 ]
 
 EXPECTED_TABS = ["Settings & About", "AGENTS.md", "Diagnostics"]
-EXPECTED_MORE_TABS = ["Tools", "Runtime", "Instructions", "Session analysis", "Workspace", "Remote"]
+ABOUT_CATEGORIES = ["Model & time zone", "Usage", "Pricing & peak", "Quotas", "Advanced & backups", "Tools", "Environment"]
 
 PRICING_STEPS = [
     "Pricing and peak panel renders with source and rule facts",
@@ -336,7 +333,7 @@ def close_nested_dialog(page):
 def console_tab(page, label):
     if not settings_open(page):
         ensure_settings_open(page)
-    """Click one of the four single-row console tabs (Overview/AGENTS.md/Diagnostics/More)."""
+    """Click one of the three single-row console tabs (Settings & About/AGENTS.md/Diagnostics)."""
     item = page.locator('.acc-root nav.acc-tabs button').filter(has_text=label)
     if item.count() == 0:
         return False
@@ -369,10 +366,6 @@ def by_aria(page, tag, label):
 
 def health_summary_requests():
     return method_requests("health.summary")
-
-
-def more_tab_button(page, label):
-    return page.locator('.acc-root [role="tablist"][aria-label="More sections"] button').filter(has_text=label)
 
 
 def run_section(group, name, fn):
@@ -697,46 +690,41 @@ try:
         rec("About", "console tab Settings & About opens", opened)
         if not opened:
             return
-        got = wait_for_any(page, ["16/16 modules ready", "modules ready", "Agent Control Center"], 40)
+        prefs_set_before = method_requests("prefs.set")
+        got = wait_for_any(page, ["modules ready", "Agent Control Center"], 40)
         if not got:
             dump = page.evaluate("() => ({ page: document.querySelector('.acc-root')?.getAttribute('data-acc-page'), navs: [...document.querySelectorAll('.acc-root nav button')].map(b => b.textContent.trim()), body: document.body.innerText.slice(0, 200) })")
             rec("About", "debug state when About hero missing", False, str(dump))
         ensure_english(page, "About hero")
         root = text(page)
-        rec("About", "About hero card renders with version and module status", "modules ready" in root and ("v0.40.0" in root or "v" in root), root[:120])
+        rec("About", "About hero card renders with version and module status", "modules ready" in root and ("v0." in root or "v" in root), root[:120])
 
         def click_cat(label):
             return pg_click_about_cat(page, label)
 
-        # General (Overview) category renders environment and module table once
-        ok = click_cat("Overview")
-        page.wait_for_timeout(400)
+        # Default category is the first tab: Model & time zone.
+        tabs = page.locator('.acc-root .acc-subtabs button').all_inner_texts()
+        category_labels = [item.strip() for item in tabs]
+        rec("About", "top category tabs list the seven settings categories", category_labels == ABOUT_CATEGORIES, category_labels)
+        active = page.locator('.acc-root .acc-subtabs button.is-active').all_inner_texts()
+        rec("About", "default category is Model & time zone", [item.strip() for item in active] == ["Model & time zone"], active)
         cur = text(page)
-        rec("About", "Overview category renders environment and modules table once", ok and "Environment" in cur and "Modules" in cur and "Plugin version" in cur)
-
-        # Model & time zone: temperature + timezone strips live here
-        ok = click_cat("Model & time zone")
-        wait_for_any(page, ["Sampling temperature and model time zone", "Override time zone"], 20)
-        page.wait_for_timeout(600)
-        cur = text(page)
-        rec("About", "Model & time zone category hosts temperature and time-zone cards", ok and "Temperature" in cur and "Model time zone" in cur, cur[:160])
-        # Adjust input in memory then verify dirty marker, do NOT click Save.
+        rec("About", "Model & time zone hosts temperature and time-zone cards", "Temperature" in cur and "Model time zone" in cur, cur[:160])
         tz_input = page.locator('.acc-root input[list="acc-timezone-options"]')
         rec("About", "timezone input renders in About (not Models footer)", tz_input.count() == 1)
 
-        # Usage & limits: limits inputs render and read from prefs.get
+        # Usage: ledger retention + per-session log limit are prefs-backed inputs.
         prefs_before = method_requests("prefs.get")
-        ok = click_cat("Usage & limits")
+        ok = click_cat("Usage")
         wait_until(page, lambda: page.locator('.acc-root input[aria-label="Ledger retention days"]').count() > 0, 20)
         cur = text(page)
-        rec("About", "Usage & limits category renders prefs-backed limits", ok and by_aria(page, "input", "Ledger retention days").count() == 1 and by_aria(page, "input", "Replay window days").count() == 1 and method_requests("prefs.get") > 0)
+        rec("About", "Usage category renders ledger retention and log limit inputs", ok and by_aria(page, "input", "Ledger retention days").count() == 1 and by_aria(page, "input", "Per-session log size limit").count() == 1 and method_requests("prefs.get") > 0, cur[:160])
 
-        # Pricing & peak: UTC windows + Beijing hint + open overrides modal (read-only)
-        prefs_set_before = method_requests("prefs.set")
+        # Pricing & peak: off-peak ratio + open overrides modal (read-only).
         ok = click_cat("Pricing & peak")
         page.wait_for_timeout(500)
         cur = text(page)
-        rec("About", "Pricing & peak shows UTC windows with Beijing times and off-peak rule", ok and "Peak windows (UTC time)" in cur and "Off-peak ratio" in cur, cur[-260:])
+        rec("About", "Pricing & peak shows Off-peak ratio", ok and "Off-peak ratio" in cur, cur[-260:])
         manage = page.locator('.acc-root button').filter(has_text="Manage overrides")
         if manage.count() > 0:
             manage.first.click(timeout=5000)
@@ -745,43 +733,54 @@ try:
             title_ok = wait_until(page, lambda: dialog.count() > 0 and "Price overrides and unpriced models" in dialog.inner_text(), 10)
             panel_ok = wait_until(page, lambda: dialog.count() > 0 and "Pricing and peak" in dialog.inner_text(), 20)
             dtext = dialog.inner_text() if dialog.count() > 0 else ""
-            rec("About", "Manage price overrides modal opens with pricing panel", title_ok and panel_ok, dtext[:120] if not (title_ok and panel_ok) else "")
+            rec("About", "Manage overrides modal opens with pricing panel", title_ok and panel_ok, dtext[:120] if not (title_ok and panel_ok) else "")
             close_nested_dialog(page)
         else:
-            rec("About", "Manage price overrides modal opens with pricing panel", False, "Manage overrides button missing")
+            rec("About", "Manage overrides modal opens with pricing panel", False, "Manage overrides button missing")
 
-        # Quotas & System categories render prefs controls
+        # Quotas: toggle plus advanced fold with proxy and JSON providers.
         ok = click_cat("Quotas")
-        wait_until(page, lambda: by_aria(page, "input", "Auto-detect quota sources").count() > 0 or page.locator('.acc-root button[aria-label*="Auto-detect quota sources"]').count() > 0, 15)
-        rec("About", "Quotas category renders auto-detect/proxy controls", "Auto-detect quota sources" in text(page) and "Custom quota providers" in text(page))
+        wait_until(page, lambda: by_aria(page, "button", "Auto-detect quota sources").count() > 0 or page.locator('.acc-root button[aria-label*="Auto-detect quota sources"]').count() > 0, 15)
+        rec("About", "Quotas category renders auto-detect and local-login switches", "Auto-detect quota sources" in text(page) and "Probe local tool logins" in text(page))
+        quota_adv = disclosure(page, "Advanced quota settings")
+        if quota_adv.count() > 0 and quota_adv.get_attribute("aria-expanded") == "false":
+            quota_adv.click(timeout=5000)
+            page.wait_for_timeout(700)
+        cur = text(page)
+        rec("About", "Quotas advanced fold shows proxy and custom quota providers", "Quota request proxy" in cur and "Custom quota providers (JSON array)" in cur)
+
+        # Advanced & backups: backup cap and explanatory notes (cache/proxy fields retired).
         ok = click_cat("Advanced & backups")
         page.wait_for_timeout(500)
         cur = text(page)
-        rec("About", "Advanced & backups renders backup cap, cache TTL and remote proxy", "Max backups per file" in cur and "Remote access proxy" in cur and "Inventory cache TTL" in cur)
+        rec("About", "Advanced & backups renders backup cap and notes", ok and "Max backups per file" in cur and "cordis.patch.yml" in cur and "retired" in cur, cur[-260:])
 
-        # Toolbox: Tools, Runtime, Session analysis, Workspace, Remote (no Instructions tab)
-        ok = click_cat("Toolbox")
-        page.wait_for_timeout(400)
-        tools_tabs = page.locator('.acc-root .acc-about-pane .acc-subtabs button').all_inner_texts()
-        rec("About", "Toolbox has 5 panels and no duplicate Instructions panel", [x.strip() for x in tools_tabs] == ["Tools", "Runtime", "Sessions", "Workspace", "Remote"], tools_tabs)
-        tools_loaded = wait_for_any(page, ["Global tools", "Tool inventory unavailable", "No tools"], 35)
-        rec("About", "Toolbox Tools panel loads read-only", tools_loaded in ("Global tools", "Tool inventory unavailable", "No tools"), tools_loaded or text(page)[:120])
-        # click Runtime & Remote quick check
-        for sub_label in ["Runtime", "Sessions", "Workspace", "Remote"]:
-            sub = page.locator('.acc-root .acc-about-pane .acc-subtabs button').filter(has_text=sub_label)
-            if sub.count() > 0:
-                sub.first.click(timeout=5000)
-                page.wait_for_timeout(1000)
-                ensure_english(page, f"Toolbox {sub_label}")
-        rec("About", "Toolbox panels switch without calling prefs.set", method_requests("prefs.set") == prefs_set_before)
+        # Tools: the streamlined tools panel loads directly in the category pane.
+        before_tools_list = method_requests("tools.list")
+        ok = click_cat("Tools")
+        tools_loaded = wait_for_any(page, ["Tool inventory", "Tool inventory unavailable"], 35)
+        cur = text(page)
+        rec("About", "Tools category loads the streamlined tool inventory panel", ok and tools_loaded is not None and method_requests("tools.list") > before_tools_list, tools_loaded or cur[:120])
+        rec("About", "Tools category has no nested tool subtabs", page.locator('.acc-root .acc-about-pane .acc-subtabs').count() == 0)
+        rec("About", "Tools category never calls prefs.set", method_requests("prefs.set") == prefs_set_before)
+
+        # Environment: environment card and calm module status.
+        ok = click_cat("Environment")
+        wait_for_any(page, ["Install dir", "Data dir", "Environment"], 20)
+        page.wait_for_timeout(500)
+        cur = text(page)
+        rec("About", "Environment category shows installDir and storageRoot", ok and "Install dir" in cur and "Data dir" in cur and "Host capabilities" in cur, cur[:160])
+        rec("About", "Environment category shows module status", "modules are running normally" in cur or "modules are not ready" in cur)
+
+        rec("About", "About category interactions never call prefs.set", method_requests("prefs.set") == prefs_set_before, f"prefs_set +{method_requests('prefs.set') - prefs_set_before}")
 
     def pg_click_about_cat(pg, label):
-        loc = pg.locator('.acc-about-nav .acc-about-nav-btn').filter(has_text=label)
+        loc = pg.locator('.acc-root .acc-subtabs button').filter(has_text=re.compile(r"^" + re.escape(label) + r"$"))
         if loc.count() == 0:
-            rec("About", f"category button {label} exists", False)
+            rec("About", f"category tab {label} exists", False)
             return False
         loc.first.click(timeout=5000)
-        pg.wait_for_timeout(500)
+        pg.wait_for_timeout(600)
         return True
 
     run_block("About", about_page)
@@ -904,7 +903,26 @@ try:
         run_section("AGENTS.md", "backups", backups_section)
 
         def scope_section():
-            ensure_english(page, "AGENTS.md Scope and budget")
+            ensure_english(page, "AGENTS.md preview and Scope and budget")
+            preview = page.locator('.acc-root .acc-toolbar button').filter(has_text="View effective instructions")
+            preview_present = preview.count() > 0
+            rec("AGENTS.md", "effective instructions preview button renders in the toolbar", preview_present)
+            if preview_present:
+                preview.first.click(timeout=6000)
+                end = time.time() + 20
+                loaded = False
+                effective_text = ""
+                while time.time() < end:
+                    effective_text = nested_modal_text(page)
+                    if "Effective instructions preview" in effective_text and ("Total bytes" in effective_text or "Failed" in effective_text or "unavailable" in effective_text):
+                        loaded = "Total bytes" in effective_text
+                        break
+                    page.wait_for_timeout(400)
+                rec("AGENTS.md", "effective instructions preview opens read-only", loaded, effective_text[:120] or "no nested preview dialog")
+                close_nested_dialog(page)
+            else:
+                rec("AGENTS.md", "effective instructions preview opens read-only", False, "View effective instructions button missing from toolbar")
+
             scope = disclosure(page, "Scope and budget")
             scope_present = scope.count() > 0
             collapsed = scope_present and scope.get_attribute("aria-expanded") == "false"
@@ -916,24 +934,6 @@ try:
                 rec("AGENTS.md", "scope/budget expands with chain facts", "Working directory" in root and "Chain bytes" in root)
             else:
                 rec("AGENTS.md", "scope/budget expands with chain facts", False, "disclosure missing or not collapsed")
-            preview = page.locator('.acc-root button').filter(has_text="View effective instructions")
-            preview_present = preview.count() > 0
-            rec("AGENTS.md", "effective instructions preview button renders", preview_present)
-            if not preview_present:
-                rec("AGENTS.md", "effective instructions preview opens read-only", False, "View effective instructions button missing")
-                return
-            preview.first.click(timeout=6000)
-            end = time.time() + 20
-            loaded = False
-            effective_text = ""
-            while time.time() < end:
-                effective_text = nested_modal_text(page)
-                if "Effective instructions preview" in effective_text and ("Total bytes" in effective_text or "Failed" in effective_text or "unavailable" in effective_text):
-                    loaded = "Total bytes" in effective_text
-                    break
-                page.wait_for_timeout(400)
-            rec("AGENTS.md", "effective instructions preview opens read-only", loaded, effective_text[:120] or "no nested preview dialog")
-            close_nested_dialog(page)
 
         run_section("AGENTS.md", "scope", scope_section)
         # Do not save: disk stays untouched. Navigating away drops the in-memory draft.
@@ -950,7 +950,13 @@ try:
             return
         ensure_english(page, "Diagnostics")
         root = text(page)
-        rec("Diagnostics", "conclusion and actions are present", "Export report" in root and "Ask an AI" in root)
+        rec("Diagnostics", "conclusion and export action are present without the retired AI prompt entry", "Export report" in root and "Ask an AI" not in root)
+        problem_cards = page.locator('.acc-root .acc-card').filter(has_text="Suggested action")
+        if problem_cards.count() > 0:
+            card_text = problem_cards.first.inner_text()
+            rec("Diagnostics", "problem cards show impact and suggested action", "Impact" in card_text and "Suggested action" in card_text, card_text[:120])
+        else:
+            rec("Diagnostics", "problem cards show impact and suggested action (skipped, all checks ok)", True, "no non-ok problems")
         checks = disclosure(page, "All checks")
         checks_present = checks.count() > 0
         checks_collapsed = checks_present and checks.get_attribute("aria-expanded") == "false"
@@ -959,6 +965,18 @@ try:
             checks.click(timeout=5000)
             page.wait_for_timeout(700)
             rec("Diagnostics", "all checks expands", checks.get_attribute("aria-expanded") == "true" and "OK" in text(page))
+            probe = page.evaluate("""() => {
+              const disclosures = [...document.querySelectorAll('.acc-root .acc-disclosure')];
+              const all = disclosures.find(d => ((d.querySelector('button.acc-disclosure-head') || {}).innerText || '').includes('All checks'));
+              if (!all) return { found: false, okRow: false, impact: false };
+              const row = [...all.querySelectorAll('button[aria-expanded]')].find(b => !b.classList.contains('acc-disclosure-head') && /\bOK\b/.test(b.innerText || ''));
+              if (!row) return { found: true, okRow: false, impact: false };
+              row.click();
+              const container = row.closest('div').parentElement;
+              return { found: true, okRow: true, impact: ((container && container.innerText) || '').includes('Impact') };
+            }""")
+            ok_row_clean = probe.get("okRow") is not True or probe.get("impact") is False
+            rec("Diagnostics", "ok check rows never print sample Impact copy", probe.get("found") is True and ok_row_clean, str(probe))
         else:
             rec("Diagnostics", "all checks expands", False, "disclosure missing or not collapsed")
         before = health_summary_requests()
@@ -977,6 +995,8 @@ try:
         else:
             rec("Diagnostics", "technical details loads health.summary on demand", False, "disclosure missing or not collapsed")
         tabs = page.locator('.acc-root [role="tablist"][aria-label="Technical detail views"]')
+        if tabs.count() == 0:
+            tabs = page.locator('.acc-root .acc-subtabs[role="tablist"]')
         wait_until(page, lambda: tabs.count() > 0, 25)
         tabs_present = tabs.count() > 0
         rec("Diagnostics", "technical detail tabs render", tabs_present)
@@ -1034,6 +1054,7 @@ try:
         root = text(page)
         rec("Usage", "one card holds spend and buckets", "Spend" in root and "Total tokens" in root and "Cache hit" in root)
         rec("Usage", "collection switch is accessible", page.locator('.acc-root [role="switch"]').count() > 0)
+        usage_prefs_set_before = method_requests("prefs.set")
         before_overview = method_requests("usage.overview")
         before_quota = method_requests("quota.list")
         refresh = page.locator('.acc-root button[aria-label="Refresh usage statistics"]')
@@ -1084,8 +1105,8 @@ try:
               const svg = document.querySelector('.acc-root svg.acc-heatmap');
               if (!svg) return { present: false, rects: 0, selected: 0, selectedIndex: -1, aria: '', readout: '' };
               const rects = [...svg.querySelectorAll('rect')];
-              const prev = svg.previousElementSibling;
-              const readout = prev && prev.getAttribute('aria-live') === 'polite' ? (prev.innerText || '') : '';
+              const readoutNode = document.querySelector('.acc-root [data-heatmap-readout="true"]');
+              const readout = readoutNode ? (readoutNode.innerText || '') : '';
               return {
                 present: true,
                 rects: rects.length,
@@ -1156,8 +1177,8 @@ try:
                       const input = document.querySelector('.acc-root input[type="range"][aria-label="Select day"]');
                       if (!svg || !input) return { selected: 0, selectedIndex: -1, readout: '', valuetext: '' };
                       const rects = [...svg.querySelectorAll('rect')];
-                      const prev = svg.previousElementSibling;
-                      const readout = prev && prev.getAttribute('aria-live') === 'polite' ? (prev.innerText || '') : '';
+                      const readoutNode = document.querySelector('.acc-root [data-heatmap-readout="true"]');
+                      const readout = readoutNode ? (readoutNode.innerText || '') : '';
                       return {
                         selected: rects.filter(r => r.getAttribute('data-selected') === 'true').length,
                         selectedIndex: rects.findIndex(r => r.getAttribute('data-selected') === 'true'),
@@ -1173,8 +1194,8 @@ try:
                               const svg = document.querySelector('.acc-root svg.acc-heatmap');
                               if (!svg) return { selected: 0, selectedIndex: -1, readout: '', valuetext: '' };
                               const rects = [...svg.querySelectorAll('rect')];
-                              const prev = svg.previousElementSibling;
-                              const readout = prev && prev.getAttribute('aria-live') === 'polite' ? (prev.innerText || '') : '';
+                              const readoutNode = document.querySelector('.acc-root [data-heatmap-readout="true"]');
+                              const readout = readoutNode ? (readoutNode.innerText || '') : '';
                               return {
                                 selected: rects.filter(r => r.getAttribute('data-selected') === 'true').length,
                                 selectedIndex: rects.findIndex(r => r.getAttribute('data-selected') === 'true'),
@@ -1263,7 +1284,7 @@ try:
                 advanced.click(timeout=5000)
                 page.wait_for_timeout(1000)
                 cur = text(page)
-                rec("Usage", "Data maintenance exposes self-check and rebuild but NOT log limit/price settings", "Ledger self-check" in cur and "Rebuild ledger" in cur and "Log limit" not in cur, cur[-240:])
+                rec("Usage", "Data maintenance exposes self-check and rebuild but NOT log limit/price settings", "Ledger self-check" in cur and "Rebuild ledger" in cur and "Log limit" not in cur and "Per-session log size limit" not in cur, cur[-240:])
                 diag_before = method_requests("usage.diagnose")
                 run_check = page.locator('.acc-root button').filter(has_text="Run check")
                 if run_check.count() > 0 and not run_check.first.is_disabled():
@@ -1283,6 +1304,7 @@ try:
 
         rec("Usage", "recompute is never triggered by the regression", method_requests("usage.recompute") == recompute_before, f"recompute +{method_requests('usage.recompute') - recompute_before}")
         rec("Usage", "usage.prices.set is never requested by the regression", method_requests("usage.prices.set") == 0, f"prices_set={method_requests('usage.prices.set')}")
+        rec("Usage", "prefs.set is never requested by the regression", method_requests("prefs.set") == usage_prefs_set_before, f"prefs_set +{method_requests('prefs.set') - usage_prefs_set_before}")
 
     run_block("Usage", usage_page)
 

@@ -315,7 +315,7 @@ async function loadClient(answers) {
     if (answer === undefined) throw new Error(`unexpected API call: ${name}`)
     return typeof answer === 'function' ? answer(params) : answer
   }
-  const dirs = ['i18n', 'pages']
+  const dirs = ['i18n', 'components', 'pages']
   const files = []
   for (const dir of dirs) {
     for (const name of (await readdir(path.join(SRC, dir))).sort()) {
@@ -342,7 +342,7 @@ async function loadClient(answers) {
 async function loadApp(answers = {}) {
   const react = makeReact()
   const files = [path.join(SRC, 'kernel.js')]
-  for (const dir of ['i18n', 'pages']) {
+  for (const dir of ['i18n', 'components', 'pages']) {
     for (const name of (await readdir(path.join(SRC, dir))).sort()) {
       if (name.endsWith('.js')) files.push(path.join(SRC, dir, name))
     }
@@ -430,7 +430,7 @@ test('usage page: a day with no data shows dashes, not zeros', async () => {
   client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
   const text = await renderToText(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
 
-  assert.match(text, /输入 —/, `an empty day must not claim four measured zeros, got: ${text.slice(0, 300)}`)
+  assert.match(text, /输入\s*—/, `an empty day must not claim four measured zeros, got: ${text.slice(0, 300)}`)
 })
 
 test('usage page: Data maintenance keeps ledger self-check and rebuild (settings moved to About)', async () => {
@@ -688,54 +688,6 @@ test('console: three pages in a single navigation row (Settings & About, AGENTS.
   for (const cleanup of app.react.store.cleanups.splice(0)) cleanup()
 })
 
-test('overview: only the calm status, today card and meta strip are on the first screen', async () => {
-  const client = await loadClient({})
-  client.answers['overview.summary'] = {
-    pluginVersion: '0.0.0-test',
-    environment: { dshVersion: '9.9.9', node: 'v24', platform: 'linux/x64', profile: 'web' },
-    modules: [{ id: 'overview', state: 'FULL' }, { id: 'agents', state: 'FULL' }, { id: 'diagnostics', state: 'FULL' }],
-    usageToday: { available: true, enabled: true, pending: false, calls: 7, totalTokens: 4321 },
-    diagnostics: { available: true, error: 0, warn: 0 },
-    agents: { available: true, issues: { error: 0, warn: 0 } },
-  }
-  const page = client.pages.get('overview')
-  const text = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.match(text, /运行正常/)
-  assert.match(text, /没有需要处理的问题/)
-  assert.match(text, /查看诊断/)
-  assert.match(text, /今日用量/)
-  assert.match(text, /Tokens/)
-  assert.match(text, /4\.3K/)
-  assert.match(text, /调用次数/)
-  assert.match(text, /7/)
-  assert.match(text, /缓存命中/)
-  assert.match(text, /编辑 AGENTS\.md/)
-  assert.match(text, /环境与状态/)
-  assert.match(text, /3\/3 个模块就绪/)
-  assert.match(text, /Profile web · DSH 9\.9\.9/)
-  assert.match(text, /技术详情/)
-  assert.match(text, /环境与模块状态/)
-  // Folded technical details do not print the verbose environment paths yet.
-  assert.doesNotMatch(text, /宿主原始|个接口|工作目录|数据目录|安装目录|FULL ×/)
-})
-
-test('overview: real problems replace the calm line and point at the owning page', async () => {
-  const client = await loadClient({})
-  client.answers['overview.summary'] = {
-    pluginVersion: '0.0.0-test',
-    environment: {},
-    modules: [],
-    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
-    diagnostics: { available: true, error: 1, warn: 2 },
-    agents: { available: true, issues: { error: 0, warn: 3 } },
-  }
-  const page = client.pages.get('overview')
-  const text = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.match(text, /诊断：1 个错误、2 个警告/)
-  assert.match(text, /指令文件：0 个错误、3 个警告/)
-  assert.doesNotMatch(text, /运行正常/)
-})
-
 test('kernel: ACC.fmt.money renders negative amounts with the sign before the symbol', async () => {
   const client = await loadClient({})
   assert.equal(client.ACC.fmt.money(-0.043, 'USD'), '-$0.043')
@@ -753,38 +705,9 @@ test('kernel: ACC.fmt.bytes localizes its unavailable fallback and kernel owns A
   assert.equal(agents.includes('ACC.l10n = (function createL10n()'), false, 'pages must not define the shared l10n helper')
 })
 
-test('i18n: only the eight active fragments exist', async () => {
+test('i18n: only the seven active fragments exist', async () => {
   const files = (await readdir(path.join(SRC, 'i18n'))).filter((name) => name.endsWith('.js')).sort()
-  assert.deepEqual(files, ['about.js', 'agents.js', 'common.js', 'diagnostics.js', 'more.js', 'overview.js', 'templates.js', 'usage.js'])
-})
-
-test('overview: unavailable sources render unknown state, never the green all-good line', async () => {
-  const client = await loadClient({})
-  client.answers['overview.summary'] = {
-    pluginVersion: '0.0.0-test',
-    environment: {},
-    modules: [],
-    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
-    diagnostics: { available: false, reason: '模块仍在初始化' },
-    agents: { available: true, issues: { error: 0, warn: 0 } },
-  }
-  const page = client.pages.get('overview')
-  const unknownText = await renderToText(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.doesNotMatch(unknownText, /运行正常/, 'an unavailable source must not read as all good')
-  assert.match(unknownText, /部分状态未知/, 'the unknown state must be named')
-  assert.match(unknownText, /模块仍在初始化/, 'the unavailable reason must stay visible')
-
-  const healthy = await loadClient({})
-  healthy.answers['overview.summary'] = {
-    pluginVersion: '0.0.0-test',
-    environment: {},
-    modules: [],
-    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
-    diagnostics: { available: true, error: 0, warn: 0 },
-    agents: { available: true, issues: { error: 0, warn: 0 } },
-  }
-  const goodText = await renderToText(healthy.pages.get('overview').render, { t: healthy.translate, navigate() {} }, healthy.react.store)
-  assert.match(goodText, /运行正常/)
+  assert.deepEqual(files, ['about.js', 'agents.js', 'common.js', 'diagnostics.js', 'templates.js', 'tools.js', 'usage.js'])
 })
 
 /** Prime an agents page API stub with one readable project file. */
@@ -1216,23 +1139,6 @@ test('i18n: every diagnostic check/group and agent rule has zh/en copy', async (
   }
 })
 
-test('overview: English UI does not leak a Chinese backend reason', async () => {
-  const client = await loadClient({})
-  client.document.documentElement.lang = 'en'
-  const t = englishTranslator(client)
-  client.answers['overview.summary'] = {
-    environment: {},
-    modules: [],
-    usageToday: { available: true, enabled: true, pending: false, calls: 0, totalTokens: 0 },
-    diagnostics: { available: false, reason: '模块仍在初始化' },
-    agents: { available: true, issues: { error: 0, warn: 0 } },
-  }
-  const view = await renderInteractive(client.pages.get('overview').render, { t, navigate() {} }, client.react.store)
-  assert.doesNotMatch(view.text, /模块仍在初始化/)
-  assert.match(view.text, /Some status unavailable/)
-  assert.match(view.text, /temporarily unavailable/)
-})
-
 test('agents: a newer read after save is adopted instead of ignored', async () => {
   const client = await loadClient({})
   const initial = primeAgentsClient(client, {
@@ -1360,28 +1266,7 @@ test('templates modal: the freshly selected template resets previous variable va
 /* -------------------------------------------------------------------------- */
 
 /** Minimal tools.list answer so the default More panel mounts cleanly. */
-function primeMoreTools(client) {
-  client.answers['tools.list'] = {
-    available: true,
-    items: [],
-    registry: { globalCount: 0, liveAgents: [] },
-    currentAgent: { available: false },
-    truncated: false,
-  }
-}
-
-/** Render the More page and switch to one named panel through its real tab. */
-async function openMoreTab(client, tabKey) {
-  const page = client.pages.get('more')
-  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  const tab = view.hosts.find((node) => node.type === 'button' && node.props.role === 'tab' && node.props.id === `acc-more-tab-${tabKey}`)
-  assert.ok(tab, `More tab ${tabKey} must render`)
-  tab.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  return view
-}
-
-test('more: tool inventory lists, filters, opens detail and retries after an error', async () => {
+test('tools: unified tools panel lists, filters, opens detail with schema and retries after an error', async () => {
   const client = await loadClient({})
   let listAttempts = 0
   client.answers['tools.list'] = () => {
@@ -1392,7 +1277,7 @@ test('more: tool inventory lists, filters, opens detail and retries after an err
       items: [
         {
           name: 'alpha_tool',
-          description: 'Alpha description',
+          description: 'Alpha description for the compact row',
           source: { kind: 'global' },
           status: { visibleToCurrentAgent: 'yes', called: 'yes' },
           history: { available: true, calls: 3, successRate: { available: true, value: 0.75 }, lastCallAt: '2026-12-06T10:00:00.000Z' },
@@ -1405,9 +1290,8 @@ test('more: tool inventory lists, filters, opens detail and retries after an err
           history: { available: true, calls: 0 },
         },
       ],
-      registry: { globalCount: 2, liveAgents: ['a1', 'a2'] },
-      currentAgent: { available: true, id: 'agent-one' },
       truncated: false,
+      total: 2,
     }
   }
   let detailParams = null
@@ -1416,617 +1300,82 @@ test('more: tool inventory lists, filters, opens detail and retries after an err
     return {
       available: true,
       name: 'alpha_tool',
-      description: 'Alpha description',
+      description: 'Alpha description full text',
       source: { kind: 'global' },
       status: { registered: 'yes', visibleToCurrentAgent: 'yes', called: 'yes' },
-      registeredWhere: ['toolRegistry'],
-      schemaSource: 'zod',
-      definition: {
-        available: true, parameterCount: 2, timeoutMs: 1500,
-        definitionComplete: true, schemaParsable: true, hasExecute: true, hasOutput: true,
-      },
+      registeredWhere: ['global', 'agent:b1'],
       schema: { available: true, parameters: { text: '{"type":"object","properties":{"q":{"type":"string"}}}', truncated: false } },
       visibility: {
-        agents: [{ id: 'agent-one', visible: true, conditional: false }],
+        agents: [{ id: 'agent-one', visible: true }],
         presets: [{ id: 'preset-a', visible: true }],
-      },
-      checks: { issues: [] },
-      history: {
-        available: true, calls: 3, successes: 2, failures: 1, unpaired: 0,
-        successRate: { available: true, value: 0.6667 },
-        lastCallAt: '2026-12-06T10:00:00.000Z',
-        lastFailureAt: null,
-        duration: { available: true, medianMs: 12, samples: 3, avgMs: 14, minMs: 8, maxMs: 20 },
-        errorClusters: [], failureSamples: [],
       },
     }
   }
-  const page = client.pages.get('more')
-  assert.equal(page.id, 'more')
-  assert.equal(page.order, 80)
-  assert.equal(page.titleKey, 'nav.more')
-  assert.equal(page.descriptionKey, 'nav.desc.more')
-  assert.equal(client.translate(page.titleKey), '更多')
-  assert.ok(client.translate(page.descriptionKey).length > 0)
-  let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  assert.deepEqual(client.apiCalls, ['tools.list'], 'only the default tools panel loads on mount')
+  const ToolsPanel = client.ACC.toolsPanel?.ToolsPanel
+  assert.ok(typeof ToolsPanel === 'function', 'ACC.toolsPanel.ToolsPanel is exposed')
+  let view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
+  assert.deepEqual(client.apiCalls, ['tools.list'], 'only tools.list loads on mount')
   assert.match(view.text, /工具清单不可用/)
   assert.match(view.text, /temporary tools failure/)
-  const retry = findButton(view, client.translate('common.retry'))
-  assert.ok(retry, 'the tool list error offers retry')
-  retry.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  findButton(view, client.translate('common.retry')).props.onClick()
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.equal(listAttempts, 2)
-  assert.deepEqual(client.apiCalls, ['tools.list', 'tools.list'], 'no other panel is prefetched')
-  assert.match(view.text, /全局工具 2/)
-  assert.match(view.text, /当前 Agent agent-one/)
-  assert.match(view.text, /活跃 Agent 2/)
+  assert.match(view.text, /共 2 个工具/)
+  assert.match(view.text, /窗口内调用 1 个/)
   assert.match(view.text, /alpha_tool/)
+  assert.match(view.text, /Alpha description for the compact row/)
   assert.match(view.text, /beta_mcp/)
   assert.match(view.text, /MCP · srv/)
   assert.match(view.text, /可见/)
   assert.match(view.text, /不可见/)
+  assert.match(view.text, /成功率 75\.0%/)
 
-  // Filtering is client-side: no extra RPC, rows and count update.
-  const search = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('more.tools.searchLabel'))
-  assert.ok(search, 'the tool search input must render')
-  search.props.onChange({ target: { value: 'beta' } })
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  // Source filter and search are client-side; no extra RPC.
+  const mcpFilter = view.hosts.find((node) => node.type === 'button' && node.props['aria-pressed'] !== undefined && plainText(node.children).trim() === client.translate('tools.filterMcp'))
+  assert.ok(mcpFilter, 'MCP source filter renders')
+  mcpFilter.props.onClick()
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.match(view.text, /beta_mcp/)
   assert.doesNotMatch(view.text, /alpha_tool/)
   assert.match(view.text, /1 \/ 2/)
-  assert.deepEqual(client.apiCalls, ['tools.list', 'tools.list'], 'filtering must not call the host')
-  const cleared = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('more.tools.searchLabel'))
+  const allFilter = view.hosts.find((node) => node.type === 'button' && node.props['aria-pressed'] !== undefined && plainText(node.children).trim() === client.translate('tools.filterAll'))
+  allFilter.props.onClick()
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
+  const search = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('tools.searchLabel'))
+  assert.ok(search, 'tool search input renders')
+  search.props.onChange({ target: { value: 'beta' } })
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
+  assert.match(view.text, /beta_mcp/)
+  assert.doesNotMatch(view.text, /alpha_tool/)
+  assert.match(view.text, /1 \/ 2/)
+  assert.deepEqual(client.apiCalls, ['tools.list', 'tools.list'], 'filtering never calls the host')
+  const cleared = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('tools.searchLabel'))
   cleared.props.onChange({ target: { value: '' } })
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.match(view.text, /alpha_tool/)
 
-  // Detail modal fetches tools.detail for the row that was opened.
-  const detailButton = findButtons(view, client.translate('common.detail'))[0]
-  assert.ok(detailButton, 'each row must offer a detail action')
-  detailButton.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  // Clicking a row opens the simplified detail modal (schema + description + presets).
+  const row = view.hosts.find((node) => node.type === 'tr' && node.props['aria-label'] === client.translate('tools.openAria', { name: 'alpha_tool' }))
+  assert.ok(row, 'table row opens details on click')
+  row.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.equal(detailParams.name, 'alpha_tool')
   assert.equal(detailParams.includePresets, true)
   assert.match(view.text, /工具详情：alpha_tool/)
+  assert.match(view.text, /Alpha description full text/)
   assert.match(view.text, /\{"type":"object","properties":\{"q":\{"type":"string"\}\}\}/)
   assert.match(view.text, /agent-one/)
   assert.match(view.text, /preset-a/)
-  assert.match(view.text, /66\.7%/)
-  assert.match(view.text, /12 ms/)
-  assert.match(view.text, /没有静态检查问题/)
+  assert.doesNotMatch(view.text, /静态检查/)
+  assert.doesNotMatch(view.text, /错误聚类/)
+  assert.doesNotMatch(view.text, /失败样本/)
   const close = findButtons(view, client.translate('common.close')).at(-1)
   close.props.onClick()
-  view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
+  view = await renderInteractive(ToolsPanel, { t: client.translate }, client.react.store)
   assert.equal(view.text.includes('工具详情：alpha_tool'), false, 'closing removes the detail modal')
 })
 
-test('more: runtime panel renders agents and presets, opens preset detail, exports config and previews import diff', async () => {
-  const client = await loadClient({})
-  primeMoreTools(client)
-  let presetParams = null
-  client.answers['meta.agents'] = {
-    agents: {
-      available: true,
-      items: [{
-        id: 'agent-1',
-        name: { available: true, value: 'Agent One' },
-        status: 'running',
-        preset: { available: true, value: 'default' },
-        model: { available: true, value: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' } },
-        sessions: { available: true, value: 2 },
-        toolCount: { available: true, value: 5 },
-        agentsMd: { available: true, present: true, inChain: true },
-      }],
-    },
-    models: { default: { available: true, value: { provider: 'deepseek', model: 'chat' } } },
-    sessions: { available: true, total: 4 },
-  }
-  client.answers['meta.presets'] = {
-    available: true,
-    total: 1,
-    truncated: false,
-    items: [{
-      id: 'default',
-      name: 'Default',
-      isDefault: true,
-      broken: null,
-      model: { available: true, value: { provider: 'deepseek', model: 'chat' } },
-      tools: { available: true, visible: 3, conditional: 1 },
-      sessions: { available: true, value: 2 },
-      composition: { available: true, rowCount: 2 },
-    }],
-  }
-  client.answers['meta.preset'] = (params) => {
-    presetParams = params
-    return {
-      available: true,
-      preset: {
-        id: 'default',
-        name: 'Default',
-        description: 'Default preset description',
-        model: { available: true, value: { provider: 'deepseek', model: 'chat' } },
-        tools: { available: true, value: 3 },
-        sessions: { available: true, value: 2 },
-        composition: {
-          available: true, rowCount: 1, truncated: false,
-          rows: [{ moduleName: 'mod-a', entryId: 'entry-1', enabled: true, condition: null }],
-        },
-      },
-      document: { available: true, content: 'name: default\nrows:\n  - mod-a\n', bytes: 28, truncated: false },
-    }
-  }
-  client.answers['meta.export'] = {
-    schemaVersion: 1,
-    exportedAt: '2026-12-06T10:00:00.000Z',
-    presets: [{ id: 'p1' }],
-    agents: [{ id: 'a1' }],
-    warnings: [],
-    truncated: false,
-  }
-  let previewParams = null
-  client.answers['meta.importPreview'] = (params) => {
-    previewParams = params
-    return {
-      available: true,
-      documentSummary: { presetCount: 2, agentCount: 1, schemaVersion: 1, bytes: 120 },
-      diff: {
-        presets: {
-          added: [{ id: 'new-one', name: 'New One' }],
-          removed: [],
-          modified: [{
-            id: 'old-one',
-            name: 'Old One',
-            fields: [{ field: 'model', current: 'm-old', target: 'm-new' }],
-            composition: {
-              changed: true,
-              removed: [{ text: 'removed row' }],
-              added: [{ text: 'added row' }],
-              truncated: false,
-            },
-          }],
-          unchanged: 1,
-        },
-        models: { changed: true, fields: [{ field: 'default', current: 'm1', target: 'm2', changed: true }] },
-        agents: { added: ['a2'], removed: [] },
-      },
-      writeability: {
-        pluginState: { available: true, target: '/snap/state.json' },
-        hostPresets: { available: false, reason: 'read-only host config' },
-        hostModels: { available: false, reason: 'read-only host config' },
-        hostAgents: { available: false, reason: 'read-only host config' },
-      },
-      applySupported: { pluginState: true },
-    }
-  }
-  let view = await openMoreTab(client, 'runtime')
-  assert.ok(client.apiCalls.includes('meta.agents'))
-  assert.ok(client.apiCalls.includes('meta.presets'))
-  assert.equal(client.apiCalls.includes('meta.preset'), false, 'preset detail is not fetched until opened')
-  assert.match(view.text, /Agent One/)
-  assert.match(view.text, /deepseek\/chat · high/)
-  assert.match(view.text, /活跃 Agent 1/)
-  assert.match(view.text, /预设 1/)
-  assert.match(view.text, /会话总数 4/)
-  assert.match(view.text, /Default/)
-  assert.match(view.text, /默认/)
-  assert.match(view.text, /3（条件 1）/)
-
-  const presetDetail = findButtons(view, client.translate('common.detail'))[0]
-  assert.ok(presetDetail, 'presets must offer a detail action')
-  presetDetail.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(presetParams.presetId, 'default')
-  assert.match(view.text, /预设详情：default/)
-  assert.match(view.text, /Default preset description/)
-  assert.match(view.text, /name: default/)
-  assert.match(view.text, /mod-a/)
-  assert.match(view.text, /entry-1/)
-  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(view.text.includes('预设详情：default'), false)
-
-  // Export is explicit; the missing Blob/URL in the test shim shows copy fallback.
-  const exportButton = findButton(view, client.translate('more.runtime.exportAction'))
-  assert.ok(exportButton, 'the export button must render')
-  exportButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.ok(client.apiCalls.includes('meta.export'))
-  assert.match(view.text, /已导出：1 个预设、1 个 Agent/)
-  assert.match(view.text, /当前环境无法自动下载/)
-  assert.match(view.text, /Schema 版本/)
-
-  // Import preview parses the pasted JSON and renders the diff without writing.
-  const importArea = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-more-import-text')
-  assert.ok(importArea, 'the import textarea must render')
-  const document_ = { schemaVersion: 1, presets: [{ id: 'new-one' }, { id: 'old-one' }], agents: [] }
-  importArea.props.onChange({ target: { value: JSON.stringify(document_) } })
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  const previewButton = findButton(view, client.translate('more.runtime.importPreview'))
-  assert.ok(previewButton && previewButton.props.disabled !== true)
-  previewButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(JSON.stringify(previewParams.document), JSON.stringify(document_))
-  assert.match(view.text, /新增预设/)
-  assert.match(view.text, /New One/)
-  assert.match(view.text, /修改预设（1）/)
-  assert.match(view.text, /model：m-old → m-new/)
-  assert.match(view.text, /models\.default：m1 → m2/)
-  assert.match(view.text, /removed row/)
-  assert.match(view.text, /added row/)
-  assert.match(view.text, /写入范围/)
-  assert.match(view.text, /插件自有快照/)
-  assert.match(view.text, /可写/)
-  assert.match(view.text, /不可写/)
-  assert.ok(findButton(view, client.translate('more.runtime.importApply')), 'a previewed import can be applied with confirmation')
-  assert.equal(client.apiCalls.includes('meta.importApply'), false, 'previewing must not write anything')
-})
-
-test('more: instruction panel renders the chain, file-side preview and session comparison', async () => {
-  const client = await loadClient({})
-  primeMoreTools(client)
-  let previewParams = null
-  let sessionParams = null
-  let compareParams = null
-  client.answers['instruction.summary'] = { moduleA: true, budgetMissing: false, exactView: 'session', approximationView: 'file' }
-  client.answers['instruction.chain'] = {
-    available: true,
-    cwd: '/work/proj',
-    projectRoot: '/work/proj',
-    cwdSource: 'session',
-    budget: { maxBytes: 65536, source: 'config-editor' },
-    chains: {
-      userGlobal: { bytes: 100, renderedBytes: 120, files: 1, fits: true },
-      project: { bytes: 200, renderedBytes: 190, files: 2, fits: true },
-    },
-    files: [
-      { path: '/work/proj/AGENTS.md', displayPath: 'AGENTS.md', source: 'project', bytes: 200, inEffectiveChain: true, deduped: false },
-      { path: '/work/proj/CLAUDE.md', displayPath: 'CLAUDE.md', source: 'project', bytes: 80, inEffectiveChain: false, deduped: true, dedupedBy: '/work/proj/AGENTS.md' },
-    ],
-    warnings: [],
-    truncated: false,
-  }
-  client.answers['instruction.preview'] = (params) => {
-    previewParams = params
-    return {
-      available: true,
-      exact: false,
-      bytes: 123,
-      sections: [{ title: 'a' }, { title: 'b' }],
-      omitted: ['CLAUDE.md'],
-      truncated: [],
-      responseTruncated: false,
-      note: '',
-      text: '# Effective preview\n- rule one',
-    }
-  }
-  client.answers['sessions.list'] = { items: [{ id: 'sess-1234567890', title: 'Session One' }], total: 1 }
-  client.answers['instruction.session'] = (params) => {
-    sessionParams = params
-    return {
-      available: true,
-      items: [{ seq: 1, bytes: 20, at: '2026-12-06T10:00:00.000Z', baseline: true, truncated: false, text: 'EXACT BLOCK TEXT' }],
-    }
-  }
-  client.answers['instruction.compare'] = (params) => {
-    compareParams = params
-    return {
-      available: true,
-      filesBytes: 100,
-      sessionBytes: 120,
-      deltaBytes: 20,
-      sameText: false,
-      exactFiles: false,
-      sessionItems: 1,
-      sessionSeq: 1,
-      sessionAt: '2026-12-06T10:00:00.000Z',
-      explanations: ['line differs'],
-      note: '',
-    }
-  }
-  let view = await openMoreTab(client, 'instruction')
-  assert.ok(client.apiCalls.includes('instruction.summary'))
-  assert.ok(client.apiCalls.includes('instruction.chain'))
-  assert.equal(client.apiCalls.includes('instruction.preview'), false, 'file preview waits for a click')
-  assert.equal(client.apiCalls.includes('sessions.list'), false, 'the session list waits for a click')
-  assert.match(view.text, /AGENTS\.md 模块/)
-  assert.match(view.text, /精确视图: session/)
-  assert.match(view.text, /AGENTS\.md/)
-  assert.match(view.text, /CLAUDE\.md/)
-  assert.match(view.text, /生效/)
-  assert.match(view.text, /去重/)
-  assert.match(view.text, /预算内/)
-
-  const previewButton = findButton(view, client.translate('more.instruction.previewAction'))
-  assert.ok(previewButton, 'the file-side preview button must render')
-  previewButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(JSON.stringify(previewParams), '{}')
-  assert.match(view.text, /近似/)
-  assert.match(view.text, /# Effective preview/)
-  assert.match(view.text, /预算省略 1 个文件/)
-  assert.match(view.text, /分节: 2/)
-
-  const loadSessions = findButton(view, client.translate('more.instruction.loadSessions'))
-  assert.ok(loadSessions, 'the session list loader must render')
-  loadSessions.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  const select = view.hosts.find((node) => node.type === 'select' && node.props['aria-label'] === client.translate('more.instruction.sessionLabel'))
-  assert.ok(select, 'the session selector must render after loading sessions')
-  assert.equal(select.props.value, 'sess-1234567890')
-  const loadExact = findButton(view, client.translate('more.instruction.sessionLoad'))
-  assert.ok(loadExact && loadExact.props.disabled !== true)
-  loadExact.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(sessionParams.sessionId, 'sess-1234567890')
-  assert.match(view.text, /EXACT BLOCK TEXT/)
-  assert.match(view.text, /基线/)
-  assert.match(view.text, /指令块 #1/)
-  const compare = findButton(view, client.translate('more.instruction.compareAction'))
-  assert.ok(compare && compare.props.disabled !== true)
-  compare.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(compareParams.sessionId, 'sess-1234567890')
-  assert.match(view.text, /文本不同/)
-  assert.match(view.text, /文件侧近似/)
-  assert.match(view.text, /line differs/)
-})
-
-test('more: session analysis panel is read-only (no archive write UI) and shows deep detail', async () => {
-  const client = await loadClient({})
-  primeMoreTools(client)
-  let archiveCalls = 0
-  client.answers['sessions.archive'] = () => { archiveCalls += 1; return { ok: 1, results: [] } }
-  client.answers['sessions.unarchive'] = () => { archiveCalls += 1; return { ok: 1, results: [] } }
-  const rows = [
-    { id: 'sess-1', title: 'Session One', updatedAt: '2026-12-06T10:00:00.000Z', sizeBytes: 1024, eventCount: 12, running: 'idle', archived: false, live: true, workspace: { id: 'w1', title: 'Work One' } },
-  ]
-  client.answers['sessions.list'] = () => ({ available: true, items: rows, total: 1, page: 1, pageSize: 30, hasMore: false })
-  client.answers['sessions.detail'] = () => ({
-    available: true,
-    session: { id: 'sess-1', title: 'Session One', archived: false, cwd: '/w/one', agentPreset: 'standard' },
-    stats: { available: true, turns: 3, steps: 8, userMessages: 3, assistantMessages: 5, toolCalls: 4, toolResults: 4, toolErrors: 1, attachments: 0 },
-    toolUsage: { available: true, items: [{ name: 'bash', count: 3 }] },
-    files: { available: true, items: [] },
-    web: { available: true, items: [] },
-    lineage: { available: true, rootId: 'sess-1', targetId: 'sess-1', parents: [], children: [], fork: null, subagent: null, depth: 0, unresolved: false, complete: true },
-  })
-  let view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  // Open Session analysis tab.
-  const tab = view.hosts.find((node) => node.type === 'button' && plainText(node.children).trim() === client.translate('more.tab.sessions'))
-  assert.ok(tab, 'Session analysis tab renders')
-  tab.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /会话分析/)
-  assert.match(view.text, /Session One/)
-  assert.equal(findExactButtons(view, '归档').length, 0, 'no archive write button in the analysis panel')
-
-  // Click row to open detail modal and verify stats / toolUsage / lineage render read-only.
-  const detailBtn = findExactButtons(view, client.translate('common.detail'))[0]
-  assert.ok(detailBtn)
-  detailBtn.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /bash/)
-  assert.equal(findExactButtons(view, '归档').length, 0, 'detail modal is also read-only')
-  assert.equal(archiveCalls, 0, 'no sessions.archive/unarchive request was sent')
-  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(view.text.includes('会话详情'), false)
-})
-
-test('more: workspace panel shows info, scans, confirms packaging and renders the download link', async () => {
-  const client = await loadClient({})
-  primeMoreTools(client)
-  let scanParams = null
-  let startParams = null
-  client.answers['workspace.pack.info'] = {
-    roots: [{ path: '/w/proj', sessions: 2 }],
-    ignore: ['.git', 'node_modules'],
-    limits: { files: 1000, bytes: 10485760, fileBytes: 1048576, depth: 8, entries: 1000 },
-    job: {
-      state: 'ready', token: 'tok-ready', root: '/w/proj', done: 5, total: 5, bytes: 100,
-      archiveBytes: 1000, files: 5, error: null, skipped: {}, truncated: false,
-    },
-  }
-  client.answers['workspace.pack.scan'] = (params) => {
-    scanParams = params
-    return {
-      ok: true, root: '/w/proj', files: 12, bytes: 4096,
-      skipped: { ignored: 3, oversize: 1 },
-      limits: { files: 1000, bytes: 10485760, fileBytes: 1048576, depth: 8, entries: 1000 },
-      truncated: false,
-    }
-  }
-  client.answers['workspace.pack.start'] = (params) => {
-    startParams = params
-    return { state: 'ready', token: 'tok-new' }
-  }
-  let view = await openMoreTab(client, 'workspace')
-  assert.ok(client.apiCalls.includes('workspace.pack.info'))
-  assert.equal(client.apiCalls.includes('workspace.pack.scan'), false, 'scan waits for a click')
-  assert.equal(client.apiCalls.includes('workspace.pack.status'), false, 'a finished job is not polled')
-  assert.match(view.text, /\/w\/proj/)
-  assert.match(view.text, /2 个会话/)
-  const ignoreArea = view.hosts.find((node) => node.type === 'textarea' && node.props.id === 'acc-more-ws-ignore')
-  assert.ok(ignoreArea)
-  assert.equal(ignoreArea.props.value, '.git\nnode_modules')
-  assert.match(view.text, /打包完成/)
-  const initialLink = view.hosts.find((node) => node.type === 'a' && String(node.props.href || '').includes('__agent-control-center/pack?token=tok-ready'))
-  assert.ok(initialLink, 'a ready job exposes its token download link')
-
-  const scanButton = findExactButtons(view, client.translate('more.workspace.scanAction'))[0]
-  assert.ok(scanButton)
-  scanButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(scanParams.root, '/w/proj')
-  assert.equal(JSON.stringify(scanParams.ignore), JSON.stringify(['.git', 'node_modules']))
-  assert.match(view.text, /扫描结果/)
-  assert.match(view.text, /文件数: 12/)
-  assert.match(view.text, /忽略 3/)
-  assert.match(view.text, /单文件过大 1/)
-
-  const startButton = findExactButtons(view, client.translate('more.workspace.packAction'))[0]
-  assert.ok(startButton && startButton.props.disabled !== true)
-  startButton.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /确认开始打包/)
-  assert.equal(startParams, null, 'opening the confirmation must not start packaging')
-  const confirmStart = findExactButtons(view, client.translate('more.workspace.packAction')).at(-1)
-  confirmStart.props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(startParams.root, '/w/proj')
-  assert.equal(JSON.stringify(startParams.ignore), JSON.stringify(['.git', 'node_modules']))
-  const newLink = view.hosts.find((node) => node.type === 'a' && String(node.props.href || '').includes('__agent-control-center/pack?token=tok-new'))
-  assert.ok(newLink, 'the newly started ready job renders its download link')
-  assert.equal(client.apiCalls.includes('workspace.pack.status'), false, 'a ready job never auto-polls')
-})
-
-test('more: remote panel never prefetches, protects the token and confirms apply/clear', async () => {
-  const client = await loadClient({})
-  primeMoreTools(client)
-  let statusCalls = 0
-  client.answers['remote.status'] = () => {
-    statusCalls += 1
-    return {
-      available: true,
-      listener: { host: '127.0.0.1', port: 38080 },
-      advertisedUrl: 'https://dsh.example.com',
-      target: 'http://127.0.0.1:38080',
-      token: { configured: true, source: 'state' },
-      proxy: null,
-      loopbackListener: true,
-    }
-  }
-  let setTokenParams = null
-  client.answers['remote.setToken'] = (params) => { setTokenParams = params; return { ok: true } }
-  let clearCalls = 0
-  client.answers['remote.clearToken'] = () => { clearCalls += 1; return { configured: false } }
-  client.answers['remote.zones'] = {
-    available: true,
-    accounts: [{ id: 'acc-1', name: 'Account One' }],
-    zones: [{ id: 'zone-1', name: 'example.com', status: 'active', accountId: 'acc-1', accountName: 'Account One' }],
-  }
-  let previewParams = null
-  client.answers['remote.preview'] = (params) => {
-    previewParams = params
-    return {
-      available: true,
-      publicUrl: 'https://dsh.example.com',
-      tunnel: { mode: 'create', name: 'dsh-example', id: '' },
-      targetPort: 38080,
-      steps: [{ action: 'create-tunnel', detail: 'create tunnel' }],
-      warnings: [],
-      ingress: [{ hostname: 'dsh.example.com', service: 'http://127.0.0.1:38080' }],
-      dns: { type: 'CNAME', name: 'dsh.example.com', content: 'tun.cfargotunnel.com' },
-    }
-  }
-  let applyParams = null
-  client.answers['remote.apply'] = (params) => {
-    applyParams = params
-    return {
-      available: true,
-      hostname: 'dsh.example.com',
-      publicUrl: 'https://dsh.example.com',
-      tunnelName: 'dsh-example',
-      tunnelId: 'tid-1',
-      targetPort: 38080,
-      accountId: 'acc-1',
-      connector: {
-        token: 'conn-token',
-        command: 'cloudflared tunnel run',
-        dockerCommand: 'docker run cloudflare/cloudflared',
-        systemdUnit: '[Unit]',
-      },
-      steps: ['done'],
-      nextSteps: ['open url'],
-    }
-  }
-  let verifyParams = null
-  client.answers['remote.verify'] = (params) => {
-    verifyParams = params
-    return { available: true, reachable: true, status: 200, url: 'https://dsh.example.com' }
-  }
-  let view = await openMoreTab(client, 'remote')
-  const remoteCalls = () => client.apiCalls.filter((name) => name.startsWith('remote.'))
-  assert.deepEqual(remoteCalls(), ['remote.status'], 'only the local status is read on open')
-  assert.equal(remoteCalls().includes('remote.zones'), false)
-  assert.equal(remoteCalls().includes('remote.tunnels'), false)
-  assert.match(view.text, /127\.0\.0\.1:38080/)
-  assert.match(view.text, /已配置（插件存储）/)
-  assert.match(view.text, /回环监听/)
-
-  // The token input is a password field and never echoes a saved token.
-  const tokenInput = view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-token')
-  assert.ok(tokenInput)
-  assert.equal(tokenInput.props.type, 'password')
-  assert.equal(tokenInput.props.value, '')
-  tokenInput.props.onChange({ target: { value: 'cf-secret-token-1234567890' } })
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  const beforeSave = statusCalls
-  findButton(view, client.translate('more.remote.tokenSave')).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(setTokenParams.token, 'cf-secret-token-1234567890')
-  assert.equal(view.text.includes('cf-secret-token-1234567890'), false, 'the saved token must not be echoed')
-  assert.match(view.text, /令牌已保存/)
-  assert.ok(statusCalls > beforeSave, 'saving a token reloads the status')
-  assert.equal(view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-token').props.value, '')
-
-  // Clearing the token needs confirmation.
-  findButton(view, client.translate('more.remote.tokenClear')).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /确认清除 Cloudflare 令牌/)
-  assert.equal(clearCalls, 0, 'opening the clear confirmation must not call the host')
-  findExactButtons(view, client.translate('more.remote.tokenClear')).at(-1).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(clearCalls, 1)
-  assert.match(view.text, /已清除存储的令牌/)
-
-  // Zones load only on an explicit click.
-  findButton(view, client.translate('more.remote.loadZones')).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.ok(remoteCalls().includes('remote.zones'))
-  assert.match(view.text, /example\.com/)
-  findExactButtons(view, client.translate('more.remote.zoneSelect'))[0].props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  const hostname = view.hosts.find((node) => node.type === 'input' && node.props.id === 'acc-more-remote-hostname')
-  hostname.props.onChange({ target: { value: 'dsh.example.com' } })
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  findExactButtons(view, client.translate('more.remote.preview'))[0].props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(previewParams.zoneId, 'zone-1')
-  assert.equal(previewParams.hostname, 'dsh.example.com')
-  assert.equal(previewParams.targetPort, 38080)
-  assert.match(view.text, /预览不会写入 Cloudflare/)
-  assert.match(view.text, /create tunnel/)
-  assert.match(view.text, /CNAME/)
-  assert.equal(applyParams, null)
-
-  // Applying is confirmed first.
-  findExactButtons(view, client.translate('more.remote.apply'))[0].props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /确认应用到 Cloudflare/)
-  assert.equal(applyParams, null, 'opening the apply confirmation must not write')
-  findExactButtons(view, client.translate('more.remote.applyConfirmCta')).at(-1).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(applyParams.confirm, true)
-  assert.equal(applyParams.zoneId, 'zone-1')
-  assert.match(view.text, /应用结果/)
-  assert.match(view.text, /conn-token/)
-  assert.match(view.text, /cloudflared tunnel run/)
-  assert.match(view.text, /open url/)
-
-  // Verification is an explicit read of the applied hostname.
-  findButton(view, client.translate('more.remote.verify')).props.onClick()
-  view = await renderInteractive(client.pages.get('more').render, { t: client.translate }, client.react.store)
-  assert.equal(verifyParams.hostname, 'dsh.example.com')
-  assert.match(view.text, /可访问：HTTP 200/)
-})
-
-/* -------------------------------------------------------------------------- */
-/* AGENTS.md page: scope chain, diff truncation, template center and write flow */
-/* -------------------------------------------------------------------------- */
-
-test('agents: scope disclosure renders the file chain and previews effective instructions', async () => {
+test('agents: toolbar preview renders agents.render and scope disclosure keeps chain facts', async () => {
   const client = await loadClient({})
   const file = primeAgentsClient(client)
   client.answers['agents.files'] = {
@@ -2041,20 +1390,37 @@ test('agents: scope disclosure renders the file chain and previews effective ins
     ],
   }
   let previewParams = null
-  client.answers['instruction.preview'] = (params) => {
+  client.answers['agents.render'] = (params) => {
     previewParams = params
     return {
       available: true,
       exact: true,
       bytes: 321,
       sections: [{ id: 's1' }, { id: 's2' }],
-      omitted: [],
+      omitted: [{ displayPath: '~/omitted/AGENTS.md' }],
       truncated: [],
       responseTruncated: false,
       text: 'EFFECTIVE PREVIEW TEXT',
     }
   }
   let view = await renderAgents(client)
+  // Preview is promoted to the editor toolbar: no need to expand Scope first.
+  const previewButton = findButton(view, client.translate('agents.previewInstruction'))
+  assert.ok(previewButton && previewButton.props.disabled !== true, 'preview button lives in the toolbar')
+  previewButton.props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderAgents(client)
+  assert.equal(JSON.stringify(previewParams), JSON.stringify({ cwd: '/tmp/proj' }))
+  assert.match(view.text, /生效指令预览/)
+  assert.match(view.text, /EFFECTIVE PREVIEW TEXT/)
+  assert.match(view.text, /精确/)
+  assert.match(view.text, /总字节/)
+  assert.match(view.text, /生效片段/)
+  assert.match(view.text, /~\/omitted\/AGENTS\.md/)
+  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
+  view = await renderAgents(client)
+  assert.equal(view.text.includes('生效指令预览'), false, 'closing dismisses the preview modal')
+
+  // Scope disclosure still shows cwd/budget/file chain without retired panels.
   const scope = findCollapsedDisclosure(view, client.translate('agents.scopeTitle'))
   assert.ok(scope, 'scope and budget starts collapsed')
   scope.props.onClick()
@@ -2067,20 +1433,7 @@ test('agents: scope disclosure renders the file chain and previews effective ins
   assert.match(view.text, /生效/)
   assert.match(view.text, /重复/)
   assert.match(view.text, /预算省略/)
-
-  const previewButton = findButton(view, client.translate('agents.previewInstruction'))
-  assert.ok(previewButton && previewButton.props.disabled !== true, 'view effective instructions must be available')
-  previewButton.props.onClick()
-  view = await renderAgents(client)
-  assert.equal(JSON.stringify(previewParams), '{}')
-  assert.match(view.text, /生效指令预览/)
-  assert.match(view.text, /EFFECTIVE PREVIEW TEXT/)
-  assert.match(view.text, /精确/)
-  assert.match(view.text, /总字节/)
-  assert.match(view.text, /生效片段/)
-  findButtons(view, client.translate('common.close')).at(-1).props.onClick()
-  view = await renderAgents(client)
-  assert.equal(view.text.includes('生效指令预览'), false, 'closing dismisses the preview modal')
+  assert.doesNotMatch(view.text, /指令趋势|忽略/, 'retired ignore/trend actions are gone')
 })
 
 test('agents: a truncated save diff is labeled in the confirmation', async () => {
@@ -2769,7 +2122,7 @@ test('design: the model time-zone card renders on Models footer, saves a zone an
   const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === translate('tz.customLabel'))
   inputAfter.props.onChange({ target: { value: 'Asia/Shanghai' } })
   view = await renderInteractive(card, { t: translate }, react.store)
-  const saveBtn = findExactButtons(view, translate('common.save'))[0]
+  const saveBtn = findExactButtons(view, translate('tz.save'))[0]
   assert.ok(saveBtn && saveBtn.props.disabled !== true)
   saveBtn.props.onClick()
   for (let i = 0; i < 6; i += 1) view = await renderInteractive(card, { t: translate }, react.store)
@@ -2785,7 +2138,7 @@ test('design: the model time-zone card renders on Models footer, saves a zone an
   assert.deepEqual(calls[1], { reset: true })
 })
 
-test('usage page: model table surfaces backend perMillion, cost delta and outlier badge', async () => {
+test('usage page: model table merges model/perMillion and tokens/calls into three columns', async () => {
   const client = await loadClient({})
   const page = client.pages.get('usage')
   const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, calls: 0 }
@@ -2796,7 +2149,6 @@ test('usage page: model table surfaces backend perMillion, cost delta and outlie
   }
   client.answers['quota.list'] = { available: false, reason: 'none' }
   client.answers['quota.opendesign.status'] = { signedIn: false }
-  client.answers['usage.limits.get'] = { maxLogBytes: 134217728 }
   client.answers['usage.byModel'] = {
     available: true,
     pricesConfigured: 2,
@@ -2809,70 +2161,218 @@ test('usage page: model table surfaces backend perMillion, cost delta and outlie
   let view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
   findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle')).props.onClick()
   view = await renderInteractive(page.render, { t: client.translate }, client.react.store)
-  assert.match(view.text, /\/M 均价|\/M avg/)
-  assert.match(view.text, /\$0\.3|\$0\.300/)
+  const headers = view.hosts.filter((node) => node.type === 'th').map((node) => plainText(node.children).trim())
+  assert.deepEqual(headers, [client.translate('usage.byModelColumnModel'), client.translate('usage.byModelColumnTokens'), client.translate('usage.byModelColumnCost')])
+  assert.match(view.text, /\$0\.300\/M/, 'perMillion appears in the model sub-line')
+  assert.match(view.text, /\$45\.000\/M/)
+  assert.match(view.text, /2 次/, 'calls appear in the tokens sub-line')
   assert.match(view.text, /\+25\.4%/, 'cost delta vs previous window renders')
   assert.match(view.text, /-12\.5%/)
   assert.match(view.text, /150/, 'outlier multiple badge renders')
 })
 
-test('settings & About page: renders hero, switches categories and saves prefs overrides', async () => {
-  const client = await loadClient({})
+function primeAboutClient(client, options = {}) {
+  const modules = options.modules ?? Array.from({ length: 11 }, (_, index) => ({ id: `module-${index}`, state: 'FULL', methodCount: 1, detail: '' }))
   client.answers['overview.summary'] = {
     pluginVersion: '0.40.0',
-    environment: { dshVersion: '0.3.0-rc.3', profile: 'web', node: 'v24.0.0', platform: 'linux/x64', storageRoot: '/tmp/acc' },
+    environment: {
+      dshVersion: '0.3.0-rc.3',
+      profile: 'web',
+      node: 'v24.0.0',
+      platform: 'linux/x64',
+      installDir: '/opt/acc',
+      cwd: '/tmp/proj',
+      storageRoot: '/tmp/acc',
+      readOnly: false,
+    },
     capabilities: { present: 10, total: 10 },
-    counts: { sessions: 100, presets: 8 },
-    counters: { backups: 12 },
-    usageToday: { available: true, totals: { totalTokens: 123456 }, cost: 0.5, currency: 'USD' },
-    modules: [{ id: 'prefs', state: 'FULL', methodCount: 3, detail: '' }],
+    modules,
+    usageToday: { available: true, enabled: true, totals: { totalTokens: 123456 }, cost: 0.5, currency: 'USD' },
   }
+  client.answers['temperature.get'] = { enabled: false, value: 0.7 }
+  client.answers['timezone.get'] = {
+    available: true,
+    enabled: true,
+    value: 'Asia/Shanghai',
+    source: 'config',
+    configValue: 'Asia/Shanghai',
+    systemZone: 'UTC',
+    presets: ['Asia/Shanghai', 'UTC'],
+  }
+  client.answers['usage.prices'] = { available: true, overrides: [] }
+  client.answers['tools.list'] = { available: true, items: [], truncated: false, total: 0 }
   let prefsData = {
     available: true,
     generatedAt: '2026-12-28T00:00:00.000Z',
-    editable: ['usageRetentionDays'],
+    editable: [],
     overrides: {},
-    fields: {
+    fields: options.fields ?? {
       usageRetentionDays: { value: 180, defaultValue: 180, hasOverride: false, source: 'default' },
-      usageReplayDays: { value: 30, defaultValue: 30, hasOverride: false, source: 'default' },
+      usageMaxLogBytes: { value: 134217728, defaultValue: 134217728, hasOverride: false, source: 'default' },
+      usageReplayDays: { value: 45, defaultValue: 30, hasOverride: false, source: 'config' },
       usageReplaySessions: { value: 200, defaultValue: 200, hasOverride: false, source: 'default' },
       usageRecordsSessions: { value: 20, defaultValue: 20, hasOverride: false, source: 'default' },
+      maxBackups: { value: 10, defaultValue: 10, hasOverride: false, source: 'default' },
     },
   }
-  client.answers['prefs.get'] = () => prefsData
   const savedCalls = []
+  client.answers['prefs.get'] = () => JSON.parse(JSON.stringify(prefsData))
   client.answers['prefs.set'] = (params) => {
     savedCalls.push(JSON.parse(JSON.stringify(params)))
-    const nextFields = { ...prefsData.fields, usageRetentionDays: { value: params.entries.usageRetentionDays, defaultValue: 180, hasOverride: true, source: 'state' } }
-    prefsData = { ...prefsData, generatedAt: '2026-12-28T00:01:00.000Z', fields: nextFields }
-    return prefsData
+    const fields = { ...prefsData.fields }
+    for (const key of params.reset || []) {
+      const previous = fields[key] || {}
+      fields[key] = { ...previous, value: previous.defaultValue, hasOverride: false, source: 'default' }
+    }
+    for (const [key, value] of Object.entries(params.entries || {})) {
+      const previous = fields[key] || {}
+      fields[key] = { ...previous, value, hasOverride: true, source: 'state' }
+    }
+    prefsData = { ...prefsData, generatedAt: '2026-12-28T00:01:00.000Z', fields }
+    return JSON.parse(JSON.stringify(prefsData))
   }
-  client.answers['usage.limits.get'] = { maxLogBytes: 134217728, source: 'default' }
+  return { savedCalls, getPrefs: () => prefsData }
+}
 
+test('settings & About: default model category shows hero, model cards, and env/tools categories', async () => {
+  const client = await loadClient({})
+  primeAboutClient(client)
+  const page = client.pages.get('about')
+  assert.ok(page !== undefined, 'about page registers')
+  let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /11\/11 模块就绪/)
+  assert.match(view.text, /今日 123,456 tokens · 估算 \$0\.50/)
+  for (const label of ['模型与时区', '用量采集', '价格与峰谷', '订阅额度', '高级与备份', '工具清单', '环境与模块']) {
+    assert.ok(view.hosts.some((node) => node.type === 'button' && plainText(node.children).trim() === label), `category tab ${label} renders`)
+  }
+  const activeTab = view.hosts.find((node) => node.type === 'button' && String(node.props.className || '').includes('is-active'))
+  assert.equal(plainText(activeTab.children).trim(), '模型与时区')
+  assert.match(view.text, /采样温度/)
+  assert.match(view.text, /时间上下文时区/)
+  assert.ok(view.hosts.some((node) => node.props && node.props.className === 'acc-tabs acc-subtabs'), 'category tabs use acc-subtabs')
+  assert.equal(view.hosts.some((node) => String(node.props?.className || '').includes('acc-about-nav')), false, 'left vertical nav is gone')
+
+  // Environment category keeps installDir/storageRoot and a calm module line.
+  const envTab = findExactButtons(view, '环境与模块')[0]
+  envTab.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /\/opt\/acc/)
+  assert.match(view.text, /\/tmp\/acc/)
+  assert.match(view.text, /全部 11 个模块运行正常/)
+  assert.match(view.text, /展开模块明细/)
+
+  // Tools category mounts the streamlined panel directly (no nested tool tabs).
+  const toolsTab = findExactButtons(view, '工具清单')[0]
+  toolsTab.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /工具清单/)
+  assert.deepEqual(client.apiCalls.filter((name) => name === 'tools.list').length, 1)
+})
+
+test('settings & About: multiple edits and a staged reset submit once through prefs.set', async () => {
+  const client = await loadClient({})
+  const { savedCalls } = primeAboutClient(client)
   const page = client.pages.get('about')
   let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.match(view.text, /v0\.40\.0/)
-  assert.match(view.text, /1\/1 模块就绪/)
-  assert.match(view.text, /模型与时区/)
-  assert.match(view.text, /价格与峰谷/)
-  // General category default: module table shows prefs FULL
-  assert.match(view.text, /prefs/)
-
-  // Switch to 用量与上限 category
-  const usageBtn = view.hosts.find((node) => node.type === 'button' && node.props.className === 'acc-about-nav-btn' && plainText(node.children) === client.translate('about.cat.usage'))
-  assert.ok(usageBtn)
-  usageBtn.props.onClick()
+  findExactButtons(view, '用量采集')[0].props.onClick()
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   assert.match(view.text, /台账保留天数/)
-  const retInput = view.hosts.find((node) => node.props?.['aria-label'] === client.translate('about.f.usageRetentionDays'))
-  assert.ok(retInput)
-  retInput.props.onChange({ target: { value: '365' } })
+  const retentionInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  assert.ok(retentionInput)
+  retentionInput.props.onChange({ target: { value: '365' } })
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+
+  // Expand the advanced fold (closed because no advanced override is stored yet).
+  const advanced = findCollapsedDisclosure(view, client.translate('about.usageAdvanced'))
+  assert.ok(advanced, 'advanced replay parameters start collapsed')
+  advanced.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const logInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageMaxLogBytes'))
+  assert.ok(logInput, 'MiB log limit input renders')
+  logInput.props.onChange({ target: { value: '256' } })
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+
+  // Staged row reset: no RPC until the unified save bar is clicked.
+  const resetButton = view.hosts.find((node) => node.type === 'button' && node.props['aria-label'] === `${client.translate('about.reset')}: ${client.translate('about.f.usageReplayDays')}`)
+  assert.ok(resetButton, 'row with a non-default value offers reset')
+  resetButton.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /保存后恢复默认/)
+  assert.equal(savedCalls.length, 0, 'reset is staged locally, never sent immediately')
+
+  const saveButtons = findExactButtons(view, client.translate('about.save'))
+  assert.equal(saveButtons.length, 1, 'each category has exactly one unified save button')
+  assert.ok(saveButtons[0].props.disabled !== true)
+  saveButtons[0].props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.equal(savedCalls.length, 1, 'one prefs.set carries every edit and reset')
+  assert.deepEqual(savedCalls[0], {
+    entries: { usageRetentionDays: 365, usageMaxLogBytes: 256 * 1048576 },
+    reset: ['usageReplayDays'],
+  })
+  assert.match(view.text, /已保存/)
+  assert.doesNotMatch(view.text, /保存失败/)
+  assert.equal(view.hosts.some((node) => node.props && node.props.id && String(node.props.id).startsWith('pref-err-')), false)
+})
+
+test('settings & About: out-of-range integer keeps the draft, shows inline range copy and never calls prefs.set', async () => {
+  const client = await loadClient({})
+  const { savedCalls } = primeAboutClient(client)
+  const page = client.pages.get('about')
+  let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  findExactButtons(view, '用量采集')[0].props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const retentionInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  retentionInput.props.onChange({ target: { value: '3' } })
   view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
   const saveBtn = findExactButtons(view, client.translate('about.save')).at(-1)
   assert.ok(saveBtn && saveBtn.props.disabled !== true)
   saveBtn.props.onClick()
-  for (let i = 0; i < 6; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
-  assert.equal(savedCalls.length, 1)
-  assert.deepEqual(JSON.parse(JSON.stringify(savedCalls[0])), { entries: { usageRetentionDays: 365 } })
-  assert.equal(prefsData.fields.usageRetentionDays.value, 365)
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.equal(savedCalls.length, 0, 'validation failure sends nothing')
+  const errorNode = view.hosts.find((node) => node.props && node.props.id === 'pref-err-usageRetentionDays')
+  assert.ok(errorNode, 'inline row error renders')
+  const message = plainText(errorNode.children)
+  assert.match(message, /7/)
+  assert.match(message, /730/)
+  assert.doesNotMatch(message, /0 以上/)
+  const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  assert.equal(inputAfter.props.value, '3', 'invalid draft value is preserved')
+  assert.equal(inputAfter.props['aria-invalid'], true)
+  assert.equal(inputAfter.props['aria-describedby'], 'pref-err-usageRetentionDays')
+})
+
+test('settings & About: switching categories with unsaved edits asks for confirmation', async () => {
+  const client = await loadClient({})
+  const { savedCalls } = primeAboutClient(client)
+  const page = client.pages.get('about')
+  let view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  findExactButtons(view, '用量采集')[0].props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const retentionInput = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  retentionInput.props.onChange({ target: { value: '365' } })
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+
+  findExactButtons(view, '价格与峰谷')[0].props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const dialog = view.hosts.find((node) => node.props && node.props.role === 'dialog')
+  assert.ok(dialog, 'unsaved switch opens a confirmation modal')
+  assert.match(plainText(dialog.children), /未保存/)
+  const keep = findExactButtons(view, client.translate('about.keepEditing'))[0]
+  assert.ok(keep)
+  keep.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.equal(view.hosts.some((node) => node.props && node.props.role === 'dialog'), false, 'modal closes')
+  const inputAfter = view.hosts.find((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays'))
+  assert.equal(inputAfter.props.value, '365', 'draft stays intact after keeping editing')
+
+  findExactButtons(view, '价格与峰谷')[0].props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  const discard = findExactButtons(view, client.translate('about.discardAndSwitch'))[0]
+  assert.ok(discard)
+  discard.props.onClick()
+  view = await renderInteractive(page.render, { t: client.translate, navigate() {} }, client.react.store)
+  assert.match(view.text, /价格与峰谷规则/)
+  assert.equal(view.hosts.some((node) => node.type === 'input' && node.props['aria-label'] === client.translate('about.f.usageRetentionDays')), false)
+  assert.equal(savedCalls.length, 0, 'switching never writes settings')
 })

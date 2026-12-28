@@ -315,9 +315,12 @@
       const sections = Array.isArray(data.sections) ? data.sections : null
       const omitted = Array.isArray(data.omitted) ? data.omitted : null
       const truncated = Array.isArray(data.truncated) ? data.truncated : null
+      const omittedLabels = omitted === null
+        ? null
+        : omitted.map((entry) => (entry !== null && typeof entry === 'object' ? String(entry.displayPath || entry.path || JSON.stringify(entry)) : String(entry === null || entry === undefined ? '' : entry)))
       const truncatedNames = truncated === null
         ? null
-        : truncated.map((entry) => (entry !== null && typeof entry === 'object' ? String(entry.displayPath || '') : String(entry === null || entry === undefined ? '' : entry))).filter((name) => name.length > 0)
+        : truncated.map((entry) => (entry !== null && typeof entry === 'object' ? String(entry.displayPath || entry.path || JSON.stringify(entry)) : String(entry === null || entry === undefined ? '' : entry))).filter((name) => name.length > 0)
       body = h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } },
@@ -336,7 +339,7 @@
           items: [
             { label: t('agents.previewBytes'), value: typeof data.bytes === 'number' && Number.isFinite(data.bytes) ? ACC.fmt.bytes(data.bytes) : '—' },
             { label: t('agents.previewSections'), value: sections === null ? '—' : String(sections.length) },
-            { label: t('agents.previewOmitted'), value: omitted === null ? '—' : omitted.length === 0 ? '0' : omitted.map((entry) => String(entry)).join(', ') },
+            { label: t('agents.previewOmitted'), value: omittedLabels === null ? '—' : omittedLabels.length === 0 ? '0' : omittedLabels.join(', ') },
             { label: t('agents.previewTruncated'), value: truncatedNames === null ? '—' : truncatedNames.length === 0 ? '0' : truncatedNames.join(', ') },
           ],
         }),
@@ -360,44 +363,12 @@
   }
 
   /**
-   * Collapsible scope, budget, effective-chain list and the read-only effective
-   * instruction preview, closed by default.
-   * @param {{ chain: any, t: Function, hasDoc: boolean }} props
+   * Collapsible scope, budget and effective-chain list, closed by default.
+   * @param {{ chain: any, t: Function }} props
    */
-  function ScopeTrendDisclosure(props) {
-    const { t } = props
-    const [open, setOpen] = ACC.useState(false)
-    return h(
-      C.Disclosure,
-      {
-        open,
-        label: t('more.instruction.trendTitle'),
-        hint: t('more.instruction.trendHint'),
-        onToggle: () => setOpen(!open),
-      },
-      open ? h(ACC.morePanels.TrendBody, { t }) : null,
-    )
-  }
-
   function ScopeDisclosure(props) {
     const { chain, t } = props
     const [open, setOpen] = ACC.useState(false)
-    const [previewOpen, setPreviewOpen] = ACC.useState(false)
-    const [previewState, setPreviewState] = ACC.useState({ status: 'idle' })
-    const previewSeqRef = ACC.useRef(0)
-    async function loadPreview() {
-      const seq = previewSeqRef.current + 1
-      previewSeqRef.current = seq
-      setPreviewState({ status: 'loading' })
-      try {
-        const result = await ACC.api('instruction.preview', {}, {})
-        if (seq !== previewSeqRef.current) return
-        setPreviewState({ status: 'ready', data: result !== null && typeof result === 'object' ? result : {} })
-      } catch (error) {
-        if (seq !== previewSeqRef.current) return
-        setPreviewState({ status: 'error', error })
-      }
-    }
     const budget = chain.budget || {}
     const chains = chain.chains || {}
     const userGlobal = chains.userGlobal || {}
@@ -442,38 +413,14 @@
         warnings.length > 0
           ? h(C.Notice, { tone: 'warn' }, h('div', null, t('agents.warningsFallback')), hostReason(t, warnings.join('\n')))
           : null,
-        open && ACC.morePanels && typeof ACC.morePanels.InstructionSessionCard === 'function'
-          ? h(ACC.morePanels.InstructionSessionCard, { t })
-          : null,
-        open && ACC.morePanels && typeof ACC.morePanels.TrendBody === 'function'
-          ? h(ScopeTrendDisclosure, { t })
-          : null,
-        h(
-          'div',
-          { className: 'acc-row', style: { justifyContent: 'flex-end' } },
-          h(
-            C.Btn,
-            {
-              onClick: () => {
-                setPreviewOpen(true)
-                loadPreview()
-              },
-              disabled: props.hasDoc !== true,
-              title: t('agents.previewInstruction'),
-            },
-            t('agents.previewInstruction'),
-          ),
-        ),
       ),
-      previewOpen && props.hasDoc === true
-        ? h(InstructionPreviewModal, { t, state: previewState, onRetry: loadPreview, onClose: () => setPreviewOpen(false) })
-        : null,
     )
   }
 
   /**
-   * Toolbar row: file picker, save, templates, backups and the unsaved marker.
+   * Toolbar row: file picker, save, preview, templates, backups and the unsaved marker.
    * @param {{ t: Function, items: any[], selectedPath: string, dirty: boolean, busy: string,
+   *   previewDisabled?: boolean, onPreview: Function,
    *   onSelectFile: Function, onSave: Function, onOpenTemplates: Function, onOpenBackups: Function }} props
    */
   function EditorToolbar(props) {
@@ -515,6 +462,7 @@
         { tone: 'primary', onClick: props.onSave, disabled: props.busy !== '' || !props.dirty, icon: 'check' },
         props.busy === 'save' ? t('agents.saving') : t('agents.save'),
       ),
+      h(C.Btn, { tone: 'ghost', icon: 'file-text', onClick: props.onPreview, disabled: props.previewDisabled === true || props.busy !== '' }, t('agents.previewInstruction')),
       h(C.Btn, { onClick: props.onOpenTemplates, disabled: props.busy !== '' }, t('agents.templates')),
       h(C.Btn, { onClick: props.onOpenBackups, disabled: props.busy === 'save' || props.busy === 'restore' }, t('agents.backups')),
       h(
@@ -575,9 +523,9 @@
   }
 
   /**
-   * One validation finding: severity, line jump, plain reason/fix and the
-   * ignore/unignore action. The internal rule id stays out of the UI.
-   * @param {{ issue: any, t: Function, busy: boolean, onGoto: Function, onToggleIgnore: Function }} props
+   * One validation finding: severity, line jump and plain reason/fix. The
+   * internal rule id stays out of the UI.
+   * @param {{ issue: any, t: Function, busy: boolean, onGoto: Function }} props
    */
   function IssueRow(props) {
     const { issue, t } = props
@@ -585,7 +533,6 @@
     const ruleKey = typeof issue.rule === 'string' && issue.rule.length > 0 ? issue.rule : 'generic'
     const reason = ACC.l10n.host(`agents.rule.${ruleKey}.reason`, issue.reason) || t('agents.rule.generic.reason')
     const fix = ACC.l10n.host(`agents.rule.${ruleKey}.fix`, issue.fix)
-    const ignored = issue.ignored === true
     const line = typeof issue.line === 'number' ? issue.line : 1
     const lineEnd = typeof issue.lineEnd === 'number' && issue.lineEnd !== line ? `–${issue.lineEnd}` : ''
     return h(
@@ -595,7 +542,6 @@
         'div',
         { className: 'acc-row', style: { gap: 6 } },
         h(C.Badge, { tone: severityTone(severity) }, severityLabel(severity, t)),
-        ignored ? h(C.Badge, { tone: 'neutral' }, t('agents.ignoredBadge')) : null,
         h(
           'button',
           {
@@ -608,17 +554,6 @@
           },
           `↦ ${t('agents.line')} ${line}${lineEnd}`,
         ),
-        h('span', { className: 'acc-grow' }),
-        h(
-          C.Btn,
-          {
-            tone: 'ghost',
-            disabled: props.busy,
-            onClick: () => props.onToggleIgnore(issue),
-            ariaLabel: ignored ? t('agents.unignore') : t('agents.ignore'),
-          },
-          ignored ? t('agents.unignore') : t('agents.ignore'),
-        ),
       ),
       h('div', { style: { fontSize: 12, wordBreak: 'break-word' } }, reason),
       fix ? h('div', { style: S.monoText }, `${t('agents.fix')}: ${fix}`) : null,
@@ -628,22 +563,20 @@
   /**
    * Validation status line under the editor: passing, or the count of failing
    * checks with their rows; info findings stay behind "all checks".
-   * @param {{ report: any, t: Function, bytes?: number, busy: boolean, onGoto: Function, onToggleIgnore: Function }} props
+   * @param {{ report: any, t: Function, bytes?: number, busy: boolean, onGoto: Function }} props
    */
   function ValidationStatus(props) {
     const { report, t } = props
     const [openAll, setOpenAll] = ACC.useState(false)
     const items = Array.isArray(report.items) ? report.items : []
-    const active = items.filter((issue) => issue.ignored !== true)
-    const errors = active.filter((issue) => issue.severity === 'error')
-    const warnings = active.filter((issue) => issue.severity === 'warn')
-    const infos = active.filter((issue) => issue.severity !== 'error' && issue.severity !== 'warn')
-    const ignored = items.filter((issue) => issue.ignored === true)
+    const errors = items.filter((issue) => issue.severity === 'error')
+    const warnings = items.filter((issue) => issue.severity === 'warn')
+    const infos = items.filter((issue) => issue.severity !== 'error' && issue.severity !== 'warn')
     const failing = [...errors, ...warnings]
-    const ordered = [...errors, ...warnings, ...infos, ...ignored]
+    const ordered = [...errors, ...warnings, ...infos]
     const failedCount = failing.length
     const counts = report.counts !== null && typeof report.counts === 'object' ? report.counts : {}
-    const countsTotal = ['error', 'warn', 'info', 'ignored'].reduce((sum, key) => sum + (typeof counts[key] === 'number' && Number.isFinite(counts[key]) ? counts[key] : 0), 0)
+    const countsTotal = ['error', 'warn', 'info'].reduce((sum, key) => sum + (typeof counts[key] === 'number' && Number.isFinite(counts[key]) ? counts[key] : 0), 0)
     const checkedCount = typeof report.total === 'number' && Number.isFinite(report.total)
       ? report.total
       : items.length > 0
@@ -664,7 +597,6 @@
           { style: { fontSize: 11, color: V.secondary } },
           bytesText !== null ? t('agents.checkedSummary', { count: checkedCount, bytes: bytesText }) : t('agents.checkedCount', { count: checkedCount }),
         ),
-        ignored.length > 0 ? h('span', { style: { fontSize: 11, color: V.secondary } }, `${t('agents.ignoredBadge')} ${ignored.length}`) : null,
       ),
       failing.length > 0
         ? h(
@@ -677,12 +609,11 @@
                 t,
                 busy: props.busy,
                 onGoto: props.onGoto,
-                onToggleIgnore: props.onToggleIgnore,
               }),
             ),
           )
         : null,
-      infos.length > 0 || ignored.length > 0
+      infos.length > 0
         ? h(
             C.Disclosure,
             {
@@ -701,7 +632,6 @@
                   t,
                   busy: props.busy,
                   onGoto: props.onGoto,
-                  onToggleIgnore: props.onToggleIgnore,
                 }),
               ),
             ),
@@ -2399,6 +2329,9 @@
     const [busy, setBusy] = ACC.useState('')
     const [notice, setNotice] = ACC.useState(null)
     const [error, setError] = ACC.useState(null)
+    const [previewOpen, setPreviewOpen] = ACC.useState(false)
+    const [previewState, setPreviewState] = ACC.useState({ status: 'idle' })
+    const previewSeqRef = ACC.useRef(0)
     const [conflict, setConflict] = ACC.useState(false)
     const [saveConfirm, setSaveConfirm] = ACC.useState(null)
     const [editDiff, setEditDiff] = ACC.useState(null)
@@ -2472,6 +2405,21 @@
       [selectedPath, reloadKey],
     )
     const backupsData = backups.data && backups.data.path === selectedPath ? backups.data.data : null
+
+    async function loadPreview() {
+      const seq = previewSeqRef.current + 1
+      previewSeqRef.current = seq
+      setPreviewState({ status: 'loading' })
+      try {
+        const cwd = chainData && typeof chainData.cwd === 'string' ? chainData.cwd : ''
+        const result = await ACC.api('agents.render', cwd ? { cwd } : {}, {})
+        if (seq !== previewSeqRef.current) return
+        setPreviewState({ status: 'ready', data: result !== null && typeof result === 'object' ? result : {} })
+      } catch (failure) {
+        if (seq !== previewSeqRef.current) return
+        setPreviewState({ status: 'error', error: failure })
+      }
+    }
 
     // Keep the editor's confirmed baseline in step with the read document. A
     // save/restore already updated the baseline itself, so a read that arrived
@@ -2781,23 +2729,6 @@
       }
     }
 
-    async function toggleIgnore(issue) {
-      if (docData === null) return
-      setBusy('ignore')
-      try {
-        await ACC.api('agents.ignored', {
-          path: issue.file || docData.path,
-          fingerprint: String(issue.fingerprint),
-          ...(issue.ignored ? { remove: true } : {}),
-        })
-        setValidationKey((value) => value + 1)
-      } catch {
-        setError(t('agents.actionFailed'))
-      } finally {
-        setBusy('')
-      }
-    }
-
     function insertTemplate(text) {
       if (docData === null || editorRef.current === null) return
       editorRef.current.value = text
@@ -2868,6 +2799,11 @@
         busy,
         onSelectFile,
         onSave: requestSave,
+        onPreview: () => {
+          setPreviewOpen(true)
+          loadPreview()
+        },
+        previewDisabled: docData === null,
         onOpenTemplates: () => setTemplatesOpen(true),
         onOpenBackups: openBackups,
       }),
@@ -2904,13 +2840,15 @@
                         report: reportData,
                         t,
                         bytes: typeof docData.bytes === 'number' ? docData.bytes : undefined,
-                        busy: busy === 'ignore',
+                        busy: false,
                         onGoto: gotoLine,
-                        onToggleIgnore: toggleIgnore,
                       })
                     : null,
             ),
-      h(ScopeDisclosure, { chain: chainData, t, hasDoc: docData !== null }),
+      h(ScopeDisclosure, { chain: chainData, t }),
+      previewOpen && docData !== null
+        ? h(InstructionPreviewModal, { t, state: previewState, onRetry: loadPreview, onClose: () => setPreviewOpen(false) })
+        : null,
       saveConfirm !== null
         ? h(SaveConfirm, {
             metadata: saveConfirm.metadata,
