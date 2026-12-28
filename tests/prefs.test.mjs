@@ -5,14 +5,15 @@ import createPrefsModule from '../lib/modules/q-prefs.js'
 import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 
 function build(home) {
-  const config = normalizeConfig(testConfig({ storageDir: `${home}/acc`, usageRetentionDays: 180 }))
-  const core = createCore({ ctx: fakeCtx({ services: {} }), config, log: { info() {}, warn() {}, error() {} } })
+  const rawInput = testConfig({ storageDir: `${home}/acc`, usageRetentionDays: 180 })
+  const config = normalizeConfig(rawInput)
+  const core = createCore({ ctx: fakeCtx({ services: {} }), config, rawInput, log: { info() {}, warn() {}, error() {} } })
   core.version = '0.0.0-test'
   const mod = createPrefsModule(core)
   return { core, mod }
 }
 
-test('prefs: overrides persist in state.json and apply immediately through the config proxy', async (t) => {
+test('prefs: overrides persist in state.json and apply immediately to core.config', async (t) => {
   const home = await makeTempHome(t)
   const { core, mod } = build(home)
   await mod.init()
@@ -20,15 +21,18 @@ test('prefs: overrides persist in state.json and apply immediately through the c
   assert.equal(before.available, true)
   assert.equal(before.fields.usageRetentionDays.value, 180)
   assert.equal(before.fields.usageRetentionDays.source, 'config')
+  assert.equal(before.fields.maxBackups.source, 'config')
+  assert.equal(before.fields.quotaAutoDetect.source, 'default')
   assert.equal(core.config.usageRetentionDays, 180)
 
-  const saved = await mod.methods['prefs.set']({ entries: { usageRetentionDays: 365, quotaAutoDetect: false, usageOffPeakRatio: 0.4, remoteProxy: 'http://127.0.0.1:1091' } })
+  const saved = await mod.methods['prefs.set']({ entries: { usageRetentionDays: 365, quotaAutoDetect: false, usageOffPeakRatio: 0.4, quotaProxy: 'http://127.0.0.1:1091' } })
   assert.equal(saved.fields.usageRetentionDays.value, 365)
   assert.equal(saved.fields.usageRetentionDays.source, 'state')
   assert.equal(core.config.usageRetentionDays, 365)
   assert.equal(core.config.quotaAutoDetect, false)
   assert.equal(core.config.usageOffPeakRatio, 0.4)
-  assert.equal(core.config.remoteProxy, 'http://127.0.0.1:1091')
+  assert.equal(core.config.quotaProxy, 'http://127.0.0.1:1091')
+  assert.equal(saved.fields.quotaAutoDetect.source, 'state')
   // Persisted on disk
   const raw = await core.storage.readState()
   assert.equal(raw.settings.configOverrides.usageRetentionDays, 365)
@@ -50,8 +54,9 @@ test('prefs: only whitelisted fields are editable and cacheTtlMs is validated', 
   await assert.rejects(mod.methods['prefs.set']({ entries: { enabled: false } }), /字段不可/)
   await assert.rejects(mod.methods['prefs.set']({ entries: { storageDir: '/tmp/evil' } }), /字段不可/)
   await assert.rejects(mod.methods['prefs.set']({ entries: { quotaProxy: 'socks5://bad' } }), /http/)
-  const ok = await mod.methods['prefs.set']({ entries: { cacheTtlMs: 0 } })
-  assert.equal(ok.fields.cacheTtlMs.value, 0)
+  await assert.rejects(mod.methods['prefs.set']({ entries: { cacheTtlMs: 0 } }), /字段不可/)
+  await assert.rejects(mod.methods['prefs.set']({ entries: { usagePriceTablePath: '/tmp/x' } }), /字段不可/)
+  assert.equal(mod.methods['prefs.summary'], undefined)
 })
 
 test('prefs: quotaProviders apiKey is redacted on read and preserved when unchanged', async (t) => {

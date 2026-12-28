@@ -696,7 +696,7 @@ test('health.drift: a throwing plugin manager is contained', async (t) => {
   assert.equal(drift.notes.some((note) => note.includes('ipc closed')), true)
 })
 
-test('health: the access allow-list explains host and plugin verdicts from real decisions', async (t) => {
+test('health.origins: reports local listener and recent host decisions without loopback probes or allowedOrigins echo', async (t) => {
   const origin = 'https://dsh.sepic.space'
   const { core, module } = await setup(t, {
     services: {
@@ -704,61 +704,31 @@ test('health: the access allow-list explains host and plugin verdicts from real 
       webApp: { getAdvertisedUrl: () => `${origin}/` },
     },
   })
-  core.config.allowedOrigins = [origin]
-  // The startup wiring owns the real loopback probe; here it is a stub that
-  // answers like the host layer does: 401 for the declared pair, 403 otherwise.
-  const probed = []
-  core.accessProbe = async ({ host, origin: requestOrigin }) => {
-    probed.push({ host, origin: requestOrigin })
-    return requestOrigin === undefined ? { status: 401, detail: '' } : { status: host === 'dsh.sepic.space' && requestOrigin === origin ? 401 : 403, detail: '' }
-  }
+  let probed = false
+  core.accessProbe = async () => { probed = true; return { status: 200 } }
   core.recordAccess({
     path: '/__agent-control-center/api',
     method: 'POST',
     status: 403,
     layer: 'host',
     code: 'host-rejected',
-    host: 'dsh.sepic.space:38085',
+    host: 'dsh.sepic.space',
     origin,
     site: 'same-origin',
     address: '127.0.0.1',
   })
-
-  const answer = await module.methods['health.origins']({
-    probe: [
-      { host: 'dsh.sepic.space', origin },
-      { host: 'evil.example', origin: 'https://evil.example' },
-    ],
-  })
+  const answer = await module.methods['health.origins']({ probe: [{ host: 'dsh.sepic.space', origin }] })
   assert.equal(answer.available, true)
   assert.equal(answer.enforcement, 'host-connection')
-  assert.equal(answer.configured.length, 1)
-  assert.equal(answer.configured[0].origin, origin)
-  assert.equal(answer.configured[0].authority, 'dsh.sepic.space')
+  assert.equal('configured' in answer, false)
+  assert.equal('probes' in answer, false)
+  assert.equal(probed, false, 'never issues loopback self-probes')
   assert.equal(answer.listener.host, '127.0.0.1')
   assert.equal(answer.advertisedUrl, `${origin}/`)
   assert.equal(answer.recent.length, 1)
   assert.equal(answer.recent[0].status, 403)
-  assert.equal(answer.recent[0].layer, 'host')
-  assert.match(answer.recent[0].verdict, /宿主/)
   assert.equal(answer.counts.rejected403, 1)
-  assert.equal(answer.probes.length, 2)
-  assert.equal(answer.probes[0].hostLayer.verdict, 'trusted', '401 means the source is trusted')
-  assert.equal(answer.probes[0].hostLayer.status, 401)
-  assert.equal(answer.probes[0].pluginLayer.accepted, true, 'the plugin has no source fence: the host admitted it')
-  assert.deepEqual(answer.probes[1].hostLayer.verdict, 'untrusted')
-  assert.equal(answer.probes[1].pluginLayer.accepted, true, 'the plugin does not second-guess the host')
-  assert.equal(probed.length, 2, 'each probe is one real loopback request')
-  assert.ok(answer.notes.some((note) => note.includes('--trusted-host')), 'the host-layer ownership is stated')
-
-  // Without the startup probe the layer is unknown, never guessed.
-  const standalone = await setup(t, { services: {} })
-  standalone.core.config.allowedOrigins = [origin]
-  const fenceAnswer = await standalone.module.methods['health.origins']({ probe: [{ host: 'dsh.sepic.space', origin }] })
-  assert.equal(fenceAnswer.enforcement, 'host-only')
-  assert.equal(fenceAnswer.probes[0].hostLayer.verdict, 'unknown')
-  assert.equal(fenceAnswer.probes[0].pluginLayer.accepted, true)
-  assert.ok(fenceAnswer.notes.some((note) => note.includes('插件未提供宿主层探测')))
+  assert.ok(answer.notes.some((note) => note.includes('--trusted-host')))
 })
 
 test('health.summary: drift is marked unchecked when pluginManager is unavailable', async (t) => {

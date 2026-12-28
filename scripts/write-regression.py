@@ -68,8 +68,8 @@ live_before = content_of(TARGET)
 # 1) Larger content, then a save through the real pipeline.
 marker = f"\n\n<!-- write-e2e {time.strftime('%H%M%S')} -->\n"
 edited = original.decode('utf-8') + marker
-base = api('agents.summary')
-rec('summary available', base.get('ok') is True, (base.get('value') or {}).get('cwd'))
+base = api('agents.files', {'cwd': CWD})
+rec('files available', base.get('ok') is True, (base.get('value') or {}).get('cwd'))
 
 backups_before = api('agents.backups', {'path': TARGET, 'cwd': CWD})
 before_count = len(((backups_before.get('value') or {}).get('items')) or [])

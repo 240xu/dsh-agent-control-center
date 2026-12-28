@@ -28,14 +28,11 @@ test('normalizeConfig: defaults, overrides, and loud failures', () => {
   assert.throws(() => normalizeConfig({ maxBackups: 0 }), /maxBackups/)
   assert.throws(() => normalizeConfig({ usageRetentionDays: 1 }), /usageRetentionDays/)
   assert.throws(() => normalizeConfig({ storageDir: 'relative/path' }), /absolute/)
-  // allowedOrigins: canonicalised list of origins, never paths or credentials.
-  assert.deepEqual(normalizeConfig({ allowedOrigins: ['https://DSH.sepic.space/', 'https://dsh.sepic.space'] }).allowedOrigins, ['https://dsh.sepic.space'])
-  assert.throws(() => normalizeConfig({ allowedOrigins: 'https://dsh.sepic.space' }), /must be an array/)
-  assert.throws(() => normalizeConfig({ allowedOrigins: ['dsh.sepic.space'] }), /not an absolute URL/)
-  assert.throws(() => normalizeConfig({ allowedOrigins: ['ftp://dsh.sepic.space'] }), /http or https/)
-  assert.throws(() => normalizeConfig({ allowedOrigins: ['https://dsh.sepic.space/path'] }), /must be an origin/)
-  assert.throws(() => normalizeConfig({ allowedOrigins: ['https://user:pw@dsh.sepic.space'] }), /must not carry credentials/)
-  assert.throws(() => normalizeConfig({ allowedOrigins: Array.from({ length: 21 }, (_, index) => `https://h${index}.example`) }), /at most 20/)
+  // Removed config keys are ignored via REMOVED_FIELDS and never copied into config.
+  for (const removedKey of ['allowedOrigins', 'exposeDelete', 'aiAnalysisEnabled', 'remoteProxy']) {
+    const out = normalizeConfig({ [removedKey]: true })
+    assert.equal(removedKey in out, false)
+  }
   assert.throws(() => normalizeConfig({ enabled: 'yes' }), /enabled/)
 })
 
@@ -266,13 +263,40 @@ test('config: a field removed in a later release is ignored, not fatal', async (
   // Upgrading a deployed profile must not brick the plugin: the release deletes
   // the feature, the operator's cordis.patch.yml still names its settings.
   const { normalizeConfig, REMOVED_FIELDS } = await import('../lib/core/index.js')
-  assert.equal(REMOVED_FIELDS.length, 11)
+  assert.equal(REMOVED_FIELDS.length, 15)
   const legacy = Object.fromEntries(REMOVED_FIELDS.map((key, index) => [key, index % 2 === 0 ? true : (index % 3 === 0 ? 30 : 'auto')]))
   const config = normalizeConfig({ storageDir: '/tmp/acc-config', allowedOrigins: ['https://panel.example'], ...legacy })
   for (const key of REMOVED_FIELDS) assert.equal(key in config, false, `${key} must not reach the runtime config`)
-  assert.deepEqual(config.allowedOrigins, ['https://panel.example'], 'a live key beside a stale one still applies')
+  assert.equal('allowedOrigins' in config, false)
+  assert.equal(normalizeConfig({ maxBackups: 11 }).maxBackups, 11)
 
   // A misspelling is not a stale deployment and must still fail: otherwise a
   // setting silently never took effect.
   assert.throws(() => normalizeConfig({ storageDir: '/tmp/acc-config', autoContinu: true }), /unknown config field "autoContinu"/)
+})
+
+
+test('core.config: plain object supports structuredClone and skips listener notification when overrides unchanged', async (t) => {
+  const { createCore } = await import('../lib/core/index.js')
+  const { fakeCtx, makeTempHome } = await import('./helpers.mjs')
+  const home = await makeTempHome(t)
+  const config = normalizeConfig({ storageDir: `${home}/acc` })
+  const core = createCore({ ctx: fakeCtx({ services: {} }), config, log: { info() {}, warn() {}, error() {} } })
+  let calls = 0
+  core.onConfigChange(() => { calls += 1 })
+  core.applyConfigOverrides({ usageRetentionDays: 120 })
+  assert.equal(calls, 1)
+  assert.equal(core.config.usageRetentionDays, 120)
+  // Same map in a different key order does not notify listeners.
+  core.applyConfigOverrides({ usageRetentionDays: 120 })
+  assert.equal(calls, 1)
+  core.applyConfigOverrides({ maxBackups: 30, usageRetentionDays: 120 })
+  assert.equal(calls, 2)
+  core.applyConfigOverrides({ usageRetentionDays: 120, maxBackups: 30 })
+  assert.equal(calls, 2, 'sorted-key comparison treats different insertion order as identical')
+  const cloned = structuredClone(core.config)
+  assert.equal(cloned.usageRetentionDays, 120)
+  assert.equal(cloned.maxBackups, 30)
+  core.applyConfigOverrides({})
+  assert.equal(core.config.usageRetentionDays, core.rawConfig.usageRetentionDays)
 })

@@ -59,12 +59,10 @@ export function testConfig(overrides = {}) {
   return {
     enabled: true,
     storageDir: '',
-    exposeDelete: false,
     maxBackups: 3,
     usageRetentionDays: 30,
     usageReplaySessions: 10,
     usageReplayDays: 7,
-    aiAnalysisEnabled: false,
     ...overrides,
   }
 }

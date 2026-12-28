@@ -363,27 +363,23 @@ test('config: the cordis cacheTtlMs value tunes every cached module', async (t) 
   const tuned = modulesFor({ tools: 25, diagnostics: 40, diagnosticsSummary: 55 })
   assert.equal(tuned.tools.caches.inventory.stats().ttlMs, 25)
   assert.equal(tuned.diagnostics.caches.report.stats().ttlMs, 40)
-  assert.equal(tuned.diagnostics.caches.summary.stats().ttlMs, 55)
 
   // Number form applies to every cached module.
   const uniform = modulesFor(90)
   assert.equal(uniform.tools.caches.inventory.stats().ttlMs, 90)
   assert.equal(uniform.diagnostics.caches.report.stats().ttlMs, 90)
-  assert.equal(uniform.diagnostics.caches.summary.stats().ttlMs, 90)
 
   // 0 turns caching off everywhere.
   const disabled = modulesFor(0)
   for (const stats of [
     disabled.tools.caches.inventory.stats(),
     disabled.diagnostics.caches.report.stats(),
-    disabled.diagnostics.caches.summary.stats(),
   ]) assert.equal(stats.ttlMs, 0)
 
   // `null` keeps the module defaults, which the modules expose for operators.
   const defaults = modulesFor(null)
   assert.equal(defaults.tools.cacheDefaults.cacheTtlMs, 30_000)
   assert.equal(defaults.diagnostics.cacheDefaults.cacheTtlMs, 30_000)
-  assert.equal(defaults.diagnostics.cacheDefaults.cacheSummaryTtlMs, 300_000)
 })
 
 /* -------------------------------------------------------------------------- */
@@ -622,17 +618,17 @@ test('diagnostics.run: five concurrent calls share one probe sweep', async (t) =
   assert.equal(stats.inflight, 0)
 })
 
-test('diagnostics.summary: counts reuse a cached pass and are themselves cached', async (t) => {
+test('diagnostics.run: reuses a fresh cached pass and refresh forces a new one', async (t) => {
   const { module, counters } = await diagnosticsHarness(t)
-  const first = await module.methods['diagnostics.summary']({})
+  const first = await module.methods['diagnostics.run']({})
   assert.equal(first.cached, false)
-  assert.equal(typeof first.error, 'number')
+  assert.equal(typeof first.summary.error, 'number')
   const probesAfterFirst = counters.listPlugins
-  const second = await module.methods['diagnostics.summary']({})
+  const second = await module.methods['diagnostics.run']({})
   assert.equal(second.cached, true)
   assert.equal(counters.listPlugins, probesAfterFirst)
 
-  const refreshed = await module.methods['diagnostics.summary']({ refresh: true })
+  const refreshed = await module.methods['diagnostics.run']({ refresh: true })
   assert.equal(refreshed.cached, false)
   assert.ok(counters.listPlugins > probesAfterFirst)
 })
@@ -647,7 +643,6 @@ test('diagnostics.fix: a repair invalidates the cached documents', async (t) => 
   const fixed = await module.methods['diagnostics.fix']({ id: 'storage.layout' }, { perm: { authenticated: true } })
   assert.equal(fixed.fixed, true)
   assert.equal(module.caches.report.stats().entries, 0, 'a repair clears the cached report')
-  assert.equal(module.caches.summary.stats().entries, 0)
 
   const probesBeforeRerun = counters.listPlugins
   const after = await module.methods['diagnostics.run']({})
@@ -664,10 +659,27 @@ test('diagnostics.run: init warms a full pass and probe() does not wait for it',
   assert.ok(initMs < 500, `init must not wait for the probe sweep (took ${initMs.toFixed(1)}ms)`)
   assert.equal(module.probe().state, 'FULL')
   await waitFor(() => module.caches.report.stats().entries > 0, 'diagnostics warm-up')
-  await waitFor(() => module.caches.summary.stats().entries > 0, 'diagnostics summary warm-up')
   const probesAfterWarm = counters.listPlugins
   const report = await module.methods['diagnostics.run']({})
   assert.equal(report.cached, true)
   assert.equal(counters.listPlugins, probesAfterWarm)
   assert.equal(report.items.length > 0, true)
+})
+
+
+test('cache: dynamic ttlMs shrinking or becoming 0 immediately expires previously stored entries', async () => {
+  let current = 60_000
+  let clock = 1_000
+  const cache = createCache({ ttlMs: () => current, now: () => clock, maxEntries: 10 })
+  let runs = 0
+  assert.equal((await cache.resolve('k', () => ++runs)).value, 1)
+  assert.equal(runs, 1)
+  clock = 3_000
+  current = 1_000
+  assert.equal((await cache.resolve('k', () => ++runs)).value, 2, 'old entry no longer hits under shorter current TTL')
+  assert.equal(runs, 2)
+  current = 0
+  assert.equal((await cache.resolve('k', () => ++runs)).value, 3)
+  assert.equal((await cache.resolve('k', () => ++runs)).value, 4)
+  assert.equal(cache.get('k'), undefined)
 })

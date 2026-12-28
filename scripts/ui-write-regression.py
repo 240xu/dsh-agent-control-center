@@ -87,7 +87,7 @@ with sync_playwright() as p:
         except Exception:
             pass
     time.sleep(2)
-    bound = api('agents.summary')
+    bound = api('agents.files', {'cwd': CWD})
     rec('plugin resolves the target cwd', (bound.get('value') or {}).get('cwd') == CWD,
         (bound.get('value') or {}).get('cwd'))
 

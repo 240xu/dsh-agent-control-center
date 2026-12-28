@@ -19,17 +19,12 @@ import { createRegistry } from '../lib/core/registry.js'
 import { apply as applyPlugin, HTTP_PREFIX, VERSION, HOST_WRITE_METHODS, assertWriteAllowed } from '../index.js'
 import createAgents from '../lib/modules/a-agents.js'
 import createTools from '../lib/modules/b-tools.js'
-import createSessions from '../lib/modules/c-sessions.js'
 import createUsage from '../lib/modules/d-usage.js'
-import createMeta from '../lib/modules/e-meta.js'
 import createDiagnostics from '../lib/modules/f-diagnostics.js'
 import createTemplates from '../lib/modules/g-templates.js'
 import createOverview from '../lib/modules/h-overview.js'
-import createInstruction from '../lib/modules/j-instruction.js'
-import createWorkspace from '../lib/modules/k-workspace.js'
 import createHealth from '../lib/modules/l-health.js'
 import createQuota from '../lib/modules/m-quota.js'
-import createRemote from '../lib/modules/n-remote.js'
 import createTemperature from '../lib/modules/o-temperature.js'
 import createTimezone from '../lib/modules/p-timezone.js'
 import createPrefs from '../lib/modules/q-prefs.js'
@@ -40,41 +35,31 @@ const MODULES = [
   ['overview', createOverview, '../lib/modules/h-overview.js'],
   ['agents', createAgents, '../lib/modules/a-agents.js'],
   ['tools', createTools, '../lib/modules/b-tools.js'],
-  ['sessions', createSessions, '../lib/modules/c-sessions.js'],
   ['usage', createUsage, '../lib/modules/d-usage.js'],
-  ['meta', createMeta, '../lib/modules/e-meta.js'],
   ['diagnostics', createDiagnostics, '../lib/modules/f-diagnostics.js'],
   ['templates', createTemplates, '../lib/modules/g-templates.js'],
-  ['instruction', createInstruction, '../lib/modules/j-instruction.js'],
-  ['workspace', createWorkspace, '../lib/modules/k-workspace.js'],
   ['health', createHealth, '../lib/modules/l-health.js'],
   ['quota', createQuota, '../lib/modules/m-quota.js'],
-  ['remote', createRemote, '../lib/modules/n-remote.js'],
   ['temperature', createTemperature, '../lib/modules/o-temperature.js'],
   ['timezone', createTimezone, '../lib/modules/p-timezone.js'],
   ['prefs', createPrefs, '../lib/modules/q-prefs.js'],
 ]
 
 /** Ids in manifest order (what index.js registers). */
-const MANIFEST_IDS = ['agents', 'tools', 'sessions', 'usage', 'meta', 'diagnostics', 'templates', 'overview', 'instruction', 'workspace', 'health', 'quota', 'remote', 'temperature', 'timezone', 'prefs']
+const MANIFEST_IDS = ['agents', 'tools', 'usage', 'diagnostics', 'templates', 'overview', 'health', 'quota', 'temperature', 'timezone', 'prefs']
 
 /** Registry output order after `order` sorting (ties keep manifest order). */
-const ORDERED_IDS = ['overview', 'agents', 'tools', 'workspace', 'sessions', 'instruction', 'temperature', 'timezone', 'usage', 'meta', 'quota', 'diagnostics', 'health', 'templates', 'remote', 'prefs']
+const ORDERED_IDS = ['overview', 'agents', 'tools', 'temperature', 'timezone', 'usage', 'quota', 'diagnostics', 'health', 'templates', 'prefs']
 
 const EMPTY_STATES = {
   overview: 'FULL',
   quota: 'FULL',
   agents: 'PARTIAL',
   tools: 'BLOCKED',
-  sessions: 'BLOCKED',
   usage: 'BLOCKED',
-  meta: 'BLOCKED',
   diagnostics: 'FULL',
   templates: 'FULL',
-  instruction: 'BLOCKED',
-  workspace: 'BLOCKED',
   health: 'FULL',
-  remote: 'FULL',
   temperature: 'FULL',
   timezone: 'FULL',
   prefs: 'FULL',
@@ -85,15 +70,10 @@ const FULL_STATES = {
   quota: 'FULL',
   agents: 'FULL',
   tools: 'FULL',
-  sessions: 'FULL',
   usage: 'FULL',
-  meta: 'FULL',
   diagnostics: 'FULL',
   templates: 'FULL',
-  instruction: 'FULL',
-  workspace: 'FULL',
   health: 'FULL',
-  remote: 'FULL',
   temperature: 'FULL',
   timezone: 'FULL',
   prefs: 'FULL',
@@ -259,9 +239,7 @@ test('probe: a degraded detail names the missing capability', async (t) => {
   const cases = [
     ['agents', createAgents, /fs/],
     ['tools', createTools, /tools/],
-    ['sessions', createSessions, /sessionQuery\.listSessions/],
     ['usage', createUsage, /sessionQuery/],
-    ['meta', createMeta, /agents.*agentPresets/],
   ]
   for (const [id, factory, pattern] of cases) {
     const { probe } = await probeWith(factory, { home, services: {} })
@@ -308,7 +286,7 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   assert.deepEqual(entries.map((entry) => entry.id), ORDERED_IDS)
   assert.deepEqual(
     entries.map((entry) => entry.order),
-    [10, 20, 20, 20, 30, 40, 45, 46, 50, 50, 55, 70, 75, 80, 85, 90],
+    [10, 20, 20, 45, 46, 50, 55, 70, 75, 80, 90],
   )
   for (const entry of entries) {
     assert.equal(entry.titleKey, `nav.${entry.id}`, `${entry.id}: title key`)
@@ -322,33 +300,26 @@ test('registry: the real manifest loads every module with ordered, namespaced me
   const all = entries.flatMap((entry) => entry.methods)
   assert.equal(new Set(all).size, all.length, 'method names must be globally unique')
 
-  // Authoring rule: every module exposes <id>.summary (overview's page method is overview.summary).
-  for (const entry of entries) {
-    const summary = `${entry.id}.summary`
-    assert.ok(all.includes(summary), `${entry.id} must expose ${summary}`)
-  }
-
-  // Named read paths the client depends on, and the one API the host does not have.
+  // Named read paths the client depends on, and retired APIs that must not return.
   for (const required of [
-    'agents.list',
+    'agents.files',
+    'agents.render',
     'agents.read',
     'agents.save',
     'tools.list',
-    'sessions.list',
-    'sessions.detail',
-    'sessions.trace',
-    'sessions.archive',
-    'sessions.unarchive',
     'usage.overview',
-    'meta.agents',
     'diagnostics.run',
     'templates.list',
     'overview.summary',
+    'prefs.get',
+    'temperature.get',
+    'timezone.get',
   ]) {
     assert.ok(all.includes(required), `missing required method ${required}`)
   }
-  assert.equal(all.includes('sessions.delete'), false, 'the host has no public session delete API')
-  assert.equal(all.some((method) => method.startsWith('sessions.delete')), false)
+  for (const retired of ['agents.list', 'agents.summary', 'agents.ignored', 'tools.summary', 'prefs.summary', 'diagnostics.summary', 'diagnostics.prompt', 'templates.render', 'overview.summary.short', 'sessions.list', 'remote.status', 'meta.agents']) {
+    assert.equal(all.includes(retired), false, `retired method ${retired} must not be registered`)
+  }
 })
 
 test('registry: an unregistered method is a 404 not_found', async (t) => {
@@ -388,20 +359,20 @@ test('registry: a BLOCKED module keeps its methods registered but refuses them w
   )
   await registry.whenReady()
   const states = stateMap(registry.list())
-  assert.equal(states.sessions, 'BLOCKED')
+  assert.equal(states.usage, 'BLOCKED')
 
-  const blocked = await registry.dispatch('sessions.list', {}, {}).then(
+  const blocked = await registry.dispatch('usage.summary', {}, {}).then(
     () => assert.fail('blocked module must reject'),
     (error) => error,
   )
   assert.equal(blocked.status, 501)
   assert.equal(blocked.code, 'not_supported')
-  assert.match(blocked.message, /sessions/)
-  assert.equal(blocked.hint, '宿主未提供 sessionQuery.listSessions')
+  assert.match(blocked.message, /usage/)
 
-  // Same envelope status for every blocked module, and healthy modules still work.
-  assert.equal((await registry.dispatch('usage.summary', {}, {}).catch((error) => error)).status, 501)
-  assert.deepEqual(await registry.dispatch('overview.summary.short', {}, {}), { blocked: 6, partial: 1, total: 16 })
+  // Same envelope status for tools, and healthy modules still answer.
+  assert.equal((await registry.dispatch('tools.list', {}, {}).catch((error) => error)).status, 501)
+  const prefsView = await registry.dispatch('prefs.get', {}, {})
+  assert.equal(prefsView.available, true)
 })
 
 test('registry: malformed modules are isolated and explained instead of breaking activation', async (t) => {
@@ -539,7 +510,7 @@ test('registry: refresh() derives a state before probe() has run for an in-fligh
 // /health aggregate through the real plugin
 // ---------------------------------------------------------------------------
 
-test('health: aggregate exposes version, storage, 21 capabilities and fourteen modules', async (t) => {
+test('health: aggregate exposes version, storage, 21 capabilities and eleven modules', async (t) => {
   const harness = await startPlugin(t, { services: fullServices(), live: true })
   const health = await settledHealth(harness.base)
 
@@ -550,14 +521,10 @@ test('health: aggregate exposes version, storage, 21 capabilities and fourteen m
   assert.equal(health.storageRoot, path.join(harness.home, 'acc'))
   // The documented config fields are echoed; future additions must stay additive.
   assert.equal(typeof health.config, 'object')
-  for (const [key, value] of Object.entries({
-    exposeDelete: false,
-    maxBackups: 3,
-    usageRetentionDays: 30,
-    aiAnalysisEnabled: false,
-  })) {
-    assert.equal(health.config[key], value, `health.config.${key}`)
-  }
+  assert.equal('exposeDelete' in health.config, false)
+  assert.equal('aiAnalysisEnabled' in health.config, false)
+  assert.equal(health.config.maxBackups, 3)
+  assert.equal(health.config.usageRetentionDays, 30)
 
   const capabilityNames = Object.keys(health.capabilities)
   assert.equal(capabilityNames.length, 21)
@@ -573,11 +540,10 @@ test('health: aggregate exposes version, storage, 21 capabilities and fourteen m
 
   assert.equal(health.modules.length, MANIFEST_IDS.length)
   assert.deepEqual(stateMap(health.modules), FULL_STATES)
-  const sessionsModule = health.modules.find((entry) => entry.id === 'sessions')
-  assert.equal(sessionsModule.titleKey, 'nav.sessions')
-  assert.equal(typeof sessionsModule.detail, 'string')
-  assert.ok(sessionsModule.methods.includes('sessions.list'))
-  assert.equal(sessionsModule.order, 30)
+  const usageModule = health.modules.find((entry) => entry.id === 'usage')
+  assert.equal(usageModule.titleKey, 'nav.usage')
+  assert.equal(typeof usageModule.detail, 'string')
+  assert.ok(usageModule.methods.includes('usage.overview'))
 
   // A second read is stable: health is a pure aggregate, not a counter.
   const again = await settledHealth(harness.base)
@@ -596,7 +562,6 @@ test('health: missing host capabilities are reported with reasons instead of hid
     assert.ok(capability.detail.length > 0, `${name}: absent capability must explain itself`)
   }
   const details = Object.fromEntries(health.modules.map((entry) => [entry.id, entry.detail]))
-  assert.match(details.sessions, /sessionQuery\.listSessions/)
   assert.match(details.tools, /tools/)
   assert.match(details.usage, /sessionQuery/)
   assert.match(details.agents, /fs/)
@@ -613,14 +578,14 @@ test('api envelope: successful methods answer {ok:true,value} with real module d
   const response = await fetch(`${harness.base}${HTTP_PREFIX}/api`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method: 'overview.summary.short' }),
+    body: JSON.stringify({ method: 'prefs.get' }),
   })
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /^application\/json; charset=utf-8$/)
   const body = await response.json()
   assert.deepEqual(Object.keys(body), ['ok', 'value'])
   assert.equal(body.ok, true)
-  assert.deepEqual(body.value, { blocked: 6, partial: 1, total: 16 })
+  assert.equal(body.value.available, true)
 
   const templates = await postJson(harness.base, { method: 'templates.list', params: {} })
   assert.equal(templates.status, 200)
@@ -643,7 +608,7 @@ test('api envelope: failures answer {ok:false,error} only, with no value or stac
   assert.match(unknown.json.error.message, /agents\.nope/)
   assert.equal('value' in unknown.json, false)
 
-  const blocked = await postJson(harness.base, { method: 'sessions.list' })
+  const blocked = await postJson(harness.base, { method: 'tools.list' })
   assert.equal(blocked.status, 501)
   assert.equal(blocked.json.ok, false)
   assert.equal(blocked.json.error.code, 'not_supported')
@@ -779,7 +744,7 @@ test('apply: invalid configuration fails loud before touching storage, ranges ar
     [{ ...base, usageReplayDays: 366 }, /usageReplayDays/],
     [{ ...base, storageDir: 'relative/acc' }, /absolute/],
     [{ ...base, enabled: 'yes' }, /enabled/],
-    [{ ...base, aiAnalysisEnabled: 1 }, /aiAnalysisEnabled/],
+    [{ ...base, maxBackups: 'x' }, /maxBackups/],
   ]
   for (const [config, pattern] of invalid) {
     assert.throws(() => applyPlugin(make(), config), pattern)
@@ -814,13 +779,17 @@ test('read-only gate: usage.prices.set and every listed write method are refused
   for (const method of HOST_WRITE_METHODS) {
     assert.doesNotThrow(() => assertWriteAllowed(method, { status: 'ready', readOnly: false }, makeForbidden))
   }
+  // Retired write methods are no longer in HOST_WRITE_METHODS.
+  for (const removed of ['sessions.archive', 'sessions.unarchive', 'meta.importApply', 'remote.apply']) {
+    assert.equal(HOST_WRITE_METHODS.includes(removed), false)
+  }
   // Non-write read-only methods never blocked even when readOnly=true.
   assert.doesNotThrow(() => assertWriteAllowed('usage.prices', { status: 'ready', readOnly: true }, makeForbidden))
   assert.doesNotThrow(() => assertWriteAllowed('usage.calendar', { status: 'detecting' }, makeForbidden))
 })
 
 test('read-only gate: every HOST_WRITE_METHODS entry is a real registered RPC method', () => {
-  const modules = [createAgents, createTools, createSessions, createUsage, createMeta, createDiagnostics, createTemplates, createOverview, createInstruction, createWorkspace, createHealth, createQuota, createRemote, createTemperature, createTimezone, createPrefs]
+  const modules = [createAgents, createTools, createUsage, createDiagnostics, createTemplates, createOverview, createHealth, createQuota, createTemperature, createTimezone, createPrefs]
   const registered = new Set()
   for (const factory of modules) {
     const mod = factory({ config: {}, ctx: fakeCtx({ services: {} }), storage: {}, errors: {}, log: { info() {}, warn() {}, error() {} } })

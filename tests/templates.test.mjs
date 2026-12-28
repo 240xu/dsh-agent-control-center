@@ -105,40 +105,41 @@ test('templates: built-ins ship with every category and are read-only', async (t
   await assert.rejects(() => module.methods['templates.get']({ id: 'missing-template' }), (error) => error.code === 'not_found')
 })
 
-test('templates: variables render with missing, auto and ignored reporting', async (t) => {
-  const { module } = await setup(t)
-  const unset = await module.methods['templates.render']({ id: 'agents-md-skeleton', variables: {} })
-  assert.ok(unset.missing.includes('projectName'))
-  assert.ok(unset.missing.includes('projectPurpose'))
-  assert.deepEqual(unset.autoFilled, ['date'])
-  assert.ok(unset.text.includes(localDayKey()), 'the host fills the date variable')
-  assert.ok(unset.text.includes('{{projectName}}'), 'an unset placeholder is kept verbatim for the caller to notice')
+test('templates: preview renders variables with missing, auto and ignored reporting (render RPC removed)', async (t) => {
+  const { module, home } = await setup(t)
+  assert.equal(module.methods['templates.render'], undefined)
+  const target = path.join(home, 'AGENTS.md')
+  await writeFile(target, '# Old\n', 'utf8')
 
-  const rendered = await module.methods['templates.render']({
-    id: 'agents-md-skeleton',
+  const unset = await module.methods['templates.preview']({ id: 'agents-md-skeleton', path: target, variables: {} })
+  assert.ok(unset.variables.missing.includes('projectName'))
+  assert.ok(unset.variables.missing.includes('projectPurpose'))
+  assert.deepEqual(unset.variables.autoFilled, ['date'])
+  assert.match(unset.diff, /\{\{projectName\}\}/)
+
+  const rendered = await module.methods['templates.preview']({
+    id: 'agents-md-skeleton', path: target,
     variables: { projectName: 'order-service', projectPurpose: 'orders REST API' },
   })
-  assert.deepEqual(rendered.missing, [])
-  assert.match(rendered.text, /^# order-service/m)
-  assert.ok(rendered.text.includes('orders REST API'))
-  assert.ok(!rendered.text.includes('{{projectName}}'))
+  assert.deepEqual(rendered.variables.missing, [])
+  assert.match(rendered.diff, /\+\s*# order-service|# order-service/)
+  assert.match(rendered.diff, /orders REST API/)
 
-  const extra = await module.methods['templates.render']({
-    id: 'agents-md-skeleton',
+  const extra = await module.methods['templates.preview']({
+    id: 'agents-md-skeleton', path: target,
     variables: { projectName: 'x', projectPurpose: 'y', unrelated: 'z' },
   })
-  assert.deepEqual(extra.ignored, ['unrelated'])
+  assert.deepEqual(extra.variables.ignored, ['unrelated'])
 
-  // Values are substituted as inert text, never re-scanned as placeholders.
-  const nested = await module.methods['templates.render']({
-    id: 'agents-md-skeleton',
+  const nested = await module.methods['templates.preview']({
+    id: 'agents-md-skeleton', path: target,
     variables: { projectName: '{{projectPurpose}}', projectPurpose: 'p' },
   })
-  assert.ok(nested.text.includes('{{projectPurpose}}'))
+  assert.match(nested.diff, /\{\{projectPurpose\}\}/, 'values are substituted as inert text')
 })
 
 test('templates: executable content is rejected in documents, imports and values', async (t) => {
-  const { module } = await setup(t)
+  const { module, home } = await setup(t)
   const base = {
     schemaVersion: 1,
     id: 'evil',
@@ -171,7 +172,7 @@ test('templates: executable content is rejected in documents, imports and values
   )
 
   await assert.rejects(
-    () => module.methods['templates.render']({ id: 'agents-md-skeleton', variables: { projectName: '<script>x</script>' } }),
+    () => module.methods['templates.preview']({ id: 'agents-md-skeleton', path: path.join(home, 'AGENTS.md'), variables: { projectName: '<script>x</script>' } }),
     (error) => error.code === 'unprocessable',
   )
 
@@ -425,10 +426,9 @@ test('templates: export/import round-trips a user template and validates provena
   const builtinId = { ...exported.document, id: 'agents-md-skeleton' }
   await assert.rejects(() => module.methods['templates.import']({ document: builtinId }, AUTH), (error) => error.code === 'conflict')
 
-  const summary = await module.methods['templates.summary']()
-  assert.equal(summary.available, true)
-  assert.ok(summary.builtin >= 5)
-  assert.equal(summary.user, 1)
+  const list = await module.methods['templates.list']({})
+  assert.ok(list.builtin >= 5)
+  assert.equal(list.user, 1)
 })
 
 test('templates: invalid user documents are reported, not executed or silently dropped', async (t) => {
@@ -448,8 +448,9 @@ test('templates: invalid user documents are reported, not executed or silently d
   assert.match(badSchema.title.zh, /bad-schema/)
   await assert.rejects(() => module.methods['templates.get']({ id: 'bad-schema' }), (error) => error.code === 'unprocessable')
 
-  const summary = await module.methods['templates.summary']()
-  assert.equal(summary.invalid, 2)
+  const list2 = await module.methods['templates.list']({})
+  assert.equal(list2.items.filter((it) => it.invalid === true).length, 2)
+  assert.equal(module.methods['templates.summary'], undefined)
 })
 
 test('templates: mutations require authentication', async (t) => {

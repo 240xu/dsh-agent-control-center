@@ -91,8 +91,6 @@ const REQUIRED = [
   'src/client/kernel.js',
   'src/client/app.js',
   'src/client/i18n/common.js',
-  'src/client/pages/more.js',
-  'src/client/i18n/more.js',
   'src/client/i18n/templates.js',
 ]
 // The host entry declares its own VERSION literal; a release that bumps one and
@@ -108,22 +106,14 @@ for (const relative of REQUIRED) {
 }
 
 const MODULES = [
-  // Host module + the client page / i18n / test that surface it. Several host
-  // modules share one compact page ("more" hub or diagnostics/usage), which is
-  // intentional: one home per user-facing capability, not one page per module.
   ['agents', 'lib/modules/a-agents.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/agents.test.mjs'],
+  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/tools.test.mjs'],
   ['usage', 'lib/modules/d-usage.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/usage.test.mjs'],
   ['quota', 'lib/modules/m-quota.js', 'src/client/pages/usage.js', 'src/client/i18n/usage.js', 'tests/quota.test.mjs'],
   ['diagnostics', 'lib/modules/f-diagnostics.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/diagnostics.test.mjs'],
   ['overview', 'lib/modules/h-overview.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/overview.test.mjs'],
-  ['tools', 'lib/modules/b-tools.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/tools.test.mjs'],
-  ['sessions', 'lib/modules/c-sessions.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/sessions.test.mjs'],
-  ['meta', 'lib/modules/e-meta.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/meta.test.mjs'],
   ['templates', 'lib/modules/g-templates.js', 'src/client/pages/agents.js', 'src/client/i18n/templates.js', 'tests/templates.test.mjs'],
-  ['instruction', 'lib/modules/j-instruction.js', 'src/client/pages/agents.js', 'src/client/i18n/agents.js', 'tests/instruction.test.mjs'],
-  ['workspace', 'lib/modules/k-workspace.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/workspace.test.mjs'],
   ['health', 'lib/modules/l-health.js', 'src/client/pages/diagnostics.js', 'src/client/i18n/diagnostics.js', 'tests/health-check.test.mjs'],
-  ['remote', 'lib/modules/n-remote.js', 'src/client/pages/more.js', 'src/client/i18n/more.js', 'tests/remote.test.mjs'],
   ['temperature', 'lib/modules/o-temperature.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/temperature.test.mjs'],
   ['timezone', 'lib/modules/p-timezone.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/timezone.test.mjs'],
   ['prefs', 'lib/modules/q-prefs.js', 'src/client/pages/about.js', 'src/client/i18n/about.js', 'tests/prefs.test.mjs'],

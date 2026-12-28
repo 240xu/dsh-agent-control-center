@@ -40,9 +40,7 @@ const ROOT = path.resolve(import.meta.dirname, '..')
 const MODULE_FILES = Object.freeze({
   agents: 'lib/modules/a-agents.js',
   tools: 'lib/modules/b-tools.js',
-  sessions: 'lib/modules/c-sessions.js',
   usage: 'lib/modules/d-usage.js',
-  meta: 'lib/modules/e-meta.js',
   diagnostics: 'lib/modules/f-diagnostics.js',
   templates: 'lib/modules/g-templates.js',
   overview: 'lib/modules/h-overview.js',
@@ -341,7 +339,7 @@ test('compat: every capability present on a measured version is a full verdict',
   assert.equal(verdict.readOnly, false)
   assert.deepEqual(verdict.reasons, [])
   assert.equal(verdict.versionSource, 'profileContext')
-  assert.equal(verdict.modules.length, 8)
+  assert.equal(verdict.modules.length, 6)
   assert.equal(verdict.modules.every((module) => module.state === 'full'), true)
   assert.equal(verdict.capabilities.total, 21)
   assert.deepEqual(verdict.capabilities.present, [...CAPABILITY_NAMES])
@@ -370,19 +368,18 @@ test('compat: a missing capability blocks only the modules whose core needs it',
   assert.equal(verdict.tested, true)
   assert.equal(verdict.readOnly, false)
   const states = Object.fromEntries(verdict.modules.map((module) => [module.id, module.state]))
-  assert.equal(states.sessions, 'blocked')
   assert.equal(states.usage, 'blocked')
   assert.equal(states.diagnostics, 'full')
   assert.equal(states.agents, 'degraded', 'sessionQuery degrades agents but does not block it')
   assert.equal(states.tools, 'degraded')
   assert.equal(states.overview, 'full')
-  const sessions = verdict.modules.find((module) => module.id === 'sessions')
-  assert.deepEqual(sessions.missing, ['sessionQuery'])
-  assert.deepEqual(sessions.missingBlocking, ['sessionQuery'])
-  assert.equal(sessions.versionOk, true)
+  const usage = verdict.modules.find((module) => module.id === 'usage')
+  assert.deepEqual(usage.missing, ['sessionQuery'])
+  assert.deepEqual(usage.missingBlocking, ['sessionQuery'])
+  assert.equal(usage.versionOk, true)
   assert.equal(reasonCodes(verdict).includes('modules-blocked'), true)
   const blockedReason = verdict.reasons.find((reason) => reason.code === 'modules-blocked')
-  assert.match(blockedReason.text, /sessions/)
+  assert.match(blockedReason.text, /usage/)
   assert.match(blockedReason.text, /sessionQuery/)
 })
 
@@ -410,7 +407,7 @@ test('compat: an absent host service degrades the modules that write through it'
   const states = Object.fromEntries(verdict.modules.map((module) => [module.id, module.state]))
   assert.equal(states.agents, 'degraded')
   assert.equal(states.templates, 'degraded')
-  assert.equal(states.sessions, 'full')
+  assert.equal(states.usage, 'full')
   const agents = verdict.modules.find((module) => module.id === 'agents')
   assert.deepEqual(agents.missing, [])
   assert.deepEqual(agents.missingHostServices, ['sandboxPolicy'])
@@ -742,7 +739,7 @@ test('compat: createCompatibility detects once and re-evaluates on every read', 
   assert.equal(compat.current().level, 'full')
   current = capabilitySnapshot({ sessionQuery: { present: false, methods: [] } })
   assert.equal(compat.current().level, 'degraded', 'a capability mounted or lost after boot is re-read')
-  assert.equal(compat.current().modules.find((module) => module.id === 'sessions').state, 'blocked')
+  assert.equal(compat.current().modules.find((module) => module.id === 'usage').state, 'blocked')
 })
 
 test('compat: createCompatibility is read-only until detection settles', () => {

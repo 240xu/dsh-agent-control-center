@@ -224,7 +224,7 @@ function fixture() {
 /** @param {ReturnType<typeof buildCore>} core */
 function listMethod(core) {
   const module = createToolsModule(core)
-  return { module, list: module.methods['tools.list'], detail: module.methods['tools.detail'], summary: module.methods['tools.summary'] }
+  return { module, list: module.methods['tools.list'], detail: module.methods['tools.detail'] }
 }
 
 test('tools.list: three status layers, sources, static checks, no execution', async (t) => {
@@ -458,8 +458,6 @@ test('tools.list: missing tools service degrades without throwing', async (t) =>
   assert.ok(result.reason.includes('tools'))
   const detail = await api.detail({ name: 'read' })
   assert.equal(detail.available, false)
-  const summary = await api.summary({})
-  assert.equal(summary.available, false)
   assert.equal(api.module.probe().state, 'BLOCKED')
 })
 
@@ -590,30 +588,27 @@ test('tools: parameter validation rejects prototype keys and bad values', async 
   await assert.rejects(api.detail({ name: 'does-not-exist' }), isCode('not_found'))
 })
 
-test('tools.summary: registry counts plus bounded history', async (t) => {
+test('tools.list: registry counts plus bounded history (tools.summary removed)', async (t) => {
   const home = await makeTempHome(t)
   const executed = []
-  const global = [toolDef('read', executed), toolDef('mcp__srv__search', executed), toolDef('broken', executed, { execute: undefined })]
-  const sessions = [
-    sessionRecord('sess-a', [
-      callEvent(1, NOW - 1000, 'c1', 'read'),
-      resultEvent(2, NOW - 900, 'c1', { isError: true, error: { code: 'E_FAIL' } }),
-    ]),
+  const global = [
+    toolDef('read', executed),
+    toolDef('bash', executed),
+    toolDef('mcp__srv__x', executed),
   ]
+  const sessions = [
+    { id: 's1', header: { id: 's1', createdAt: NOW - 3600_000 } },
+  ]
+  void sessions
   const core = buildCore({
     home,
-    services: { tools: fakeToolsService({ global, executed }), agentPresets: undefined, agents: { list: () => [] }, sessionQuery: fakeSessionQuery(sessions) },
+    services: { tools: fakeToolsService({ global, executed }), agentPresets: undefined, agents: { list: () => [] }, sessionQuery: fakeSessionQuery([]) },
   })
   const api = listMethod(core)
-  const summary = await api.summary({ days: 7 })
-  assert.equal(summary.available, true)
-  assert.equal(summary.registry.globalCount, 3)
-  assert.equal(summary.registry.mcpCount, 1)
-  assert.ok(summary.registry.definitionIssueCount >= 1)
-  assert.equal(summary.history.available, true)
-  assert.equal(summary.history.calls, 1)
-  assert.equal(summary.history.failures, 1)
-  assert.equal(summary.probes.executed, false)
+  assert.equal(api.summary, undefined)
+  const listed = await api.list({})
+  assert.equal(listed.available, true)
+  assert.equal(listed.registry.globalCount, 3)
 })
 
 test('tools.detail: a scoped-only tool reads its definition from the scoped view', async (t) => {

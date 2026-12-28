@@ -269,3 +269,27 @@ test('prices: explicit offPeak:false disables off-peak discount even when offPea
   assert.equal(offPeakEligible({ model: 'm', input: 1, output: 2, offPeak: true, offPeakRatio: 0.5 }), true)
   assert.equal(offPeakEligible({ model: 'm', input: 1, output: 2, offPeakRatio: 0.5 }), true)
 })
+
+
+test('loadPriceTable: refuses files larger than 20 MiB and /proc,/sys,/dev pseudo-paths', async (t) => {
+  const { writeFile: wf } = await import('node:fs/promises')
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-price-big-'))
+  t.after(() => import('node:fs/promises').then(({ rm }) => rm(dir, { recursive: true, force: true })))
+  const big = path.join(dir, 'big.json')
+  // Sparse file of 21 MiB: no memory spent creating it, stat().size > 20 MiB.
+  const { open } = await import('node:fs/promises')
+  const handle = await open(big, 'w')
+  try {
+    await handle.truncate(21 * 1024 * 1024)
+  } finally {
+    await handle.close()
+  }
+  const res = await loadPriceTable(big)
+  assert.equal(res.available, false)
+  assert.match(String(res.reason), /上限/)
+  for (const p of ['/proc/version', '/sys/kernel', '/dev/null']) {
+    const r = await loadPriceTable(p)
+    assert.equal(r.available, false)
+    assert.match(String(r.reason), /不允许/)
+  }
+})

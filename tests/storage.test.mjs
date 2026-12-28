@@ -185,7 +185,7 @@ test('store: version 0 and non-object documents normalise to the current version
   const merged = await store.readState()
   assert.equal(merged.settings.maxBackups, undefined, 'legacy non-functional defaults are stripped on read')
   assert.equal(merged.extra, 'kept')
-  assert.deepEqual({ ...merged.agents.ignoredIssues }, {})
+  assert.equal(merged.agents.ignoredIssues, undefined)
 
   for (const raw of ['null', '[]', '"text"', '42']) {
     await writeFile(store.paths.state, raw, 'utf8')
@@ -568,8 +568,9 @@ test('store: default state, ledger and paths match the documented layout', async
   const state = await relativeRoot.readState()
   assert.equal(state.version, 1)
   assert.equal(typeof state.createdAt, 'string')
-  assert.deepEqual({ ...state.agents.ignoredIssues }, {})
-  assert.deepEqual({ ...state.agents.chainOverrides }, {})
+  assert.equal(state.agents.ignoredIssues, undefined)
+  assert.equal(state.agents.chainOverrides, undefined)
+  assert.equal(state.remote, undefined)
   assert.deepEqual({ ...state.templates }, {})
   assert.equal(state.settings.exposeDelete, undefined)
   assert.equal(state.settings.usageRetentionDays, undefined)
@@ -791,4 +792,30 @@ test('store.audit: concurrent appends all survive a rotation', async (t) => {
   for (let index = 0; index < 10; index += 1) {
     assert.match(all, new RegExp(`concurrent-${index}`), `record ${index} must survive`)
   }
+})
+
+
+test('store: retired state keys (remote token, trend, limits, workspacePack) are stripped and limits migrated', async (t) => {
+  const { home, store } = await makeStore(t)
+  const doc = {
+    version: 1,
+    remote: { token: 'secret-cloudflare-token' },
+    trend: { rows: [1, 2, 3] },
+    settings: {
+      limits: { maxLogBytes: 64 * 1024 * 1024 },
+      workspacePack: { ignore: ['x'] },
+      configOverrides: { maxBackups: 15 },
+    },
+    agents: { ignoredIssues: { a: { b: 1 } }, chainOverrides: { x: 'y' } },
+  }
+  await writeFile(store.paths.state, JSON.stringify(doc), 'utf8')
+  const state = await store.readState()
+  assert.equal(state.remote, undefined, 'legacy Cloudflare token is removed from state')
+  assert.equal(state.trend, undefined)
+  assert.equal(state.settings.workspacePack, undefined)
+  assert.equal(state.settings.limits, undefined)
+  assert.equal(state.agents.ignoredIssues, undefined)
+  assert.equal(state.agents.chainOverrides, undefined)
+  assert.equal(state.settings.configOverrides.usageMaxLogBytes, 64 * 1024 * 1024, 'legacy maxLogBytes migrated into configOverrides')
+  assert.equal(state.settings.configOverrides.maxBackups, 15)
 })

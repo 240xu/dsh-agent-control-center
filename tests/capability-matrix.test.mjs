@@ -15,9 +15,7 @@ import { createCore, normalizeConfig } from '../lib/core/index.js'
 import { createRegistry } from '../lib/core/registry.js'
 import createAgents from '../lib/modules/a-agents.js'
 import createTools from '../lib/modules/b-tools.js'
-import createSessions from '../lib/modules/c-sessions.js'
 import createUsage from '../lib/modules/d-usage.js'
-import createMeta from '../lib/modules/e-meta.js'
 import createDiagnostics from '../lib/modules/f-diagnostics.js'
 import createTemplates from '../lib/modules/g-templates.js'
 import createOverview from '../lib/modules/h-overview.js'
@@ -26,9 +24,7 @@ import { fakeCtx, makeTempHome, testConfig } from './helpers.mjs'
 const MODULES = [
   ['agents', createAgents, '../lib/modules/a-agents.js'],
   ['tools', createTools, '../lib/modules/b-tools.js'],
-  ['sessions', createSessions, '../lib/modules/c-sessions.js'],
   ['usage', createUsage, '../lib/modules/d-usage.js'],
-  ['meta', createMeta, '../lib/modules/e-meta.js'],
   ['diagnostics', createDiagnostics, '../lib/modules/f-diagnostics.js'],
   ['templates', createTemplates, '../lib/modules/g-templates.js'],
   ['overview', createOverview, '../lib/modules/h-overview.js'],
@@ -38,14 +34,12 @@ const EMPTY_STATES = {
   overview: 'FULL',
   agents: 'PARTIAL',
   tools: 'BLOCKED',
-  sessions: 'BLOCKED',
   usage: 'BLOCKED',
-  meta: 'BLOCKED',
   diagnostics: 'FULL',
   templates: 'FULL',
 }
 
-const FULL_STATES = { ...EMPTY_STATES, agents: 'FULL', tools: 'FULL', sessions: 'FULL', usage: 'FULL', meta: 'FULL', }
+const FULL_STATES = { ...EMPTY_STATES, agents: 'FULL', tools: 'FULL', usage: 'FULL',  }
 
 /** Host fs provider shape the modules actually consume. */
 function fsService() {
@@ -183,28 +177,6 @@ test('matrix/tools: BLOCKED without the registry, PARTIAL without session histor
   )
 })
 
-test('matrix/sessions: listSessions is the gate, workspaceRegistry and agents add states', async (t) => {
-  const home = await makeTempHome(t)
-  const services = {}
-  const { module } = await probeWith(createSessions, { home, services })
-  assertProbe(await module.probe(), 'BLOCKED', /listSessions/, 'no services')
-
-  services.sessionQuery = { listSessions: async () => [] }
-  const listOnly = await module.probe()
-  assertProbe(listOnly, 'PARTIAL', /workspaceRegistry/, 'listSessions only')
-  assert.match(listOnly.detail, /agents/, 'both missing capabilities are named')
-
-  services.workspaceRegistry = workspaceRegistry()
-  assertProbe(await module.probe(), 'PARTIAL', /agents（运行中状态）/, 'registry but no agents')
-
-  services.agents = agentsService()
-  assertProbe(await module.probe(), 'FULL', undefined, 'complete')
-
-  // The archive-flag getter is part of the contract, not just the list method.
-  services.workspaceRegistry = workspaceRegistry({ archivedSessionIds: undefined })
-  assertProbe(await module.probe(), 'PARTIAL', /workspaceRegistry/, 'registry without archivedSessionIds')
-})
-
 test('matrix/usage: replay provider and live subscription are independent degradations', async (t) => {
   const home = await makeTempHome(t)
   const neither = await probeOf(createUsage, { home, services: {} })
@@ -235,42 +207,6 @@ test('matrix/usage: replay provider and live subscription are independent degrad
   )
 })
 
-test('matrix/meta: blocks when both live sources are gone, degrades piecewise otherwise', async (t) => {
-  const home = await makeTempHome(t)
-  assertProbe(await probeOf(createMeta, { home, services: {} }), 'BLOCKED', /agents 与 agentPresets/, 'no services')
-
-  const agentsOnly = await probeOf(createMeta, { home, services: { agents: agentsService() } })
-  assertProbe(agentsOnly, 'PARTIAL', /agentPresets\.list/, 'agents only')
-  assert.match(agentsOnly.detail, /sessionQuery\.listSessions/)
-
-  const bothLive = await probeOf(createMeta, {
-    home,
-    services: { agents: agentsService(), agentPresets: presetsService() },
-  })
-  assertProbe(bothLive, 'PARTIAL', /sessionQuery\.listSessions/, 'both live sources, no sessions')
-
-  assertProbe(
-    await probeOf(createMeta, {
-      home,
-      services: { agents: agentsService(), agentPresets: presetsService(), sessionQuery: sessionQuery() },
-    }),
-    'FULL',
-    undefined,
-    'complete',
-  )
-
-  // A service present without the method it was taken for is still a degradation.
-  assertProbe(
-    await probeOf(createMeta, {
-      home,
-      services: { agents: { get: () => undefined }, agentPresets: presetsService(), sessionQuery: sessionQuery() },
-    }),
-    'PARTIAL',
-    /agents\.list/,
-    'agents without list',
-  )
-})
-
 test('matrix/independent: diagnostics, templates and overview stay FULL with no host capability', async (t) => {
   const home = await makeTempHome(t)
   for (const [id, factory] of [
@@ -286,10 +222,9 @@ test('matrix/independent: diagnostics, templates and overview stay FULL with no 
   }
   // Templates still reports real built-in content without any host service.
   const { module } = await probeWith(createTemplates, { home, services: {} })
-  const summary = await module.methods['templates.summary']()
-  assert.equal(summary.available, true)
-  assert.ok(summary.builtin >= 1)
-  assert.equal(summary.problem, null)
+  const list = await module.methods['templates.list']({})
+  assert.ok(list.builtin >= 1)
+  assert.equal(list.problem, null)
 })
 
 test('caps: negative answers are never cached, positive answers are', async (t) => {
@@ -396,10 +331,9 @@ test('matrix/registry: computed states equal the direct probe results for both p
   const full = await buildRealRegistry(home, { services: hostServices(), live: true })
   assert.deepEqual(stateMap(full.registry.list()), FULL_STATES)
   // Dispatch follows the same state: an empty-profile BLOCKED row refuses calls.
-  assert.equal((await empty.registry.dispatch('sessions.list', {}, {}).catch((error) => error)).status, 501)
-  const listed = await full.registry.dispatch('sessions.list', {}, {})
-  assert.equal(typeof listed.total, 'number')
-  assert.ok(Array.isArray(listed.items))
+  assert.equal((await empty.registry.dispatch('usage.overview', {}, {}).catch((error) => error)).status, 501)
+  const listed = await full.registry.dispatch('usage.overview', {}, {})
+  assert.equal(listed.available, true)
 })
 
 test('matrix/registry: a capability that arrives before refresh upgrades requires-driven PARTIAL to FULL', async (t) => {
@@ -443,16 +377,15 @@ test('matrix/registry: a capability arriving after boot un-blocks a module that 
   core.registry = registry
   registry.begin(MODULES.map(([id, , file]) => ({ id, load: () => import(file) })))
   await registry.whenReady()
-  assert.equal(registry.list().find((entry) => entry.id === 'sessions').state, 'BLOCKED')
+  assert.equal(registry.list().find((entry) => entry.id === 'tools').state, 'BLOCKED')
 
-  // Every service the sessions module named in its detail now mounts.
+  // Every service the tools module named in its detail now mounts.
+  services.tools = { ...toolsService(), getAll: () => [], get: () => undefined }
   services.sessionQuery = sessionQuery()
-  services.workspaceRegistry = workspaceRegistry()
-  services.agents = agentsService()
 
-  const probeState = await registry.get('sessions').module.probe()
-  const after = (await registry.refresh()).find((entry) => entry.id === 'sessions')
-  const dispatchStatus = await registry.dispatch('sessions.list', {}, {}).then(
+  const probeState = await registry.get('tools').module.probe()
+  const after = (await registry.refresh()).find((entry) => entry.id === 'tools')
+  const dispatchStatus = await registry.dispatch('tools.list', {}, {}).then(
     () => 200,
     (error) => error.status,
   )

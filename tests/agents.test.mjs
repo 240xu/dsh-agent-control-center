@@ -664,49 +664,16 @@ test('missing local path: info finding only when the path can be safely stat-ed'
 /* Ignore list, summary, aliases                                              */
 /* -------------------------------------------------------------------------- */
 
-test('agents.ignored: ignoring removes a finding from the counts, unignore restores it', async (t) => {
+test('agents.validate: ignore persistence removed; all findings are reported with stable fingerprints', async (t) => {
   const env = await setup(t)
   const target = path.join(env.project, 'AGENTS.local.md')
   await writeFile(target, '# Local\n\n- duplicated rule line here\n\n- duplicated rule line here\n')
   const before = await env.module.methods['agents.validate']({ path: target })
-  const issue = before.items.find((item) => item.type === 'duplicate-rule-line')
-  assert.equal(issue.ignored, false)
-
-  const added = await env.module.methods['agents.ignored']({ path: target, fingerprint: issue.fingerprint }, env.auth)
-  assert.equal(added.total, 1)
-  assert.equal(added.items[0].fingerprint, issue.fingerprint)
-
-  const after = await env.module.methods['agents.validate']({ path: target })
-  const ignoredIssue = after.items.find((item) => item.fingerprint === issue.fingerprint)
-  assert.equal(ignoredIssue.ignored, true)
-  assert.equal(after.counts.ignored, 1)
-  assert.equal(after.counts.warn, before.counts.warn - 1)
-
-  const removed = await env.module.methods['agents.ignored']({ path: target, fingerprint: issue.fingerprint, remove: true }, env.auth)
-  assert.equal(removed.total, 0)
-  const restored = await env.module.methods['agents.validate']({ path: target })
-  assert.equal(restored.counts.warn, before.counts.warn)
-})
-
-test('agents.summary: real counts for the overview, explicit unavailable when it fails', async (t) => {
-  const env = await setup(t)
-  const summary = await env.module.methods['agents.summary']()
-  assert.equal(summary.available, true)
-  assert.equal(summary.files.total, 5)
-  assert.equal(summary.files.deduped, 1)
-  assert.equal(summary.files.effective, 4)
-  assert.equal(summary.bytes.total > 0, true)
-  assert.equal(summary.bytes.maxBytes, null)
-  assert.equal(summary.backups, 0)
-  assert.equal(typeof summary.issues.error, 'number')
-})
-
-test('agents.list: alias returns the same instruction-chain payload', async (t) => {
-  const env = await setup(t)
-  const files = await env.module.methods['agents.files']({})
-  const list = await env.module.methods['agents.list']({})
-  assert.deepEqual(list.items.map((item) => item.path), files.items.map((item) => item.path))
-  assert.equal(list.total, files.total)
+  assert.ok(before.items.some((item) => item.type === 'duplicate-rule-line'))
+  assert.ok(before.items.every((item) => item.ignored === false))
+  assert.equal(env.module.methods['agents.ignored'], undefined)
+  assert.equal(env.module.methods['agents.summary'], undefined)
+  assert.equal(env.module.methods['agents.list'], undefined)
 })
 
 /* -------------------------------------------------------------------------- */
@@ -749,7 +716,7 @@ test('AG-12/AG-11: read-only methods never touch a file; validation never writes
   const before = await hashFixtures(env.files)
   await env.module.methods['agents.files']({})
   await env.module.methods['agents.validate']({})
-  await env.module.methods['agents.summary']()
+  await env.module.methods['agents.files']({})
   const target = path.join(env.project, 'AGENTS.md')
   await env.module.methods['agents.read']({ path: target })
   await env.module.methods['agents.backups']({ path: target })
@@ -871,7 +838,7 @@ test('dictionary: zh and en key sets are identical and every key belongs to this
   }
 })
 
-test('agents.summary: a settings page targets the workspace updated most recently', async (t) => {
+test('agents.files: a settings page targets the workspace updated most recently', async (t) => {
   // A settings page has no session of its own, so the default workspace is the
   // one the user touched last. `env.cwd` is the enumerated-first older record;
   // `fresh` is created after setup and only newer by `updatedAt`.
@@ -889,8 +856,8 @@ test('agents.summary: a settings page targets the workspace updated most recentl
   fresh = path.join(env.home, 'fresh-workspace')
   await mkdir(fresh, { recursive: true })
   await writeFile(path.join(fresh, 'AGENTS.md'), '# Fresh\n')
-  const summary = await env.module.methods['agents.summary']({})
-  assert.equal(summary.cwd, fresh)
+  const files = await env.module.methods['agents.files']({})
+  assert.equal(files.cwd, fresh)
   // The older workspace stays known: an explicit `cwd` naming it is still accepted.
   const chain = await env.module.methods['agents.files']({ cwd: env.cwd })
   assert.equal(chain.cwd, env.cwd)
@@ -984,4 +951,19 @@ test('AG-03 perf: resolveCwd caches known session directories across concurrent 
   ])
   for (const r of results) assert.equal(r.available, true)
   assert.ok(listCalls <= 1, `three concurrent calls on one cwd must share cwd resolution, listSessions called ${listCalls} times`)
+})
+
+
+test('agents.read: file larger than maxSourceBytes is rejected without full read (stat short-circuit)', async (t) => {
+  const env = await setup(t)
+  const bigPath = path.join(env.project, 'AGENTS.local.md')
+  const { open } = await import('node:fs/promises')
+  // 1 MiB default maxSourceBytes in module A; create a 2 MiB sparse file quickly.
+  const handle = await open(bigPath, 'w')
+  try { await handle.truncate(2 * 1024 * 1024) } finally { await handle.close() }
+  await assert.rejects(() => env.module.methods['agents.read']({ path: bigPath }), (err) => err.code === 'too_large')
+  const files = await env.module.methods['agents.files']({})
+  const entry = files.items.find((it) => it.path === bigPath)
+  assert.ok(entry)
+  assert.equal(entry.tooLarge, true)
 })

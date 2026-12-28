@@ -1,7 +1,7 @@
 /**
  * DSH Agent Control Center — Host half.
  *
- * One row, one HTTP channel (`/__agent-control-center`), sixteen feature modules.
+ * One row, one HTTP channel (`/__agent-control-center`), eleven feature modules.
  * The row never blocks activation: no host service is a hard dependency, the
  * route mounts only where a Web carrier exists, and every module reports its
  * own FULL/PARTIAL/BLOCKED state through `/health`.
@@ -9,8 +9,6 @@
  * @module dsh-agent-control-center
  */
 import { createCore, normalizeConfig, REMOVED_FIELDS } from './lib/core/index.js'
-import nodeHttp from 'node:http'
-import nodeHttps from 'node:https'
 import { createHttp } from './lib/core/http.js'
 import { createCompatibility } from './lib/core/compat.js'
 import { createRegistry } from './lib/core/registry.js'
@@ -22,26 +20,22 @@ export const VERSION = '0.40.0'
 export const HTTP_PREFIX = '/__agent-control-center'
 
 /**
- * Explicit write methods: host-owned data (instruction files, session archive,
- * templates applied to disk, diagnostics repairs), external resources
- * (Cloudflare tunnel/DNS via remote.apply), host credentials (OpenDesign login
- * key), and the plugin's own explicit mutations (user templates, snapshot
- * import). A compatibility verdict of readOnly or unknown refuses all of them;
+ * Explicit write methods: host-owned data (instruction files edited and backed
+ * up, templates applied to disk, diagnostics repairs), host credentials
+ * (OpenDesign login), and the plugin's own explicit mutations (user templates,
+ * price overrides, time-zone/prefs overrides). A compatibility verdict of
+ * readOnly or unknown refuses all of them;
  * read-only inspection and repair entry points stay available.
  */
 export const HOST_WRITE_METHODS = Object.freeze([
   'agents.save',
   'agents.restore',
-  'sessions.archive',
-  'sessions.unarchive',
   'templates.apply',
   'templates.create',
   'templates.update',
   'templates.delete',
   'templates.import',
-  'meta.importApply',
   'diagnostics.fix',
-  'remote.apply',
   'usage.prices.set',
   'timezone.set',
   'prefs.set',
@@ -76,17 +70,12 @@ export const inject = []
 const MODULE_MANIFEST = Object.freeze([
   { id: 'agents', load: () => import('./lib/modules/a-agents.js') },
   { id: 'tools', load: () => import('./lib/modules/b-tools.js') },
-  { id: 'sessions', load: () => import('./lib/modules/c-sessions.js') },
   { id: 'usage', load: () => import('./lib/modules/d-usage.js') },
-  { id: 'meta', load: () => import('./lib/modules/e-meta.js') },
   { id: 'diagnostics', load: () => import('./lib/modules/f-diagnostics.js') },
   { id: 'templates', load: () => import('./lib/modules/g-templates.js') },
   { id: 'overview', load: () => import('./lib/modules/h-overview.js') },
-  { id: 'instruction', load: () => import('./lib/modules/j-instruction.js') },
-  { id: 'workspace', load: () => import('./lib/modules/k-workspace.js') },
   { id: 'health', load: () => import('./lib/modules/l-health.js') },
   { id: 'quota', load: () => import('./lib/modules/m-quota.js') },
-  { id: 'remote', load: () => import('./lib/modules/n-remote.js') },
   { id: 'temperature', load: () => import('./lib/modules/o-temperature.js') },
   { id: 'timezone', load: () => import('./lib/modules/p-timezone.js') },
   { id: 'prefs', load: () => import('./lib/modules/q-prefs.js') },
@@ -141,7 +130,7 @@ export function apply(ctx, rawConfig) {
     log.info('disabled by config; no channel, no storage writes')
     return
   }
-  const core = createCore({ ctx, config, log })
+  const core = createCore({ ctx, config, rawInput: rawConfig, log })
   core.version = VERSION
   const registry = createRegistry({ core, log: log.info })
   core.registry = registry
@@ -206,7 +195,6 @@ export function apply(ctx, rawConfig) {
         }
       },
       onRequest: (info) => {
-        if (info.probe === true) return
         core.recordAccess(info)
       },
       onRejected: (info) => {
@@ -218,30 +206,13 @@ export function apply(ctx, rawConfig) {
         assertWriteAllowed(method, compatibilityHealth(), (msg, detail) => core.errors.forbidden(msg, detail))
         return registry.dispatch(method, params, context)
       },
-      // Streams a finished workspace package; the module owns the file and the
-      // HTTP layer only decides who may ask for it.
-      download: async (request, response, url) => {
-        const owner = registry.get('workspace')?.module
-        if (owner === undefined || typeof owner.download !== 'function') {
-          response.statusCode = 503
-          response.setHeader('content-type', 'text/plain; charset=utf-8')
-          response.end('workspace module unavailable')
-          return
-        }
-        await owner.download(request, response, url)
-      },
       health: async () => ({
         version: VERSION,
         compat: compatibilityHealth(),
         prefix: HTTP_PREFIX,
         startedAt: new Date(core.startedAt).toISOString(),
         storageRoot: core.storage.root,
-        config: {
-          exposeDelete: config.exposeDelete,
-          maxBackups: config.maxBackups,
-          usageRetentionDays: config.usageRetentionDays,
-          aiAnalysisEnabled: config.aiAnalysisEnabled,
-        },
+        config: { ...core.config },
         capabilities: core.caps.snapshot(),
         modules: await registry.refresh(),
       }),
@@ -251,42 +222,5 @@ export function apply(ctx, rawConfig) {
       'agent-control-center: http route',
     )
     log.info(`http channel mounted at ${HTTP_PREFIX}`)
-    /**
-     * Ask the host layer about one (Host, Origin) pair by making a real loopback
-     * request through the mounted prefix. `fetch` refuses to set `Host` (a
-     * forbidden header), so this uses node:http directly; without the header the
-     * probe would test the loopback authority instead of the declared one. The
-     * answer is the deployment's own verdict: 403 = refused before the plugin,
-     * 401 = trusted minus a credential, 200 = allowed. Used by the health page's
-     * "test this address" action only.
-     * @param {{ host: string, origin?: string }} input
-     * @returns {Promise<{ status: number | null, detail: string }>}
-     */
-    core.accessProbe = async (input) => {
-      let origin
-      try {
-        origin = routeCtx.get('webServer').getOrigin()
-      } catch (error) {
-        return { status: null, detail: `读取监听地址失败：${String(error?.message ?? error)}` }
-      }
-      const target = new URL(`${HTTP_PREFIX}/health`, origin)
-      /** @type {Record<string, string>} */
-      const headers = { host: input.host, 'x-acc-probe': '1' }
-      if (typeof input.origin === 'string' && input.origin.length > 0) headers.origin = input.origin
-      // `http` in this scope is the mounted channel, so the probe names node's modules explicitly.
-      const transport = target.protocol === 'https:' ? nodeHttps : nodeHttp
-      return await new Promise((resolve) => {
-        const request = transport.request(
-          { protocol: target.protocol, hostname: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers, timeout: 5_000 },
-          (response) => {
-            response.resume()
-            resolve({ status: response.statusCode ?? null, detail: '' })
-          },
-        )
-        request.on('timeout', () => request.destroy(new Error('探测请求超时')))
-        request.on('error', (error) => resolve({ status: null, detail: `探测请求失败：${String(error?.message ?? error)}` }))
-        request.end()
-      })
-    }
   })
 }

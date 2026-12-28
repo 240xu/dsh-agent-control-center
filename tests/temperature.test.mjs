@@ -32,7 +32,7 @@ test('temperature: defaults are disabled with the default value and advertised r
   assert.equal(view.max, TEMPERATURE_MAX)
   assert.equal(view.step, TEMPERATURE_STEP)
   assert.deepEqual(view.presets, [...TEMPERATURE_PRESETS])
-  assert.deepEqual(await module.methods['temperature.summary']({}), { available: true, enabled: false, value: TEMPERATURE_DEFAULT })
+  assert.equal(module.methods['temperature.summary'], undefined)
 })
 
 test('temperature: set persists to state.json and get reads it back', async (t) => {

@@ -378,7 +378,7 @@ test('http: unauthenticated requests are refused by the real plugin connection f
   const apiDenied = await fetch(`${base}${HTTP_PREFIX}/api`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method: 'overview.summary.short' }),
+    body: JSON.stringify({ method: 'templates.list' }),
   })
   assert.equal(apiDenied.status, 403)
 
@@ -387,7 +387,7 @@ test('http: unauthenticated requests are refused by the real plugin connection f
   const apiAllowed = await fetch(`${base}${HTTP_PREFIX}/api`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-dsh-auth': 'yes' },
-    body: JSON.stringify({ method: 'overview.summary.short' }),
+    body: JSON.stringify({ method: 'templates.list' }),
   })
   assert.equal(apiAllowed.status, 200)
 })

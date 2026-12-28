@@ -1306,7 +1306,7 @@ test('usage: the log limit is a deployment setting, not a constant', async (t) =
   // Raising it from the page makes the same log readable without touching cordis.yml.
   const raised = await env.module.methods['usage.limits.set']({ maxLogBytes: 64 * 1024 * 1024 })
   assert.equal(raised.maxLogBytes, 64 * 1024 * 1024)
-  assert.equal(raised.source, 'settings')
+  assert.equal(raised.source, 'state')
   const afterRaise = await env.module.methods['usage.overview']({ refresh: true })
   assert.equal(afterRaise.partial.skippedLarge, 0, 'nothing is skipped once the limit covers the log')
   assert.ok(reads.includes('huge'), 'the log is read once it fits')
@@ -1812,4 +1812,34 @@ test('usage: flushNow waits for a flush already queued on flushChain (no read-be
   const overview = await env.module.methods['usage.overview']({})
   const day = localDayKey(new Date(time + 1000))
   assert.ok((overview.day.totals.totalTokens ?? 0) >= 49 || (overview.day.hasData === true), `overview must already include the flushed batch, got ${JSON.stringify(overview.day.totals)} for ${day}`)
+})
+
+
+test('usage.limits.set writes configOverrides.usageMaxLogBytes (same store as prefs.set)', async (t) => {
+  const { home, module } = await (async () => {
+    const { createCore, normalizeConfig } = await import('../lib/core/index.js')
+    const createUsage = (await import('../lib/modules/d-usage.js')).default
+    const createPrefs = (await import('../lib/modules/q-prefs.js')).default
+    const { fakeCtx, makeTempHome } = await import('./helpers.mjs')
+    const home = await makeTempHome(t)
+    const raw = testConfig({ storageDir: path.join(home, 'acc') })
+    const core = createCore({ ctx: fakeCtx({ services: {} }), config: normalizeConfig(raw), rawInput: raw, log: { info() {}, warn() {}, error() {} } })
+    const usage = createUsage(core)
+    const prefs = createPrefs(core)
+    await usage.init()
+    await prefs.init()
+    return { home, module: { usage, prefs } }
+  })()
+  void home
+  const setRes = await module.usage.methods['usage.limits.set']({ maxLogBytes: 96 * 1024 * 1024 })
+  assert.equal(setRes.maxLogBytes, 96 * 1024 * 1024)
+  assert.equal(setRes.source, 'state')
+  const prefsView = await module.prefs.methods['prefs.get']({})
+  assert.equal(prefsView.fields.usageMaxLogBytes.value, 96 * 1024 * 1024)
+  assert.equal(prefsView.fields.usageMaxLogBytes.source, 'state')
+
+  // prefs.set reset is reflected immediately by usage.limits.get.
+  await module.prefs.methods['prefs.set']({ reset: ['usageMaxLogBytes'] })
+  const afterReset = await module.usage.methods['usage.limits.get']({})
+  assert.notEqual(afterReset.maxLogBytes, 96 * 1024 * 1024)
 })
