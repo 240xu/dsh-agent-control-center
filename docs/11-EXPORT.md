@@ -1,5 +1,7 @@
 # 模块 K · 工作区打包（Workspace pack）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 只读工作区、只写插件自有存储。没有删除会话、续跑或上传路径。
 >
 > **历史说明**：本文件曾记录 0.3 的「会话导出」模块（`export.*`：`export.summary` / `export.session`，把单个会话导出为 Markdown/JSON）。该模块已不存在于当前代码中，旧 API 与旧验收数字属于历史记录，不应再作为当前能力引用；当前模块 K（`lib/modules/k-workspace.js`）负责把一个**工作区**打包成可下载的 ZIP。DSH 宿主自身也提供会话导出，本插件不重复实现。

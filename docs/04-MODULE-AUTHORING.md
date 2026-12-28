@@ -40,7 +40,6 @@ export default function createModule(core) {
       ? { state: 'BLOCKED', detail: '宿主未提供 fs 服务' }
       : { state: 'FULL', detail: '' }),
     methods: {
-      'xxx.summary': async () => ({ available: true, /* 供总览/诊断用的小统计 */ }),
       'xxx.list': async (params) => {
         const p = util.paramsObject(params)
         const limit = util.numParam(p, 'limit', { min: 1, max: 500, fallback: 100 })
@@ -59,7 +58,7 @@ export default function createModule(core) {
 - 任何宿主调用先 `typeof svc?.method === 'function'` 守卫；调用失败 → `unavailable(...)` 或 `ApiError`，不要吞掉错误。
 - 所有路径必须过 `core.paths.resolveRead/resolveWrite`；写操作还要在模块自己的 allow-list 里。
 - 破坏性写操作（保存/恢复/删除/应用）必须：先备份 → 串行化（`storage.withLock`）→ 回读校验 → `storage.audit({...})`。
-- 每个模块**必须**提供 `<id>.summary`（供总览、诊断、导航徽标使用），字段自由，但要 `{available:true,...}` 或 `{available:false,reason,...}`。
+- 只提供有真实消费者的方法（0.41.0 起不再强制提供 `<id>.summary`；保留的 `usage.summary` 返回 `{available:true,...}` 或 `{available:false,reason,hint}`）。
 
 ## 2. 客户端页面骨架
 

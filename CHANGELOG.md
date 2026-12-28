@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.41.0 — 2026-12-28
+
+**专家强化与低价值功能退役：收敛为 11 个后端模块、56 个 RPC、3 个控制台入口 + 1 个使用统计一级看板。**
+
+`client.js` 从 983,177 字节缩减到 684,891 字节（约 -30.3%）；i18n 收敛为 7 个片段共 1,245 个键（zh/en 完全对齐）；活动页面为 `src/client/pages/` 下 4 个页面（`about` / `agents` / `diagnostics` / `usage`）加共享组件 `src/client/components/tools-panel.js`。
+
+### 破坏性变更与功能退役（BREAKING / Removed）
+
+- **退役 5 个后端模块（16 → 11）**，连同文件与对应测试一起删除：
+  - `workspace`（`lib/modules/k-workspace.js`）：工作区 ZIP 打包。普通用户用 `git` 或系统归档工具即可；同步删除 `lib/core/zip.js` 与 HTTP 下载路由 **`GET /__agent-control-center/pack?token=…`**（现在返回 404）。
+  - `remote`（`lib/modules/n-remote.js`）：Cloudflare 隧道/DNS 创建与 Token 托管。涉及修改外部基础设施并在插件 `state.json` 存 Token，与插件只读为主的定位冲突。公网访问来源信任归宿主 `--trusted-host` / `publicUrl` / BrowserAuth；本机 nps/cloudflared/nginx 沿用现有运维工具。
+  - `meta`（`lib/modules/e-meta.js`）：运行时 Agent/Preset 名册与配置快照「导入导出」。名册与宿主「Agent 预设」页重复，且原「导入」只写插件自有 `meta/imports/` 快照、不改宿主配置，属于易误解的伪导入导出。
+  - `sessions`（`lib/modules/c-sessions.js`）：会话列表/分析/归档面板。会话管理由官方侧栏与「设置 → 会话管理」（message-ops）承担；诊断里原有的会话只读健康检查保留（直接查询宿主 `sessionQuery`）。
+  - `instruction`（`lib/modules/j-instruction.js`）：独立指令预览模块与 More 指令面板。与 AGENTS 的 `agents.render` 重复；现在「查看生效指令」直接调用 `agents.render`（已提升到 AGENTS 编辑器工具栏，无需展开「范围与预算」折叠），且预览不再向 `state.json` 写体积趋势采样。
+- **其他删除的功能与交互**：
+  - AGENTS.md「忽略检查项」（`agents.ignored` RPC 与持久化 `ignoredIssues`）：11 条核心校验规则始终完整报告，不再维护容易因编辑失效的忽略指纹列表。
+  - 诊断「生成 AI 追问」（`diagnostics.prompt` RPC 与 `PromptPanel`）：保留「导出报告」（Markdown / JSON，`diagnostics.export`）用于分享或留档。
+  - 诊断来源自探测（`health.origins` 的 `probe` 参数与回环自请求）与 `allowedOrigins` 回显：`health.origins` 只返回 `listener`、`advertisedUrl`、`recent`、`counts`、`notes` 等本地只读信息。
+- **死 RPC 清理（RPC 总数 105 → 56，净减 49 个）**：
+  - 随上述 5 个退役模块消失的 RPC：`workspace.*`、`remote.*`、`meta.*`、`sessions.*`（含 `sessions.archive`/`unarchive`）与 `instruction.*`。
+  - 单独删除的死 RPC：`agents.list`（改用 `agents.files`）、`agents.summary`（改用 `agents.files` 或 `overview.summary`）、`agents.ignored`、`diagnostics.summary`、`diagnostics.prompt`、`overview.summary.short`、`templates.render`（内部函数 `renderTemplate` 保留给 `templates.get`/`preview`/`apply` 使用），以及无人调用的样板 summary：`tools.summary`、`quota.summary`、`prefs.summary`、`temperature.summary`、`timezone.summary`、`templates.summary`（`templates.list` 已直接返回 `builtin`/`user`/`problem` 计数）。同步取消「每个模块必须有 `<id>.summary`」的旧契约规则。
+- **`HOST_WRITE_METHODS` 从 18 项精简为 14 项**（移除 `sessions.archive`、`sessions.unarchive`、`meta.importApply`、`remote.apply`）：
+  `agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`。
+- **死配置字段移除**：`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy` 从 `CONFIG_DEFAULTS` 与 `normalizeConfig` 中移除（并删除 `validateAllowedOrigins`），加入 `REMOVED_FIELDS`（共 15 项，含旧 `autoContinue*` 11 项）。根 `cordis.patch.yml` 示例同步去掉 `exposeDelete` 与 `aiAnalysisEnabled`。
+- **`EDITABLE_CONFIG_FIELDS` 从 19 项收为 16 项**：移除 `usagePriceTablePath`、`remoteProxy`、`cacheTtlMs` 的界面覆盖权。其中 `cacheTtlMs` 与 `usagePriceTablePath` 仍可在 `cordis.patch.yml` 中配置；`remoteProxy` 随 `remote` 模块彻底删除。
+- **客户端文件清理**：删除 `src/client/pages/more.js`、`src/client/pages/overview.js` 及 `src/client/i18n/more.js`、`src/client/i18n/overview.js`；删除 `LimitsEditor`（前端不再调用 `usage.limits.get/set`，保留后端兼容 RPC）。
+
+**迁移指引（升级自 0.40.x / 更早版本）**：
+
+1. **旧 `cordis.patch.yml` 不需要手工清理也能启动**：含 `exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy` 或旧 `autoContinue*` 字段时只输出一条警告日志并忽略，**不会抛错**（其它未知字段或非法类型/范围仍会 fail loud）。
+2. **`state.json` 自动清理与迁移**（读取时执行，下次写入落盘）：
+   - 旧 `settings.limits.maxLogBytes`（合法整数且 override 尚未存在时）自动迁移到 `settings.configOverrides.usageMaxLogBytes`，然后删除 `settings.limits`；`usage.limits.get/set` 改为直接读写同一 override 存储并返回 `source: 'state' | 'config' | 'default'`。
+   - 旧 `state.remote`（**含历史保存的 Cloudflare Token**）会被彻底清除；同时清理 `state.trend`、`state.meta`、`settings.workspacePack`、`agents.ignoredIssues`、`agents.chainOverrides`、顶层 `chainOverrides` 以及 `state.settings` 旧占位键。
+3. **完全保留的数据**：`backups/` 下所有 AGENTS.md 历史备份、内置模板与 `templates/` 目录下的用户模板文件全部保留；`templates.export` / `templates.import`（用户模板 JSON 导出/导入）照常可用。偏好覆盖 `configOverrides`、价格覆盖 `pricing.overrides`、温度与时区设置不受影响。
+4. 外部调用方若此前依赖已删 RPC（如 `agents.summary`、`overview.summary.short`、`meta.*`、`sessions.*`），请改用 `agents.files`、`overview.summary` 或宿主官方接口。
+
+### 设置中心交互强化
+
+- **默认进「模型与时区」**：「设置与关于」默认分类改为 `model`；顶部身份名片压缩为紧凑卡片（版本、`11/11 模块就绪`、只读/可写、DSH/Profile/Node 一行、今日 tokens 与估算花费），下方改为横向分类标签（`.acc-subtabs`，7 个标签依次为：`模型与时区` / `用量采集` / `价格与峰谷` / `订阅额度` / `高级与备份` / `工具清单` / `环境与模块`），去掉了双重侧栏，释放完整内容宽度。
+- **每个分类唯一统一草稿与单次原子保存**：重写为 `PrefsForm`——增量 `edits` 只记录用户改过的键 + `pendingReset` 暂存待重置键，外部刷新或保存其他分类不会冲掉未保存草稿；底部只有**一条吸底保存条**（`.acc-pref-savebar`：「放弃修改」+「保存」），一次调用 `prefs.set({ entries, reset })` 原子提交全部变更（后端先全量校验再锁内写入）。
+- **行级恢复默认改为暂存重置**：点击「恢复默认」只标记暂存（显示将恢复默认值），点「保存」时才并入 `reset` 数组落盘，不再立即发 RPC 导致其它草稿被重置。
+- **精确字段范围报错与行内错误**：按每个字段的真实约束给出错误信息（如整数 `7–730`、`0.1–1` 比例、`0–3600` 秒、`1–4096 MiB`、`http(s)://` 代理、真实存在的 `YYYY-MM-DD` 日期及峰谷 `from < to`），显示在对应输入行下方（`aria-describedby` 关联、`aria-invalid` 标记），校验不通过**不发请求、不清草稿**。
+- **日志上限 MiB 输入与采集开关整合**：`usageMaxLogBytes` 以 MiB 整数输入（内部乘 `1024²` 提交），与保留天数等共用 `prefs.set`；「用量采集」总开关（`usage.setEnabled`）保留为即时生效开关。使用统计页不再重复放日志上限表单。
+- **内置 DeepSeek 价关闭警告**：`usageBuiltinPrices` 关闭时显示常驻警告提示（未命中配置/覆盖/价格表的模型都会变未定价）并提供恢复方式。
+- **低频参数收高级折叠**：「高级回放参数」（回放天数/回放会话数/记录扫描会话数）、价格与峰谷「高级」（异常价倍数、节假日、UTC 峰谷窗口含北京时间实时对照）、订阅额度「高级」（缓存秒数、`quotaProxy`、`quotaProviders` JSON 与 `[redacted]` 保留语义）默认折叠，有自定义时显示提示。
+- **切分类脏草稿确认 Modal**：有未保存修改时切换分类会弹出 `C.Modal` 确认；模型与时区两张卡各自按钮明确为「保存温度」「保存时区」。
+- **工具箱改为单一工具清单面板**：独立组件 `src/client/components/tools-panel.js`（`tools.list` / `tools.detail`），只保留搜索、来源筛选与工具描述/Schema/可见性详情。
+- **「环境与模块」去重**：移到最末标签 `env`，去掉名片已有的版本/Profile/Node 重复行，聚焦安装目录、工作目录、数据目录与 11 模块状态表。
+
+### 各页去冗余与视觉强化
+
+- **AGENTS.md**：「查看生效指令」提升到编辑器工具栏（不再藏在折叠底部），直接调 `agents.render({cwd})`；删除「忽略检查项」功能，校验区始终完整报告 11 条规则；「范围与预算」折叠只保留链与预算信息，移除 0.40.0 内嵌进来的会话精确对比卡（`InstructionSessionCard`）和体积趋势表（`TrendBody`）。模板导入导出（`templates.import`/`templates.export`）完整保留。
+- **诊断**：删除「AI 追问」（`PromptPanel`），保留导出报告（Markdown / JSON，`diagnostics.export`）；问题卡（`ProblemCard`）按 `error`/`warn` 增加左侧色条强调；`ImpactActionGrid` 影响/建议两列改用紧凑自适应标签宽度；技术详情子视图 tabs 改为可换行 `.acc-subtabs`；来源子视图适配无自探测的 `health.origins` 字段。
+- **使用统计**：主指标与四桶分别使用固定 4 列网格 `.acc-metric-grid` / `.acc-bucket-grid`，并在根容器 `.acc-usage-page` 上启用 `container-type: inline-size` 容器查询（窄容器回退 2×2），彻底修复 564px 宿主设置列宽下的 3+1 掉行问题；模型表从 5 列合并为 **3 列**（模型名 + Provider 与 `$/M` 均价副行 / tokens 与调用次数副行 / 成本金额 + 环比 + 异常价徽标）；热力图选日滑块改为紧凑 `.acc-heatmap-range`（与选中日期读数同一行展示），不再整行宽蓝条；高级区更名为「数据维护」，移除已迁出的日志上限与价格设置。
+
+### 性能、缓存与安全强化
+
+- **动态 `cacheTtlMs` 立即作用于存量条目**：`lib/core/cache.js` 的 `entryOf` 与 `pruneExpired` 同时按当前生效 `currentTtl()` 判断 `ttl <= 0 || expiresAt <= at || at - storedAt >= ttl`，将 TTL 调小或设为 0 后旧缓存立即失效（0.40.0 只改写入 TTL 导致旧条目继续命中最多 5 分钟）。
+- **`core.config` 改为普通对象原地更新且未变不通知**：去掉 `Proxy`（消除 `structuredClone` 报 `DataCloneError` 等问题），`applyConfigOverrides` 原地更新生效键属性并按排序键签名比较，内容未变化直接返回不触发 listener；`/health` 的 `config` 回显 `{ ...core.config }` 生效值。
+- **`prefs` 来源准确区分 `state` / `config` / `default`**：通过非枚举 `EXPLICIT_CONFIG_KEYS` 与 `createCore` 的 `rawInput` 参数记录用户 YAML 中显式写过的配置键 `core.explicitConfigKeys`，`prefs.get` 不再把全部默认填充字段误标为 `config`。
+- **额度缓存失效与 in-flight 保护**：`m-quota` 的 `onConfigChange` 比较不再要求 `prev`/`cur` 非 undefined，首次设置或重置 `quotaProxy`/`quotaProviders` 也会立即清空 `detectCache`/`cache`/`negative`；新增 `cacheGeneration` 代次计数防止清缓存前启动的旧探活结果回写覆盖新缓存，`cacheKey` 纳入 `apiKey` 尾部标识；清理死引用 `quotaOpenDesignBaseUrl`。
+- **AGENTS 大文件 stat 预检与符号链接 TOCTOU 修复**：`a-agents.js` `loadFile` 先经 `resolveRead` 得到 `resolvedPath` 后，`nodeStat`/`fs.resolve`/`readFile` 全部统一使用 `resolvedPath`；`nodeStat` 先判 `size > maxSourceBytes`（默认 1 MiB），超限直接返回 `tooLarge: true` 结构而不读取文件字节（`agents.read` 仍返回一致的 413 `too_large`），避免超大 `AGENTS.md` 全量读入内存；`agents.files` 正确透传 `context`。
+- **本地价格表 `loadPriceTable` 有界读取加固**：20 MiB 上限（`MAX_TABLE_BYTES`），拒绝 `/proc/`、`/sys/`、`/dev/` 前缀；使用 `open` + `handle.stat()` + 固定大小 Buffer `handle.read` 最多读取 `MAX+1` 字节并在 `finally` 关闭句柄；缓存键含 `path:mtimeMs:size`，失败结果有界缓存 30 秒，避免坏文件每次计价重复读取或 GB 级文件撑爆内存。
+- **`overview.summary` 轻量并行聚合**：宿主 `sessionQuery.listSessions`、`agentPresets.list`、`dshVersion()`、`usage.today`、`countBackupFiles` 用 `Promise.all` 并行执行；不再串行 dispatch `agents.summary` / `diagnostics.summary`，**不再因名片刷新触发全量诊断扫描**；`usageToday` 直接来自 `usage.today`（含 `cost`、`currency`、`totals.totalTokens`），顺带修复 About 名片不显示估算花费的问题（`agents`/`diagnostics` 字段返回 `{available:false, reason:'omitted', hint}` 兼容占位）。
+- **侧栏今日用量缓存对齐与日志上限统一**：`TODAY_TTL_MS` 从 30s 提到 **90s**（高于侧栏 60s 轮询间隔，避免每次轮询必 miss 读台账）；`usage.prices.set` 成功后立即清 `todayCache`，`onConfigChange` 只在计价相关键变化时清缓存；`usage.limits.get`/`set` 改为直接读写 `configOverrides.usageMaxLogBytes` 并调 `core.applyConfigOverrides`，与 `prefs.set` **共用同一存储**，消除 `usage.limits` 与 `prefs` 双写互相遮蔽的问题。
+- **兼容矩阵与迁移清理**：`lib/core/compat.js` 的 `MODULE_REQUIREMENTS` 移除已退役的 `sessions` 与 `meta`（保留 `agents`/`tools`/`usage`/`diagnostics`/`templates`/`overview` 6 项），避免已删模块影响 `modules-blocked` 判定；`store.js` 完成 `state.remote` Token 清除、`settings.limits.maxLogBytes` 迁移与遗留状态键清理。
+
 ## 0.40.0 — 2026-12-28
 
 **彻底去重的「设置与关于」一体化 + 全量偏好设置中心。**

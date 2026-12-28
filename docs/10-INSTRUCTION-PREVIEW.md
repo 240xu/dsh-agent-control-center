@@ -1,5 +1,7 @@
 # 模块 J · 指令预览（Instruction preview）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 只读。本模块从不写入、备份、恢复或修改任何指令文件。
 
 ## 为什么需要它

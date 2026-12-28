@@ -1,10 +1,7 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
-> **历史与现行说明（0.40.0）**：本文件最初写于 0.1.0 时期，保留其中的宿主事实、认证与验收证据作为历史依据；凡与当前代码冲突之处，以 `index.js`、`lib/**`、`src/client/**` 以及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。下面已更新会误导当前开发的关键条目（模块清单、HTTP 路由/来源信任/只读闸、当前页面与模块归属）。
-> 本文件是**实现契约**（不是规格）。规格来源：`/tmp/acc-spec-v2/dsh-agent-control-center/PROMPT-FINAL.md`（v2，2026-11-28 20:51）。
-> 所有模块实现必须与本文件一致；与规格冲突时以规格为准，并在 PR/交付报告里写明。
-> 工作目录：`/home/ova/dsh/.artifacts/dsh-plugins/dsh-agent-control-center`（git 仓库外，`.artifacts/` 已 gitignore）
-> 目标宿主：DSH `0.2.2-rc.5`（`/opt/dsh-0222`），Node `v24.22.2`，web profile。
+> **现行说明（0.41.0）**：本文记录当前生效的实现契约（模块清单、HTTP 路由与来源信任、只读闸、客户端页面归属与存储布局）。0.41.0 起插件收敛为 **11 个后端模块、56 个 RPC、14 项只读写闸方法**；已退役的 `sessions`、`meta`、`instruction`、`workspace`、`remote` 五个模块、`/pack` 下载路由及旧配置字段不在现行契约内（历史依据见早期验收存档，升级差异见 [README.zh.md](../README.zh.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。与代码冲突时以 `index.js`、`lib/**`、`src/client/**` 及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+> 目标宿主：DSH `>=0.2.1-rc.1 <0.3.0`（实测基线 `0.2.2-rc.5` / `0.2.3-alpha.3`），Node `>=22.19`。
 
 ---
 
@@ -12,38 +9,39 @@
 
 ```
 dsh-agent-control-center/
-├── package.json            # name=dsh-agent-control-center, type=module, exports{., ./client, ./icon}
-├── cordis.patch.yml        # 只 insert 本插件自己的 row
-├── index.js                # Host 入口（host 半区）
+├── package.json            # name=dsh-agent-control-center, type=module, exports{., ./client, ./icon, ...}
+├── cordis.patch.yml        # 只 insert 本插件自己的 row（不含已退役字段）
+├── index.js                # Host 入口（VERSION='0.41.0'，HOST_WRITE_METHODS 14 项）
 ├── client.js               # Client 半区【构建产物，勿手改】由 scripts/build-client.mjs 生成
 ├── lib/
-│   ├── core/               # 基础设施（原子写/存储/信封/围栏/能力表/路径围栏/diff/日期…）
-│   └── modules/            # 每个模块一个文件（a-agents … o-temperature）
-├── src/client/             # Client 源码（拼接式，无打包器）
-│   ├── kernel.js           # 内核：注册表 / i18n / fetch / css / 共享组件
-│   ├── app.js              # 外壳：单行 4 入口导航 + 使用统计一级分区 + 设置与关于中的温度与时区
-│   ├── pages/*.js          # 页面脚本：overview / agents / diagnostics / usage / more
-│   └── i18n/*.js           # zh/en 词条片段（7 个文件）
-├── locale/{zh,en}.json     # 包元数据文案（meta.title / meta.description）
+│   ├── core/               # 基础设施（原子写/存储/信封/路径围栏/diff/配置/缓存/价格表…）
+│   └── modules/            # 11 个后端模块文件（见 §2.5）
+├── src/client/             # Client 源码（拼接式，无第三方打包器）
+│   ├── kernel.js           # 内核：注册表 / i18n / fetch / 共享组件
+│   ├── components/         # 非页面共享组件：tools-panel.js（工具清单，挂在「设置与关于」）
+│   ├── pages/              # 4 个活动页面：about.js / agents.js / diagnostics.js / usage.js
+│   ├── i18n/               # 7 个 zh/en 词条片段（about/agents/common/diagnostics/templates/tools/usage）
+│   └── app.js              # 外壳：控制台 3 入口导航 + 使用统计一级分区 + 侧栏今日用量 chip
+├── locale/{zh,en}.json     # 包元数据文案（meta.title / meta.description / meta.detail）
 ├── icon.svg
 ├── scripts/build-client.mjs
-├── scripts/verify.mjs      # 静态自检：契约/禁用清单/文件存在性
+├── scripts/verify.mjs      # 静态自检：契约/禁用清单/文件存在性/i18n 对齐
 ├── tests/*.test.mjs        # node --test
-└── docs/                   # 交付报告、兼容性文档、验收证据
+└── docs/                   # 文档与验收记录
 ```
 
 | 标识 | 值 |
 |---|---|
 | npm 包名 / client module id | `dsh-agent-control-center` |
 | loader row id | `agent-control-center` |
-| 设置分区 id | `agent-control-center`（order `200`） |
-| HTTP 前缀 | `/__agent-control-center`（GET `/health`，POST `/api`，GET `/pack?token=…`） |
+| 一级设置分区 id | `agent-control-center`（order `200`，Agent 控制台）与 `agent-control-usage`（order `210`，使用统计），各自带同 id 的 `settings.section.icon` |
+| HTTP 前缀 | `/__agent-control-center`（仅 `GET`/`HEAD` `/health` 与 `POST` `/api`；**`/pack` 已删除**） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.40.0` |
+| 版本 | `0.41.0` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
-`package.json` 关键字段（照抄，勿改语义）：
+`package.json` 关键字段（保持语义）：
 
 ```jsonc
 {
@@ -59,20 +57,6 @@ dsh-agent-control-center/
 }
 ```
 
-`cordis.patch.yml`：
-
-```yaml
-- insert:
-    - id: agent-control-center
-      name: 'dsh-agent-control-center'
-      config:
-        enabled: true
-        storageDir: ''
-        exposeDelete: false
-        maxBackups: 20
-        usageRetentionDays: 180
-```
-
 ---
 
 ## 2. Host 半区
@@ -81,13 +65,13 @@ dsh-agent-control-center/
 
 ```js
 export const name = 'dsh-agent-control-center'
-export const VERSION = '0.40.0'   // 与 package.json 同步
+export const VERSION = '0.41.0'   // 与 package.json 同步
 export const HTTP_PREFIX = '/__agent-control-center'
-export const inject = []            // 不硬注入任何服务：任何服务缺失都不许阻止激活（规格 §7.3）
-export function apply(ctx, rawConfig) { /* 手写 normalizeConfig（失败抛错）→ createCore → registry.begin → 挂路由 */ }
+export const inject = []            // 不硬注入任何服务：任何服务缺失都不阻止激活
+export function apply(ctx, rawConfig) { /* normalizeConfig(rawConfig) → createCore({..., rawInput: rawConfig}) → registry.begin → 挂路由 */ }
 ```
 
-- 路由注册（当前实现）：只注入 `webServer` 以挂载前缀路由；`connection` 通过 `routeCtx.get('connection')` 按需读取并交给 `createHttp({ getConnection })`，不把 `connection` 作为硬依赖：
+- 路由注册：只注入 `webServer` 以挂载前缀路由；`connection` 通过 `routeCtx.get('connection')` 按需读取并交给 `createHttp({ getConnection })`：
 
 ```js
 ctx.inject(['webServer'], (routeCtx) => {
@@ -98,73 +82,131 @@ ctx.inject(['webServer'], (routeCtx) => {
     version: VERSION,
     getConnection: () => { try { return routeCtx.get('connection') } catch { return undefined } },
     dispatch, // 先检查 HOST_WRITE_METHODS 的只读兼容闸，再 registry.dispatch
-    download, // 委派给 workspace 模块的 ZIP 下载
-    health: async () => ({ version, compat, prefix, startedAt, storageRoot, config, capabilities, modules }),
+    health,   // 返回 version/compat/prefix/startedAt/storageRoot/config/capabilities/modules
   })
   routeCtx.effect(() => webServer.register({ kind: 'prefix', path: HTTP_PREFIX, handler: http.handler }), 'acc: route')
 })
 ```
 
-- 其它服务一律**按需读**：`ctx.get(name)`（包 try/catch，缺失返回 undefined），或在一个 `ctx.inject([...names], cb)` 分组里注册需要等待的能力。禁止 `ctx.sessionQuery.xxx` 之类未注入的属性访问。
-- 模块初始化顺序：先建只读能力表与路由 → 再逐个 `try/catch` 初始化模块；**任一模块抛错不得让整个插件失败**（规格 §7.5）。
+- `index.js` 传给 `normalizeConfig` 的是用户原始 `rawConfig`；`normalizeConfig` 通过非枚举 `EXPLICIT_CONFIG_KEYS` Symbol 记录用户显式写过的键，`createCore({ rawInput: rawConfig })` 把该集合保存在 `core.explicitConfigKeys`，供 `q-prefs` 区分 `source: 'config'` 与 `'default'`。
+- 其它服务一律**按需读**：`ctx.get(name)`（包 try/catch，缺失返回 undefined），或在 `ctx.inject([...names], cb)` 分组里注册。
+- 模块初始化：11 个模块逐个 `try/catch` 加载与 `init()`；任一模块抛错只让该模块 BLOCKED，不影响整行激活。
 
 ### 2.2 HTTP 契约
 
 | 项 | 规则 |
 |---|---|
-| `GET <PREFIX>/health` | 200，`{ok:true,value:{version,compat:{...},capabilities:{...},modules:[...]}}`；`compat` 为兼容层结论：`{status:'ready'\|'detecting', level:'full'\|'degraded'\|'unsupported'\|'unknown', version, versionSource, versionKnown, tested, readOnly, limits, reasons[]}` |
-| `POST <PREFIX>/api` | 唯一写/读通道，body `{method:string, params?:object}` |
-| `GET <PREFIX>/pack?token=…` | 工作区打包 ZIP 下载；与 `/api` 共用宿主来源信任；仅当 workspace 当前任务 `ready` 且 token 匹配时返回 200，否则 404；其它方法 405 |
-| Content-Type | 必须含 `application/json`，否则 415 |
-| body 上限 | 1 MiB（超限 413） |
-| 方法白名单 | 未知 method → **404**（不落到参数校验） |
-| 来源信任与鉴权 | **由宿主负责**：`connection.requestRejection(request)` 或 `connection.admit(request)`（0.2.3+）返回 401/403 时直接返回，不执行任何模块逻辑；connection 调用抛错时只记录日志并按宿主已放行处理，不转成拒绝。插件不再自建 Host/Origin/回环回退围栏；`config.allowedOrigins` 仅为旧配置兼容保留并展示，不参与来源判定 |
+| `GET` / `HEAD <PREFIX>/health` | 200，`{ok:true,value:{version,compat:{...},prefix,startedAt,storageRoot,config:{...core.config},capabilities,modules}}`；`compat` 为 `{status:'ready'\|'detecting', level, version, versionSource, versionKnown, tested, readOnly, limits, reasons[]}` |
+| `POST <PREFIX>/api` | 唯一 RPC 通道，body `{method:string, params?:object}` |
+| Content-Type | `/api` 必须含 `application/json`，否则 415 |
+| body 上限 | 1 MiB（超限 413）；读取超时 10 s（408） |
+| 方法白名单 | 未注册 method → **404**；已退役模块的 method（`workspace.*`、`remote.*` 等）同样返回 404 |
+| 来源信任与鉴权 | **由宿主负责**：`connection.requestRejection(request)` 或 `connection.admit(request)` 返回 401/403 时直接返回；`admit` 调用抛错时记日志并按宿主已放行处理。插件不建 Host/Origin 围栏；`allowedOrigins` 已加入 `REMOVED_FIELDS`（旧配置只警告忽略，不展示也不参与判定） |
 | 成功 | HTTP 200，`{ok:true,value}` |
 | 失败 | `{ok:false,error:{code,message,hint?}}`，HTTP 状态由 code 映射：`bad_request`400 / `forbidden`403 / `not_found`404 / `conflict`409 / `too_large`413 / `unsupported_media_type`415 / `unprocessable`422 / `internal`500 / `not_supported`501 / `not_ready`503 |
-| 其它方法 | 405 |
-| 其它路径 | 404 |
+| 其它方法 | 405（非 POST 的 `/api`、非 GET/HEAD 的 `/health` 及其它非 GET/HEAD 请求） |
+| 其它路径 | 404（含已删除的 `/__agent-control-center/pack`） |
 
-- 所有 handler 返回**纯 JSON 可序列化值**；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
-- handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（`perm` 见 §3.3）。
-- **只读写闸（已接线）**：`index.js` 的 `HOST_WRITE_METHODS` 在 `dispatch` 前拦截；当兼容判定未就绪或 `readOnly === true`（未测版本、未知版本、版本 ≥0.3.0，或探测未完成）时，宿主写方法（`agents.save`/`agents.restore`、`sessions.archive`/`sessions.unarchive`、`templates.apply`/`templates.create`/`templates.update`/`templates.delete`/`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`/`quota.opendesign.poll`/`quota.opendesign.signOut`）返回 403 `forbidden`；插件自有存储与只读方法不受影响。
+- 所有 handler 返回纯 JSON 可序列化值；单响应正文 ≤ 2 MiB（超限由模块自行截断并标记 `truncated:true`）。
+- handler 签名：`async (params, context) => value`，`context = { request, perm, log }`（外部 HTTP 构造的 `context` 不含 `internal` 字段，调用方无法伪造内部旁路）。
 
-### 2.3 方法命名
+#### 2.2.1 只读写闸 `HOST_WRITE_METHODS`（14 项，原样摘自 `index.js`）
 
-`<module>.<action>`，module ∈ `agents|tools|sessions|usage|meta|diagnostics|templates|overview|instruction|workspace|health|quota|remote|temperature`。
-示例：`agents.list`、`agents.read`、`agents.save`、`sessions.list`、`usage.overview`、`diagnostics.run`。
-方法名全局唯一，注册表重复注册 → 激活时 fail loud（`throw`），但被 `try/catch` 收敛为模块 BLOCKED。
+```js
+export const HOST_WRITE_METHODS = Object.freeze([
+  'agents.save',
+  'agents.restore',
+  'templates.apply',
+  'templates.create',
+  'templates.update',
+  'templates.delete',
+  'templates.import',
+  'diagnostics.fix',
+  'usage.prices.set',
+  'timezone.set',
+  'prefs.set',
+  'quota.opendesign.start',
+  'quota.opendesign.poll',
+  'quota.opendesign.signOut',
+])
+```
+
+当 `compat.status !== 'ready'` 或 `compat.readOnly === true` 时，以上 14 个方法在 `registry.dispatch` 之前直接返回 403 `forbidden`；只读方法与插件自有存储的普通读取不受影响。（`usage.limits.set` 与 `usage.setEnabled` 写入插件自有 state，保留为后端兼容方法，不在 `HOST_WRITE_METHODS` 中；前端已不再调用 `usage.limits.*`。）
+
+### 2.3 模块 id 与方法前缀
+
+11 个 `module.id` ∈ `agents | tools | usage | diagnostics | templates | overview | health | quota | temperature | timezone | prefs`。
+示例：`agents.files`、`agents.read`、`agents.save`、`usage.overview`、`diagnostics.run`、`prefs.get`。已退役前缀（`sessions`、`meta`、`instruction`、`workspace`、`remote`）不再注册。
+
+**0.41.0 完整 56 个 RPC 方法清单**（11 模块合计 `8 + 2 + 14 + 3 + 9 + 1 + 7 + 6 + 2 + 2 + 2 = 56`）：
+
+- `agents`（8）：`agents.backups`、`agents.diff`、`agents.files`、`agents.read`、`agents.render`、`agents.restore`、`agents.save`、`agents.validate`。
+- `tools`（2）：`tools.detail`、`tools.list`。
+- `usage`（14）：`usage.byModel`、`usage.byProvider`、`usage.calendar`、`usage.diagnose`、`usage.limits.get`、`usage.limits.set`、`usage.overview`、`usage.prices`、`usage.prices.set`、`usage.recompute`、`usage.records`、`usage.setEnabled`、`usage.summary`、`usage.today`。
+- `diagnostics`（3）：`diagnostics.export`、`diagnostics.fix`、`diagnostics.run`（`diagnostics.prompt`、`diagnostics.summary` 已删）。
+- `templates`（9）：`templates.apply`、`templates.create`、`templates.delete`、`templates.export`、`templates.get`、`templates.import`、`templates.list`、`templates.preview`、`templates.update`（`templates.render` 与 `templates.summary` 已删；内部函数 `renderTemplate` 仍供 `get`/`preview`/`apply` 使用，`templates.list` 直接返回 `builtin`/`user`/`problem` 计数）。
+- `overview`（1）：`overview.summary`（`overview.summary.short` 已删；`overview.summary` 并行调用宿主计数服务与 `usage.today`，不再调用已删的 `agents.summary` / `diagnostics.summary`，也不触发全量诊断扫描；`agents` 与 `diagnostics` 字段保留 `{available:false, reason:'omitted', hint}` 兼容占位）。
+- `health`（7）：`health.compat`、`health.drift`、`health.origins`、`health.plugins`、`health.sections`、`health.settings`、`health.summary`。`health.origins` 仅返回 `{listener, advertisedUrl, recent, counts, notes}` 等本地只读信息（删除 `probe` 参数与回环自请求，不回显 `allowedOrigins`）。
+- `quota`（6）：`quota.catalog`、`quota.list`、`quota.opendesign.poll`、`quota.opendesign.signOut`、`quota.opendesign.start`、`quota.opendesign.status`（`quota.summary` 已删）。
+- `temperature`（2）：`temperature.get`、`temperature.set`（`temperature.summary` 已删）。
+- `timezone`（2）：`timezone.get`、`timezone.set`（`timezone.summary` 已删）。
+- `prefs`（2）：`prefs.get`、`prefs.set`（`prefs.summary` 已删）。
 
 ### 2.4 模块接口（`lib/modules/<m>.js`）
 
 ```js
-/** 每个模块文件默认导出 createModule。 */
 export default function createModule(core) {
-  // core: { ctx, config, log, storage, caps, paths, http, errors, util }
   return {
-    id: 'agents',            // 与方法名前缀一致
-    title: 'nav.agents',     // i18n key（客户端用）
+    id: 'agents',
+    title: 'nav.agents',
     order: 10,
-    requires: ['fs', 'sessionQuery'],   // 能力依赖，用于状态判定
-    async init() {},                    // 可选；抛错则该模块 BLOCKED，其它模块不受影响
-    methods: { 'agents.list': async (params, ctx2) => ({ files: [...] }) },
-    // 可选：命中 `requires` 的探测结果，决定 FULL/PARTIAL/ALTERNATIVE/BLOCKED
+    requires: ['fs', 'sessionQuery'],
+    async init() {},  // 可选
+    methods: { 'agents.files': async (params, context) => ({ files: [] }) },
     async probe() { return { state: 'FULL', detail: '' } },
   }
 }
 ```
 
-- **只读优先**：除模块 A 的保存/备份/恢复、模块 G 的应用（均走 A1-4 保存流程）、C 的会话归档 RPC（经宿主工作区原语，保留兼容；UI 的会话分析面板只读不提供归档写入口）、E 的导入（只写插件自有 `meta/imports/` 快照）、F 的安全修复（仅插件自有存储）与 N 的 Cloudflare Tunnel/DNS 应用（确认后、受只读闸限制）外，不得写宿主或外部数据。另有两类写入插件自有状态/凭据的例外同样受只读闸拦截：D 的价格覆盖（`usage.prices.set`，写 `state.json` 的 `pricing.overrides`）与 M 的 OpenDesign 登录凭据（`quota.opendesign.start`/`poll`/`signOut`）。
-- 所有外部调用必须 `typeof svc?.method === 'function'` 守卫；不满足 → 返回 `{unavailable:true, reason}`，**不得抛 500**。
-- 禁止：直接 `rm` 会话、改 `workspace.json`、写其它插件目录、`require()` 宿主 client 包（规格 §11）。
+- 不再要求每个模块暴露 `<id>.summary`：0.41.0 只保留被真实消费者使用的 `usage.summary` 与 `health.summary`，其余样板 summary 已清理。
+- **只读优先**：写宿主文件仅限 `agents.save` / `agents.restore` / `templates.apply`（统一走写前备份 + 乐观锁 + `fs` `sandboxPolicy` 管线）；写插件自有存储的 `templates.import`、`diagnostics.fix`（仅插件自有存储）、`usage.prices.set`、`timezone.set`、`prefs.set` 与 `quota.opendesign.*` 登录凭据同样显式触发。`temperature.set` 写插件 `state.json`。
+- 所有外部服务调用必须 `typeof svc?.method === 'function'` 守卫；不满足返回 `{available:false, reason, hint?}` 或按契约抛出受控错误，**不得裸抛 500**。
 
-### 2.5 能力表 `core.caps`
+### 2.5 模块归属表（11 个模块，与 `scripts/verify.mjs` 的 `MODULES` 一致）
 
-```js
-caps.get(name) -> { present:boolean, methods:string[], detail:string }
-caps.snapshot() -> { [name]: {present, methods} }
-```
-覆盖：`fs, sessionQuery, sessionPersistence, sessionProjections, workspaceRegistry, workspaceController, workspaceFiles, tools, settings, credentials, configEditor, agentPresets, agents, tokenMeter, workingDirectory, pluginManager, storage, webServer, connection, commands, systemPrompt`。
-`present` 判定：`ctx.get(name)` 存在且关键方法可调用（见 COMPAT-HOST.md）。
+| 模块 id | Host 文件 | 客户端页面/组件 | i18n 片段 | 测试 |
+|---|---|---|---|---|
+| `agents` | `lib/modules/a-agents.js` | `src/client/pages/agents.js` | `src/client/i18n/agents.js` | `tests/agents.test.mjs` |
+| `tools` | `lib/modules/b-tools.js` | `src/client/components/tools-panel.js`（挂载在「设置与关于 → 工具清单」） | `src/client/i18n/tools.js` | `tests/tools.test.mjs` |
+| `usage` | `lib/modules/d-usage.js` | `src/client/pages/usage.js`（使用统计一级分区，`inConsole: false`） | `src/client/i18n/usage.js` | `tests/usage.test.mjs` |
+| `diagnostics` | `lib/modules/f-diagnostics.js` | `src/client/pages/diagnostics.js` | `src/client/i18n/diagnostics.js` | `tests/diagnostics.test.mjs` |
+| `templates` | `lib/modules/g-templates.js` | `src/client/pages/agents.js`（模板弹窗） | `src/client/i18n/templates.js` | `tests/templates.test.mjs` |
+| `overview` | `lib/modules/h-overview.js` | `src/client/pages/about.js`（「设置与关于」名片与「环境与模块」） | `src/client/i18n/about.js` | `tests/overview.test.mjs` |
+| `health` | `lib/modules/l-health.js` | `src/client/pages/diagnostics.js`（「技术详情」子视图） | `src/client/i18n/diagnostics.js` | `tests/health-check.test.mjs` |
+| `quota` | `lib/modules/m-quota.js` | `src/client/pages/usage.js`（额度卡与额度目录；偏好设置在 about） | `src/client/i18n/usage.js` | `tests/quota.test.mjs` |
+| `temperature` | `lib/modules/o-temperature.js` | `src/client/pages/about.js`（复用 `app.js` 暴露的 `ACC.settingsCards.ModelsTemperatureCard`，文案在 `i18n/common.js`） | `src/client/i18n/about.js`（`verify.mjs` 归属行；词条本体在 `common.js`） | `tests/temperature.test.mjs` |
+| `timezone` | `lib/modules/p-timezone.js` | `src/client/pages/about.js`（复用 `app.js` 暴露的 `ACC.settingsCards.ModelsTimezoneCard`，文案在 `i18n/common.js`） | `src/client/i18n/about.js`（词条本体在 `common.js`） | `tests/timezone.test.mjs` |
+| `prefs` | `lib/modules/q-prefs.js` | `src/client/pages/about.js` | `src/client/i18n/about.js` | `tests/prefs.test.mjs` |
+
+（注：`temperature` 与 `timezone` 在 `verify.mjs` 中登记 i18n 文件为 `about.js` 以满足文件存在性检查；它们的实际温度/时区词条定义在 `src/client/i18n/common.js`，由 `ACC.settingsCards` 组件使用。）
+
+### 2.6 配置字段与 `EDITABLE_CONFIG_FIELDS`
+
+- `CONFIG_DEFAULTS` 已移除 `exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy`（连同 `validateAllowedOrigins` 一并删除），并将这 4 项加入 `REMOVED_FIELDS`（共 15 项，含 11 项 `autoContinue*`）。`normalizeConfig` 遇到 `REMOVED_FIELDS` 中的键直接跳过，`index.js` 启动时打印 warn 日志（旧 `cordis.patch.yml` 不报错）。
+- 剩余未知字段或类型/范围非法仍 fail loud 抛错；校验后派生 `storageRoot`、`dshHome`。
+- `cacheTtlMs`（整数/null/按模块对象）与 `usagePriceTablePath`（本地价格表 JSON 路径，读取限 20 MiB 并拒绝 `/proc`/`/sys`/`/dev`）**仍是合法 YAML 配置项**，但不在 `EDITABLE_CONFIG_FIELDS` 中，不能通过界面覆盖。
+- `EDITABLE_CONFIG_FIELDS` 固定 **16 项**：
+  `maxBackups`、`usageMaxLogBytes`、`usageRetentionDays`、`usageReplayDays`、`usageReplaySessions`、`usageRecordsSessions`、`usageBuiltinPrices`、`usageOutlierFactor`、`usageOffPeakRatio`、`usagePeakWindows`、`usagePeakHolidays`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy`、`quotaProviders`。
+- `prefs.set` 支持 `{ entries, reset }` 同时提交：先逐项调用 `validateEditableConfigValue`（内部与 `normalizeConfig` 同一规则），全部通过后在一次 `storage.updateState` 锁内先执行 `reset` 再写 `entries`；`quotaProviders` 中的 `apiKey` 在读取时脱敏为 `[redacted]`，收到 `[redacted]` 时恢复已存明文。审计只记录改动的键名。
+
+### 2.7 `core.config` 热覆盖与状态迁移
+
+- `core.config` 是普通对象 `{ ...rawConfig }`（支持 `structuredClone`，不再是 Proxy）。`core.applyConfigOverrides(map)` 先比较按排序键序列化后的新旧 override 签名，**未变化直接返回不通知 listener**；变化时原地更新 `EDITABLE_CONFIG_FIELDS` 的属性并触发 `onConfigChange`。
+- 动态 `cacheTtlMs`：读取缓存时按当前生效 TTL 判断（`ttl <= 0` 或存活时长已超过新 TTL 即视为过期），改小或设为 0 立即作用于存量条目。
+- `store.normalizeState` / `readState` 在读取时执行清理与迁移（下次写入时持久化）：
+  - 迁移 `settings.limits.maxLogBytes` 到 `settings.configOverrides.usageMaxLogBytes`（override 已存在则不覆盖），随后删除 `settings.limits`（`usage.limits.get/set` 改为直接读写 `configOverrides.usageMaxLogBytes` 并调 `core.applyConfigOverrides`，与 `prefs` 共用同一存储，消除双写分裂）。
+  - 删除遗留字段：`settings.exposeDelete`、`settings.maxBackups`、`settings.usageRetentionDays`、`settings.aiAnalysisEnabled`、`settings.workspacePack`、`agents.ignoredIssues`、`agents.chainOverrides`、顶层 `chainOverrides`、`state.trend`、`state.meta`、**`state.remote`（含旧 Cloudflare Token）**。
+  - 默认 `state.agents = {}`；保留 `state.settings` 中有效状态（`temperatureEnabled`、`temperature`、`timezone`、`timezoneEnabled`、`usageEnabled`、`timeContext`、`configOverrides` 等）、`state.pricing.overrides`、用户模板与 `backups/` 文件。
 
 ---
 
@@ -173,46 +215,29 @@ caps.snapshot() -> { [name]: {present, methods} }
 ### 3.1 存储根
 
 ```
-$DSH_HOME/dsh-agent-control-center/        # config.storageDir 可覆盖
-├── state.json          # { version:1, settings:{...}, modules:{...}, createdAt }
-├── backups/<fileKey>/<timestamp>.md       # 模块 A 的原文件备份（文件名为 `.bak` 保留原名信息见 state）
-├── audit.jsonl         # 追加式审计：{ts,op,target,result}；绝不写正文/凭据
+$DSH_HOME/dsh-agent-control-center/        # config.storageDir 可覆盖；目录 0700、文件 0600
+├── state.json          # { version:1, settings:{ usageEnabled, configOverrides, temperature…, timezone… }, pricing:{overrides}, agents:{}, … }
+├── backups/<fileKey>/  # 模块 A 的写前备份（<ISO>.md + <ISO>.md.meta.json）
+├── audit.jsonl         # 追加式审计：{ts,op,target,result}；不含文件正文/会话正文/凭据
 ├── usage-ledger.json   # 模块 D 台账（version + days）
-├── templates/          # 模块 G 用户模板
-├── cache/              # 派生缓存（可重建）
-└── tmp/                # 原子写临时区（定期清理）
+├── templates/          # 模块 G 用户模板（<name>.json）
+├── cache/              # 预留派生缓存目录
+└── tmp/                # 原子写临时区（定期清理；不再存放 ZIP 包）
 ```
 
-- 目录权限 `0o700`（文件 `0o600`）；启动 `ensureLayout()` 幂等。
-- **原子写**：同目录 `.<name>.tmp.<pid>.<ts>` → `fsync`（尽力）→ `rename`。禁止直接覆盖主文件。
-- **损坏容忍**：JSON 解析失败 → 原名改 `.corrupt.<ts>` 备份 + 重建默认值 + 审计记录。
-- **版本迁移**：每个文档 `version` + `migrate(doc)` 链；未知高版本 → 只读模式 + 明确报错（不写）。
-- 写操作串行化：`core.storage.withLock(kind, fn)`（单队列 Promise 链，kind ∈ `state|ledger|templates|audit`）。
+- **原子写**：同目录临时文件 → `fsync`（尽力）→ `rename`；`store` 按文档种类串行锁 `withLock`。
+- **损坏容忍**：JSON 解析失败 → 隔离为 `.corrupt.<ts>` + 重建默认 + 审计；版本高于支持值 → `not_supported` 且拒绝写入。
 
-### 3.1b 写入必须走宿主 `fs` + 沙箱策略（2026-11-28 勘察确认）
+### 3.2 路径与文件读取围栏 `core.paths` 及 `loadFile`
 
-- 写入用 `ctx.get('fs')`：`resolve(path,{cwd})` → `writeText(target, content, expected, signal, sandboxPolicy)`。
-- **乐观锁用宿主版本，不要自己比 hash/mtime**：打开时 `stat()` 拿 `version`，保存时传 `{ kind:'replaceIfVersion', version }`；冲突抛 `FsError.code === 'FS_STALE_VERSION'` → 映射为 HTTP 409。`createIfAbsent` 在已存在时抛 `FS_NOT_OBSERVED`。
-- **写工作区文件（含 AGENTS.md）必须传 `sandboxPolicy`**：`ctx.get('sandboxPolicy')?.resolve({ session })`，把当前会话的 mode 原样转达；省略时 backend 只看部署默认 mode（本机恰为 `danger-full-access`，换机默认 `read-only` 会全线失败）。
-- 只读操作不需要 `sandboxPolicy`（读永远不受限）。
-- 同一 `targetKey` 的变更由 `fs-local` 串行化，读→判→写窗口不会交错。
+- 允许根（写）：`$DSH_HOME`（插件自有子目录及白名单内的指令文件）、发现到的当前工作目录树、会话 cwd 树；写前必须位于发现逻辑产生的白名单内。
+- 敏感文件拒绝：`denySensitive` 拒绝宿主凭据文件等。
+- `a-agents.loadFile`：`core.paths.resolveRead(absolute)` 得到 **`resolvedPath`** 后，`nodeStat`、`fs.resolve`、`readFile` **统一使用 `resolvedPath`**（消除 symlink TOCTOU）；`nodeStat` 先判 `size > maxSourceBytes`（默认 1 MiB）则直接返回 `tooLarge: true` 结构而不读取文件字节（`agents.read` 据此抛 413 `too_large`）。
+- `price-table.js` `loadPriceTable`：拒绝 `/proc/`、`/sys/`、`/dev/` 前缀；用 `open` + `handle.stat()` + 固定大小 Buffer 有界读取最多 `20 MiB + 1` 字节（超限视为不可用），`finally` 关闭句柄；缓存键 `path:mtimeMs:size`，成功缓存 5 分钟，失败结果有界缓存 30 秒。
 
-### 3.2 路径围栏 `core.paths`
+### 3.3 权限与来源
 
-- 允许根（写）：`$DSH_HOME`（仅自有子目录）、当前工作目录树、会话 cwd 树、`os.tmpdir()` 下的自建临时目录。
-- 允许根（读）：上述 + 指令链发现得到的文件（用户全局 / 项目链 / 共享 agents 根）。
-- 任何路径：`realpath` 规范化后必须 `startsWith(root + sep)` 且 `!== root`；符号链接逃逸必须在 realpath 后判定；写操作额外要求“该文件在允许清单里”（清单由发现逻辑生成）。
-- 拒绝：`..`、绝对路径越界、`__proto__` 等原型污染键（参数解析层统一 `Object.create(null)` 或白名单取值）。
-
-### 3.3 权限上下文
-
-`core.http` 在 dispatch 前构造 `perm = { loopback:boolean, authenticated:boolean, readOnly:boolean }`。
-所有破坏性方法（保存/恢复/删除类/导入应用）要求 `perm.authenticated === true`（回环且通过围栏即视为已认证；若宿主有更强判定则用宿主判定）。
-
-### 3.4 错误
-
-`core.errors.ApiError(code, message, {hint, status})`；`badRequest/forbidden/notFound/conflict/unsupported/notReady` 快捷构造。
-禁止把内部堆栈或文件内容放进 message；日志用 `ctx.logger`（或 `console.error` 兜底），审计用 `audit.jsonl`。
+`core.http` 构造 `perm = { loopback: true, authenticated: true, readOnly: false }`；写指令文件和模板应用另需兼容闸放行（在 14 项 `HOST_WRITE_METHODS` 内）。
 
 ---
 
@@ -220,208 +245,50 @@ $DSH_HOME/dsh-agent-control-center/        # config.storageDir 可覆盖
 
 ### 4.1 构建（无打包器）
 
-`scripts/build-client.mjs` 按下列顺序拼接 `src/client/` 源码，产出 `client.js`：
+`scripts/build-client.mjs` 按以下顺序拼接：
 
 ```
-kernel.js → i18n/*.js（字典序）→ pages/*.js（字典序）→ app.js
+kernel.js → i18n/*.js（字典序）→ components/*.js（字典序）→ pages/*.js（字典序）→ app.js
 ```
 
-外壳：
+- 外层为 `window.__ModuleLoader__.load({ id: 'dsh-agent-control-center', factory(require) { 'use strict'; const React = require('react'); ... return { inject: ['slots', 'locale'], apply } } })`。
+- `components/` 下的文件（当前只有 `tools-panel.js`）不调用 `ACC.registerPage`，而是把组件挂到 `ACC`（`ACC.toolsPanel = { ToolsPanel }`）供页面共享。
+- 页面文件调用 `ACC.registerPage({ id, titleKey, descriptionKey, order, render, inConsole? })`。
+- 约束：只 `require('react')`；禁止操作 `document.body`、禁止 `document.querySelector` 操作宿主 DOM、禁止 `font-weight` > 500、禁止未配对 zh/en i18n 键；`client.js` ≤ 1.5 MiB（0.41.0 实测约 685 KB / 684,891 字节）。
 
-```js
-// 生成物头部
-// Generated by scripts/build-client.mjs — do not edit.
-window.__ModuleLoader__.load({
-  id: 'dsh-agent-control-center',
-  factory(require) {
-    'use strict'
-    const React = require('react')          // 唯一允许的外部依赖
-    const h = React.createElement
-    /* ---- 以下为 src/client/ 各文件原文拼接 ---- */
-    ...
-    /* ---- app.js 末尾必须 return 插件对象 ---- */
-    return { inject: ['slots', 'locale'], apply }
-  },
-})
-```
+### 4.2 槽位与入口
 
-约束：
-- 每个 `src/client/*.js` 是**脚本**（无 import/export），共享同一闭包；如需跨文件符号，挂到内核对象 `ACC` 上。
-- 页面脚本只允许 `ACC.registerPage({ id, order, titleKey, render, inConsole? })`；`render` 接收 `{ t, navigate }` 并返回 React 元素。
-- `client.js` 单文件 ≤ 1.5 MiB；构建脚本会做语法检查、factory 执行自检、zh/en key 对齐与体积上限检查。
-- 禁止 `require()` 宿主 client 包（只允许 `require('react')`）、禁止操作 `document.body` 追加应用、禁止读其它插件 DOM。
+`app.js` 的 `apply(ctx)`：
+- 注册 `locale` 字典（`ACC.NS = 'acc'`）和 `<style>`。
+- `settings.section` id `agent-control-center`（order 200）：`AccSection`，只渲染 `consolePages()`（`inConsole !== false`），按 `order` 为 **设置与关于(10) / AGENTS.md(20) / 诊断(70)** 3 个横向入口，默认进入 `about`。
+- `settings.section` id `agent-control-usage`（order 210）：`StandaloneSection` 渲染 `usage`（`inConsole: false`），不在控制台内部 tab 重复出现。
+- `settings.section.icon` 按上述两个 section id 注册。
+- `sidebar.footer.action`（id `acc-daily-usage`）：侧栏今日用量 chip（60 秒刷新 `usage.today`）。
+- **不**注册 `settings.models.footer`：温度与时区卡片通过 `ACC.settingsCards = { ModelsTemperatureCard, ModelsTimezoneCard }` 暴露给「设置与关于 → 模型与时区」使用（按钮文案为「保存温度」`temp.save` 与「保存时区」`tz.save`）。
 
-### 4.2 插件对象（app.js 末尾）
+### 4.3 各页面的 RPC 使用约定
 
-```js
-function apply(ctx) {
-  const t = ctx.locale.bind(ACC.NS)
-  ctx.effect(() => ctx.locale.register(ACC.NS, { zh: ACC.i18n.zh, en: ACC.i18n.en }), 'acc: dictionaries')
-  ctx.effect(() => { /* 注入 <style data-plugin="dsh-agent-control-center"> */ }, 'acc: styles')
-  // 控制台（4 入口）+ 使用统计一级分区 + 两者图标 + 设置与关于中的温度与时区 + 侧栏今日用量 chip
-  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
-    { name: 'sidebar.footer.action', id: 'acc-daily-usage', order: 1, label: () => t('usage.chipLabel') },
-    (slotProps) => h(DailyUsageChip, { ...slotProps, t }),
-  ))
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: 'agent-control-center', order: 200,
-    label: () => t('nav.title'), locale: ACC.NS,
-  }, (slotProps) => h(AccSection, { ...slotProps, t })))
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: 'agent-control-usage', order: 210,
-    label: () => t('usage.sectionLabel'), locale: ACC.NS,
-  }, (slotProps) => h(StandaloneSection, { ...slotProps, t, pageId: 'usage', titleKey: 'usage.sectionLabel', descriptionKey: 'usage.sectionDescription' })))
-  // settings.section.icon 按与 section 相同的 id 寻址；settings.models.footer 注册温度小条（id 'acc-temperature'）
-}
-return { inject: ['slots', 'locale'], apply }
-```
+- **设置与关于**（`about.js`）：
+  - 默认分类 `model`（`model` / `usage` / `pricing` / `quota` / `system` / `tools` / `env` 七个标签顺序固定）。
+  - Hero 与「环境与模块」调用 `overview.summary`（轻量并行聚合，`usageToday` 含 `cost` 与 `currency`）；底部「刷新」只刷新 `overview.summary`，不会触发重拉 `prefs.get` 覆盖草稿。
+  - 设置分类调用 `prefs.get` 与 `prefs.set({ entries, reset })`；「用量采集」开关直接调用 `usage.setEnabled`（立即生效，不走草稿）；温度/时区卡片分别调用 `temperature.get/set` 与 `timezone.get/set`；价格覆盖弹窗调用 `usage.prices` 与 `usage.prices.set`；额度来源目录调用 `quota.catalog`；工具清单由 `tools-panel.js` 调用 `tools.list` / `tools.detail`。
+- **AGENTS.md**（`agents.js`）：`agents.files`、`agents.read`、`agents.save`、`agents.validate`、`agents.backups`、`agents.diff`、`agents.restore`、`agents.render({cwd})`（生效预览），以及 `templates.list/get/preview/apply/create/update/delete/import/export`。
+- **诊断**（`diagnostics.js`）：`diagnostics.run`、`diagnostics.fix`、`diagnostics.export`（Markdown/JSON）与 `health.summary/plugins/settings/sections/drift/compat/origins`（均按需懒加载）。**不调用** `diagnostics.prompt` 或带 `probe` 的 `health.origins`。
+- **使用统计**（`usage.js`）：`usage.overview`、`usage.today`、`usage.setEnabled`、`usage.byModel`、`usage.byProvider`、`usage.calendar`、`usage.records`、`usage.diagnose`、`usage.recompute`、`quota.list`、`quota.opendesign.status`（`PricingPanel` 组件仅在 About 弹窗里挂载；`LimitsEditor` 已删除，前端不再调用 `usage.limits.get/set`）。
 
-- 语言切换时 `label` 必须刷新：`t` 来自 `ctx.locale.bind`（响应式），不要缓存字符串。
-- 当前注册两个一级设置分区（`agent-control-center` order 200 与 `agent-control-usage` order 210，各自带 `settings.section.icon`），以及 `sidebar.footer.action` 的今日用量 chip（不再在模型页放温度/时区条）。控制台内部是单行 3 入口导航（**设置与关于 / AGENTS.md / 诊断**）；使用统计页面带 `inConsole:false`，只在一级分区渲染，不在控制台导航重复出现。
+### 4.4 视觉与 i18n
 
-### 4.3 数据访问
-
-```js
-ACC.api(method, params, { signal })  // POST，文档相对 URL: new URL('__agent-control-center/api', document.baseURI)
-```
-- 宿主 index 带 `<base href="./">`；**必须用文档相对路径（无前导 `/`）**，绝对路径在子路径部署必 404。
-- 认证只靠同源 `dsh-auth-*` cookie（**无 CSRF token**），所以 `credentials: 'same-origin'` 必须保留。
-- `credentials: 'same-origin'`；`Content-Type: application/json`；`Accept: application/json`。
-- 解包信封：`ok:true` → `value`；`ok:false` → 抛 `ACC.ApiError{code,message,hint,status}`；网络错误 → `code:'network'`。
-- 页面必须实现三态：loading / error（可重试，显示 code+message）/ empty（给下一步动作）。
-- 禁止轮询超过 1 次/秒；页面卸载必须清理定时器与 AbortController。
-
-### 4.4 视觉（2026-11-28 客户端勘察确认，权威：`/tmp/acc/module-reports/COMPAT-CLIENT.md`）
-
-- **真实主题 token 族**（不得臆造名字）：
-  - 文字：`--dsw-alias-label-primary` / `-secondary` / `-tertiary` / `-caption` / `-dimmed`
-  - 卡片与面板：`--dsw-alias-settings-card-fill` / `-settings-card-stroke` / `--dsw-alias-bg-base` / `--dsw-alias-bg-layer-1|2|3` / `--dsw-alias-bg-mask-1|2|3`
-  - 边框：`--dsw-alias-border-l1|l2|l3|l4`、`--dsw-alias-border-selected`
-  - 语义色：`--dsw-alias-state-business-primary`（蓝）/ `-state-error-primary` / `-state-warn-primary` / `-state-success-primary`
-  - 交互底：`--dsw-alias-interactive-bg-hover` / `-active`
-  - 圆角：`--dsw-radius-xs|sm|md|lg|xl|panel`；字体：`--dsw-font-family`、等宽 `--ds-font-family-code`；简写 `--dsw-font-xs-13` 等
-  - 焦点环：`--dsw-focus-ring-color` / `--dsw-focus-ring-width`；浮层：`--dsw-elevation-panel|prominent|soft`
-  - **不存在** `--dsw-spacing-*`/gap/padding token（官方一律写死 px：4/8/12/16/24）；**不存在** `--dsw-alias-text-primary` 这类名字
-  - 亮暗色由宿主在 `<body>` 上覆盖同名 alias 变量 → **不要写 `@media (prefers-color-scheme: dark)` 分支**，也不要用 `--dsw-static-*`
-- **布局**：设置面板内容列已给 `padding: 0 24px 24px` 且 `overflow-y: auto`；页面根只做纵向节奏（当前 `padding: 8px 0; display:flex; gap:12px`），**不要**再接管 `height/overflow`（会双滚动条）。
-- **二次确认**：一律用 `C.Modal`（内部优先用宿主 `Modal` 原语：portal 到 body、Esc 只关最上层、Tab 焦点圈定、关闭后还原；缺失时退回自绘）。不要自建 toast —— 宿主**没有全局 toast 服务**，临时反馈用行内 `C.Notice`。
-- 图/表：表格必须有 `<th>`；条形图必须有 `title` 或 `aria-label` 文本等价物。
-- 只允许 `require('react')`（kernel 已处理），页面文件里不得出现任何 `require`/fetch。
-- 卡片圆角 8px、正文 13px、标签 12px、卡片间距 12px；危险操作单独分组 + 二次确认。
-- 图标：内联 SVG（16px，`stroke="currentColor"`），不使用宿主图标库。
-- 文案：全部走 i18n key，中文优先、英文齐全；`估算/未知/不可用/已截断` 必须显式出现在文案里。
-
-### 4.5 i18n
-
-- `src/client/i18n/<module>.js` 形如（当前片段：agents / common / diagnostics / more / overview / templates / usage，共 7 个）：
-```js
-ACC.addI18n({ zh: { 'nav.agents': 'AGENTS.md', ... }, en: { ... } })
-```
-- key 规范：`<module>.<...>`；`nav.*` 为导航标题；`common.*` 共享。
-- 构建脚本把 `ACC.i18n` 汇总为 `DICT` 交给 `ctx.locale.register(NS, DICT)`。
-- 中文为主语言；英文必须齐全，缺失 key 构建期 fail（build-client 校验 zh/en 键集合一致）。
+- 主题 token 使用宿主 `--dsw-alias-*` / `--dsw-radius-*` 映射的 `var(--acc-*)`；不写 `prefers-color-scheme` 暗色分支。
+- 窄容器适配使用 **CSS 容器查询**（如 `.acc-usage-page`、`.acc-about-pane` 的 `container-type: inline-size`），因为宿主桌面设置弹窗内容列宽固定约 564px，普通 `@media (max-width: 640px)` 不会触发。
+- 二次确认统一用 `C.Modal`；切分类未保存草稿确认也用 `C.Modal`；行内错误直接显示在字段行下并用 `aria-describedby` 关联。
+- i18n 片段共 **7 个**：`about.js`、`agents.js`、`common.js`、`diagnostics.js`、`templates.js`、`tools.js`、`usage.js`（合计 **1,245** 个键，zh/en 完全对齐）。`more.js` 与 `overview.js` 两个片段已删除。
 
 ---
 
-## 5. 模块契约（状态与自证）
+## 5. 宿主已确认事实（继续有效）
 
-- 每个模块的 `probe()` 返回 `{state:'FULL'|'PARTIAL'|'ALTERNATIVE'|'BLOCKED'|'DEFERRED'|'UNKNOWN', detail}`，并出现在 `overview.summary` / `diagnostics.run` 与客户端每个页面的状态徽标上。
-- 能力缺失时**禁止**返回 0 / 示例值；返回 `{available:false, reason, hint}` 并由 UI 显示原因。
-- 每个模块必须自带：单测（`tests/<module>.test.mjs`）、失败路径、空态、降级分支。
-- 证据纪律：`VERIFIED`（本机实际运行观察）/ `SOURCE-CONFIRMED`（读到宿主源码/类型）/ `INFERRED` / `UNKNOWN`。交付报告里逐条标注。
-
----
-
-## 6. 各模块文件归属（写作用域，互不重叠）
-
-| 模块 | Host | Client | i18n | 测试 |
-|---|---|---|---|---|
-| A 指令文件 | `lib/modules/a-agents.js`, `lib/core/markdown-checks.js`, `lib/core/diff.js`(共享，A 先建) | `src/client/pages/agents.js` | `src/client/i18n/agents.js` | `tests/agents.test.mjs` |
-| B 工具 | `lib/modules/b-tools.js` | `pages/more.js`（工具面板） | `i18n/more.js` | `tests/tools.test.mjs` |
-| C 会话 | `lib/modules/c-sessions.js` | `pages/more.js`（会话面板） | `i18n/more.js` | `tests/sessions.test.mjs` |
-| D 统计 | `lib/modules/d-usage.js`, `lib/core/usage-ledger.js` | `pages/usage.js`（**只作设置的一级分区渲染，不进控制台导航**） | `i18n/usage.js` | `tests/usage.test.mjs` |
-| E Agent 信息 | `lib/modules/e-meta.js` | `pages/more.js`（运行时面板） | `i18n/more.js` | `tests/meta.test.mjs` |
-| F 诊断 | `lib/modules/f-diagnostics.js` | `pages/diagnostics.js` | `i18n/diagnostics.js` | `tests/diagnostics.test.mjs` |
-| G 模板 | `lib/modules/g-templates.js`, `templates/*.json` | `pages/agents.js`（模板弹窗） | `i18n/templates.js` | `tests/templates.test.mjs` |
-| H 总览 | `lib/modules/h-overview.js` | `pages/overview.js` | `i18n/overview.js` | `tests/overview.test.mjs` |
-| J 指令预览 | `lib/modules/j-instruction.js` | `pages/more.js`（指令预览面板）、`pages/agents.js`（生效预览调用） | `i18n/more.js` | `tests/instruction.test.mjs` |
-| K 工作区 | `lib/modules/k-workspace.js` | `pages/more.js`（工作区面板） | `i18n/more.js` | `tests/workspace.test.mjs` |
-| L 健康 | `lib/modules/l-health.js` | `pages/diagnostics.js`（技术详情） | `i18n/diagnostics.js` | `tests/health-check.test.mjs` |
-| M 额度 | `lib/modules/m-quota.js` | `pages/usage.js` | `i18n/usage.js` | `tests/quota.test.mjs` |
-| N 远程 | `lib/modules/n-remote.js` | `pages/more.js`（远程面板） | `i18n/more.js` | `tests/remote.test.mjs` |
-| O 温度 | `lib/modules/o-temperature.js` | `app.js`（模型页温度小条） | `i18n/common.js` | `tests/temperature.test.mjs` |
-| 时区 | `lib/modules/p-timezone.js` | `app.js`（模型页时区小条） | `i18n/common.js` | `tests/timezone.test.mjs` |
-| 内核 | `index.js`, `lib/core/*`(除上面专用文件) | `kernel.js`, `app.js` | `i18n/common.js` | `tests/core.test.mjs`, `tests/http.test.mjs` |
-
-**共享文件只由内核 owner（Lead）修改**：`index.js`、`lib/core/*`、`package.json`、`cordis.patch.yml`、`scripts/*`、`src/client/kernel.js`、`src/client/app.js`、`tests/core.test.mjs`。模块 agent 只能写自己那几列；如需改共享文件，先向 Lead 提需求。
-
----
-
-## 7. 构建与测试命令
-
-```bash
-node --check index.js
-node scripts/build-client.mjs        # 产出 client.js + 自检
-node --test tests/                   # 全部单测（路径参数按 Node 24 语法：node --test tests/*.test.mjs）
-node scripts/verify.mjs              # 契约自检：禁用项、文件存在、client 格式、i18n 键一致
-```
-
-- 单测不得联网、不得读写真实 `$DSH_HOME`；用 `ACC_TEST_HOME` 指向临时目录（`tests/helpers/tmphome.mjs`）。
-- 集成测试（`tests/integration.*.test.mjs`）可以只读调用真实宿主服务，但**必须**先探测能力存在，不在生产 profile 上做破坏性操作。
-
----
-
-## 8. 验收（模块级最低证据包）
-
-每个模块交付时必须附：
-
-1. 数据来源证明：一条真实数据出处（服务调用/文件路径/事件）+ 对照值；
-2. 交互证明：操作步骤 + 前后状态；
-3. 失败证明：至少一条失败路径的真实输出；
-4. 降级证明：屏蔽一项能力后的表现（测试里用假 core 模拟）；
-5. 兼容证明：启用前后原生行为对照（整体验收时做）。
-
-> 没有证据=未完成。规格 §9.3 的“假通过”清单适用于本项目的每一次验收。
-
-
----
-
-## 9. 宿主已确认事实（2026-11-28 勘察，权威来源 `/tmp/acc/module-reports/COMPAT-HOST.md`）
-
-> 这些事实已由兼容性勘察专家逐条从 `/opt/dsh-0222/node_modules/@deepseek-ai/*/src` 取证（含路径:行号）。实现必须遵守，不要再自行猜测。
-
-| # | 事实 | 对实现的强制要求 |
-|---|---|---|
-| 1 | **全文搜索在本 profile 必然禁用**：`dsh-base`/`dsh-web-app` 把 session-query backend 配成 `openAt: never`，`searchSessions`/`searchEvents` 抛 `SessionQueryError.code === 'SESSION_QUERY_SEARCH_DISABLED'`；`typeof` 探测发现不了（方法存在） | 能力探测必须**试调用 + catch 该 code**；不可用时降级为「标题/会话 ID 子串」过滤，UI 标注「全文搜索不可用」 |
-| 2 | **`TokenUsage` 各计数互斥**：`inputTokens` 只是**未缓存输入**；计费输入 = `inputTokens + cacheReadTokens + cacheWriteTokens`；投影字段名是 `uncachedInputTokens` | 统计口径按此实现并在 UI 标注；不得把 `inputTokens` 当总输入 |
-| 3 | **`settings.describe()` 不传 `redactSecrets` 会返回明文 API key**；`configEditor.configuration()` 的 `inherited`/`override` 未脱敏 | 任何诊断/导出/元信息接口必须传 `redactSecrets` 或自行深拷贝白名单字段；**绝不**把配置值原样返回 |
-| 4 | **没有删除会话的公开 API**（337 个包全检索；`SessionPersistence` 只有 `create/open/flush/stat/list`） | **禁止实现「删除会话」**；模块 C 不提供 `sessions.delete`，UI 隐藏删除，只保留归档；交付报告写明 BLOCKED 与原因 |
-| 5 | **「已归档」唯一权威来源** = `ctx.get('workspaceRegistry').archivedSessionIds`（全局集合）；`SessionHeader` 无归档字段、无投影、工作区记账不因归档改变 | 归档判定只读这个 getter；不得读工作区状态文件、不得按 UI 显示推断 |
-| 6 | **「运行中」判据** = `ctx.get('agents').get(sessionId)?.status === 'running'`；三态 `running`/`idle`/`not-live`（`not-live` 仅代表不在本进程内存） | 归档前置检查用此判据；UI 三态文案要区分，不要用 `not-live` 推断「没在跑」 |
-| 7 | **`session/event` 监听签名** = `(session, event)`，`event` 上**没有 sessionId**，会话 id 取 `session.id`；`SessionEventRecord`（`listEvents` 返回）**不含 `data`**；回放要读本体需 `readSession`/`inspectSession`/`readEvent` | 模块 D 的增量采集与回放按此对齐；不得把 `SessionEventRecord` 当事件本体 |
-| 8 | **没有面向插件的 shutdown 钩子**；唯一清理是 `ctx.effect` disposer；进程退出总预算 5 秒 | 一切状态「写时持久化」，不依赖退出时保存；模块 I 不做任何自动恢复 |
-| 9 | `sessionPersistence` 的 `eventCount` 在本 backend **恒为 undefined**；`sizeBytes` 是「当前 generation 文件」字节数；pending 会话三字段缺 | 会话「占用空间」只显示 `sizeBytes`，缺失就显示未知，不显示 0 |
-| 10 | `tools`：`definitions()` 含函数不可序列化；`when` 条件工具在 `get()` 可见但 `executable()` 不可执行 | 模块 B 的「三层状态」按这三种口径实现并在 UI 标注依据 |
-
-**未确认项**（继续标 UNKNOWN 并写验证方法）：agent-scoped 订阅能否收到事件、投影键 `wire` 可见性、归档是否广播、历史格式 `sizeBytes` 语义、`currentBatchPublication` 公开性、`LoggerType` 全集、`PluginEntryId` 序列化、CRLF 字节往返。
-
-## 10. 宿主接口来源（续跑相关，2026-12-01 核对 0.2.3-alpha.3）
-
-插件不 import 任何宿主包，全部按运行时服务名取用；下表记录每个续跑相关调用的**声明位置**，
-用于判断它属于 typed contract 还是运行时接口。
-
-| 调用 | 声明位置 | 性质 |
-| --- | --- | --- |
-| `ctx.get('sessionController').prompt(request, signal)` | `@deepseek-ai/dsh-api-session-controller/lib/types/index.d.ts:166` | typed 公共 API；`content: []` = 官方失败续跑 |
-| `ctx.get('sessionController').resolveAgent(sessionId)` | 同文件 `:74` | typed 公共 API（`ApiSessionAgentResult`） |
-| `agent.followup(message)` | `@deepseek-ai/dsh-agent/lib/types/runtime-types.d.ts:220` | 运行时 Agent 接口（非 controller contract） |
-| `prompt` 请求字段 | `.../lib/types/types.d.ts:308-320` | `SessionPromptRequest`：`requestId`/`mode`/`content`/`clientTimeZone` |
-| 空 content 的资格投影 | `.../lib/index.js:471-530`；类型 `continuation.d.ts` | 官方 `conversationContinuation` 投影 |
-| `ctx.get('sessionProjectionCache').coldSnapshot(header, inherited, events)` | `@deepseek-ai/dsh-session-projection-cache/lib/types/index.d.ts:152` | typed 公共 API |
-| `cachedSnapshot(header, keys)` | 同文件 `:94` | typed 公共 API（零 I/O，可能 stale） |
-| `ctx.get('sessionQuery').listSessions/readSession/observeSession` | `@deepseek-ai/dsh-session-query/lib/types/index.d.ts:76,83` | typed 公共 API |
-| `ctx.get('agents').get(sessionId).status` | `@deepseek-ai/dsh-agent` | typed 公共 API |
-| `ctx.get('pluginInventory')` | **不在 Context 声明中**（官方入口是 `readPluginInventory(ctx)`） | 回退路径：诊断模块报 `unavailable`，不伪造 |
-
-约束：续跑只允许走 `prompt` 与「`resolveAgent` + `followup`」两条路径；不做 session 日志 append、
-不使用 `sessionPersistence` 写入、不调用任何未在 d.ts 中声明的服务方法。
+- `TokenUsage` 四个桶互斥：`inputTokens` 是未缓存输入；推理包含在 `outputTokens` 内不重复相加。
+- `settings.describe()` 必须传 `{redactSecrets: true}`；插件诊断与导出只取脱敏元数据。
+- `session/event` 监听器收到 `(session, event)`，`sessionId` 在 `session.id` 上。
+- 没有删除会话的官方公开 API；会话归档/删除归宿主侧栏和专门插件，本插件不再注册会话归档 RPC。
+- 来源信任归宿主（`connection` / `--trusted-host` / `publicUrl` / BrowserAuth），插件不建第二套来源白名单。

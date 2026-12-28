@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Agent Control Center",
-    "description": "Unified settings hub (time zone, temperature, usage, peak/holidays, quota, proxy, backups), AGENTS.md editor and templates, read-only usage/pricing analytics, diagnostics and on-demand toolbox.",
+    "description": "Unified plugin preferences (time zone, temperature, usage, peak/holidays, quotas, backups), AGENTS.md editor and templates, read-only usage and pricing analytics, diagnostics and tool inventory.",
     "detail": "docs/DETAIL.en.md"
   }
 }

@@ -1,5 +1,7 @@
 # 逐页浏览回归报告（12 页，真实 Chrome，accverify）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 数据来源：本轮子代理在 17:36–17:51 于运行实例上采集的 `regression-data.json` / `probe_interact.json` / `extra-results.json`，其进程在环境重启后中断，报告由 lead 从原始数据重建。**不含逐页完整交互清单**（见「未覆盖」）。
 
 ## 首屏

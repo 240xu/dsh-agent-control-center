@@ -1,5 +1,7 @@
 # 逐页交互回归（12 页，v0.5.0，宿主 0.2.3-alpha.3）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 真实 Chrome headless，隔离 profile `accverify`，2026-11-29。脚本逐页执行真实交互并断言页面结果；每个断言记录实际数值。
 
 ## 结果：24 / 24 通过

@@ -1,5 +1,7 @@
 # 交付报告 · DSH Agent Control Center 0.1.0
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 历史验收记录：以下逐页证据对应当时的页面版本；0.38.x 三页界面（总览 / AGENTS.md / 诊断）与使用统计的 0.38.1 交互回归见 `scripts/interaction-regression.py`。0.39.0 起恢复为四个控制台入口（总览 / AGENTS.md / 诊断 / 更多，其中「更多」含工具、运行时、指令预览、会话、工作区、远程六个按需加载面板），当前交互回归仍以 `scripts/interaction-regression.py` 为准。
 
 > 按 PROMPT-FINAL §13.5 / 附录 C.5 模板填写。目标环境：DSH `0.2.2-rc.5`（`/opt/dsh-0222`），Node `v24.22.2`，Linux x64，`profile=accverify`（隔离验收 profile）。

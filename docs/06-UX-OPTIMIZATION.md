@@ -1,5 +1,7 @@
 # UI/UX 优化记录（2026-11-28）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 三个专项专家 + 两轮真实浏览器验证。所有结论都来自 `/usr/bin/google-chrome` + Playwright 的真实渲染，不是代码推断。
 
 ## 0. 分工

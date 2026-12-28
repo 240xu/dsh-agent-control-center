@@ -1,4 +1,4 @@
-# DSH 原装 API 使用清单（0.25.0）
+# DSH 原装 API 使用清单（0.41.0 现行版）
 
 > 目的：每个功能要么走宿主提供的服务，要么说明为什么不能走。手搓的部分集中在这里，避免以后再出现「宿主明明有、插件自己又写一遍」的重复。
 
@@ -6,7 +6,7 @@
 
 | 能力 | 宿主服务 | 插件位置 | 说明 |
 | --- | --- | --- | --- |
-| 会话列表 / 事件 / 搜索 | `sessionQuery`（`listSessions` / `readSession` / `listEvents`） | `lib/modules/c-sessions.js` | 不自己扫日志文件 |
+| 会话列表 / 元数据计数 / 健康检查 | `sessionQuery`（`listSessions` / `readSession` / `listEvents`） | `lib/modules/h-overview.js`、`lib/modules/f-diagnostics.js`、`lib/modules/b-tools.js` | 只读查询；独立的 `sessions` 模块已于 0.41.0 退役 |
 | 用量记账的事件源 | `ctx.on('session/event')` | `lib/modules/d-usage.js` | 实时追加，回放补历史 |
 | 模型供应商清单 | **`llm.listProviders()`**（0.25.0 新增） | `lib/modules/m-quota.js` | 额度发现只认宿主真正在路由的供应商 |
 | 凭据解析 | `credentials.resolve(ref)` | `lib/modules/m-quota.js` | 插件从不打开凭据文件，也不碰内联 key |
@@ -24,7 +24,7 @@
 | 账本聚合 | `lib/core/usage-ledger.js` | 宿主的 token meter 是**单次请求计量**，没有「按天 / 供应商 / 模型 + 峰谷分桶」的窗口视图 |
 | 价格表 | `lib/core/price-table.js` | 宿主没有定价服务；价格来源（配置 / 本地 LiteLLM 表 / 内置官方价）是插件配置面的一部分 |
 | 额度探测 | `lib/core/quota*.js` | 宿主的 `llm` 只管路由与模型元数据，不暴露供应商的订阅窗口 / 余额接口 |
-| 工作区打包 / 诊断报告 | `lib/modules/k-workspace.js`、`f-diagnostics.js` | 宿主 `/export` 只导出**当前会话日志**（ZIP + Markdown），不打包工作区文件；诊断报告宿主也没有产物格式 |
+| 诊断报告（Markdown/JSON） | `lib/modules/f-diagnostics.js`（`diagnostics.export`） | 宿主 `/export` 只导出**当前会话日志**，不提供跨插件/宿主健康的诊断报告格式（工作区 ZIP 打包模块已于 0.41.0 删除） |
 
 ## 3. 待评估（有宿主服务，但改造代价大于收益）
 

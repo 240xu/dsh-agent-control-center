@@ -1,6 +1,6 @@
 # 订阅额度与账户余额（16 家提供方）
 
-> 页面：**Usage** 页里的「订阅额度窗口」块；方法：`quota.list` / `quota.summary` / `quota.catalog`；模块 id：`quota`。
+> 页面：设置左侧一级入口「**使用统计**」里的「订阅额度」卡（设置项在「**设置与关于 → 订阅额度**」）。方法：`quota.list` / `quota.catalog` 与 `quota.opendesign.status`/`start`/`poll`/`signOut`（`quota.summary` 已于 0.41.0 删除，前端从未调用）；模块 id：`quota`。
 
 本地台账回答「我用掉了多少」，这块回答「套餐还允许多少 / 账户还剩多少钱」。两者来源不同，页面分开显示。
 
@@ -61,7 +61,7 @@
 | 本机 `gh` 登录 | 识别为 GitHub Copilot，Chat 0%（200 次额度） |
 | 本机 OpenDesign daemon | 识别为 OpenDesign，`go` 计划、$1、5h 25%、weekly 68% |
 
-关掉：`quotaAutoDetect: false`，此时插件不发任何检测请求，只按 `quotaProviders` 显式配置工作（与 0.10 行为一致）。检测结果与额度本身共用 300 秒缓存，`force` 会一起刷新。
+关掉：`quotaAutoDetect: false`，此时插件不发任何检测请求，只按 `quotaProviders` 显式配置工作（与 0.10 行为一致）。检测结果与额度本身共用缓存（秒数 `quotaCacheSeconds` 默认 300，可在「设置与关于 → 订阅额度 → 高级」热改），`force` 会一起刷新。在界面修改/首次设置/重置 `quotaProxy` 或 `quotaProviders` 会立即清空探测缓存、结果缓存与负缓存（0.41.0 起旧 in-flight 探活也不会回写覆盖新缓存）。
 
 ## 配置
 
@@ -148,3 +148,5 @@
 | 本地日志类（Amp、Codebuff、Crush、Droid、Goose、Kilo、Kiro、Mux、OpenClaw、Pi、Qwen CLI、Roo、Zed、Kimi CLI） | 数据来自各家本地 JSONL/SQLite，不是额度接口；属于「本地用量扫描」，与本期「额度查询」是两条路。 |
 
 如果你手上有其中任一的真实响应样例，加一个 flavor 只需要在 `lib/core/quota.js` 加一条「URL + 凭据 + 解析函数」，其余（缓存、负缓存、鉴权、UI、i18n）都不用动。
+
+> **界面编辑位置（0.41.0）**：`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy` 与 `quotaProviders` 均属于 16 项 `EDITABLE_CONFIG_FIELDS`，可在「设置与关于 → 订阅额度」（部分在「高级」折叠内）修改并热生效（存 `state.settings.configOverrides`）。`quotaProviders` 的 `apiKey` 在界面显示为 `[redacted]`，原样提交会保留已存密钥，推荐改用 `apiKeyEnv` 环境变量名。

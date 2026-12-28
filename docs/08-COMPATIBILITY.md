@@ -24,7 +24,7 @@
 | `compareVersions(a, b)` | 返回 `-1 \| 0 \| 1`；任一不可解析返回 `null`（**不可比**，调用方必须按未知处理） |
 | `MIN_SUPPORTED` / `DECLARED_MIN` / `MAX_TESTED` / `DECLARED_MAX` / `TESTED` | 版本窗口常量（见 §3） |
 | `CAPABILITY_NAMES` | 21 个能力名，与 `lib/core/caps.js` 的 `REQUIRED` 表一一对应（有漂移守卫测试） |
-| `MODULE_REQUIREMENTS` | 9 个模块 → `{required, blocking, hostServices, minVersion, note}` |
+| `MODULE_REQUIREMENTS` | 6 个模块（`agents`/`tools`/`usage`/`diagnostics`/`templates`/`overview`；0.41.0 移除 `sessions`、`meta`）→ `{required, blocking, hostServices, minVersion, note}` |
 | `normalizeCapabilities(input)` | 把 `caps.snapshot()` / caps 实例 / 数组 / `Map` / 布尔 / `{present}` / `{available}` 归一为 `{present, methods}` |
 | `hasHostService(ctx, name)` / `probeHostServices(ctx, requirements)` | 探测 `caps` 表之外的宿主服务（今天只有 `sandboxPolicy`） |
 | `evaluate({version, versionSource, capabilities, hostServices, requirements})` | 产出一个 `Verdict`（纯函数，每次重算） |
@@ -101,14 +101,14 @@
 
 1. 版本可解析且 `< MIN_SUPPORTED` → `unsupported`，`readOnly = true`，`version-below-minimum`。
 2. 能力全缺（21 个 `present` 全假）→ `unsupported`，`readOnly = true`，`capabilities-empty`。
-3. 9 个模块全部 `blocked` → `unsupported`（`modules-blocked`）。
+3. `MODULE_REQUIREMENTS` 中全部 6 个模块都 `blocked` → `unsupported`（`modules-blocked`）。
 4. 其余情况：
    - 版本不可解析 → `degraded` + **`readOnly = true`**（`version-unknown`，只读优先）；
    - 版本 `< DECLARED_MAX` 且 `> MAX_TESTED` → `degraded`，**`readOnly = false`**（`version-above-tested`：同代新补丁，写入前先跑诊断）；
    - 版本 `>= DECLARED_MAX` → `degraded` + **`readOnly = true`**（`version-above-declared`：跨代 API 未见过）；
    - 版本在窗口内但不在 `TESTED` → `degraded`（`version-untested`，`severity: 'info'`）；
    - 有模块 `blocked`/`degraded` → `degraded`（`modules-blocked` / `modules-degraded`）。
-5. 只有“版本命中 `TESTED` 且 9 个模块全 `full` 且无任何 reason”才是 `full`。
+5. 只有“版本命中 `TESTED` 且 `MODULE_REQUIREMENTS` 中 6 个模块全 `full` 且无任何 reason”才是 `full`。
 
 | reason code | severity | 触发条件 | 行为含义 |
 |---|---|---|---|
@@ -126,7 +126,7 @@
 
 ---
 
-## 6. 能力依赖矩阵（9 模块 × 21 能力）
+## 6. 能力依赖矩阵（`MODULE_REQUIREMENTS` 6 模块 × 21 能力）
 
 `required` = 完整功能所需能力；`blocking` = 缺失即模块 `blocked` 的子集；其余 required 缺失只 `degraded`。`hostServices` 是 `caps.js` 不覆盖的宿主服务（缺省时同样只降级）。
 
@@ -134,9 +134,7 @@
 |---|---|---|---|---|
 | `agents` | `fs`*、`sessionQuery` | `sandboxPolicy` | 0.2.0 | 缺 `sessionQuery` 失去按会话派生文件；缺 `sandboxPolicy` 只读预览、不能写 AGENTS.md |
 | `tools` | `tools`*、`sessionQuery` | — | 0.2.0 | 缺 `tools` 无清单；缺 `sessionQuery` 失去用量佐证 |
-| `sessions` | `sessionQuery`*、`workspaceRegistry` | — | 0.2.0 | 缺 `workspaceRegistry` 归档/取消归档不可用，列表仍可读 |
 | `usage` | `sessionQuery`*、`sessionPersistence` | — | 0.2.0 | 缺 `sessionPersistence` 只有本次运行实时数据，无历史回放/重算 |
-| `meta` | `agents`*、`agentPresets` | — | 0.2.0 | 缺 `agentPresets` 只剩活跃 agent 信息 |
 | `diagnostics` | `fs`、`settings` | — | 0.2.0 | 自证模块：任何缺失只减少检查项，永不 blocked |
 | `templates` | `fs` | `sandboxPolicy` | 0.2.0 | 缺 `fs` 不能读写模板文件；缺 `sandboxPolicy` 只能预览 |
 | `overview` | — | — | 0.2.0 | 纯聚合，依赖各模块状态 |
@@ -144,7 +142,7 @@
 21 个能力名（`CAPABILITY_NAMES`，与 `caps.js` 的 `REQUIRED` 一致）：`fs`、`sessionQuery`、`sessionPersistence`、`sessionProjections`、`workspaceRegistry`、`workspaceController`、`workspaceFiles`、`tools`、`settings`、`credentials`、`configEditor`、`agentPresets`、`agents`、`tokenMeter`、`workingDirectory`、`pluginManager`、`storage`、`webServer`、`connection`、`commands`、`systemPrompt`。
 `caps.js` 的 `present` 判定是“至少命中一个方法”，因此**方法级退化**（例如 `traceSession` 被删）不会改变 `present`，只会出现在 `detail` 文本和运行期 `{unavailable:true}` 返回里；兼容层刻意不再复制方法表，避免第二份真相。
 
-所有 9 条的 `minVersion` 目前统一为 `MIN_SUPPORTED`：**没有更早宿主的实测证据**，写一个更高下限就是编造事实。字段保留是为了将来实测确认“某模块依赖某版本新增 API”时上调（`evaluate({requirements})` 支持覆盖，测试已覆盖该分支）。
+所有 6 条的 `minVersion` 目前统一为 `MIN_SUPPORTED`：**没有更早宿主的实测证据**，写一个更高下限就是编造事实。字段保留是为了将来实测确认“某模块依赖某版本新增 API”时上调（`evaluate({requirements})` 支持覆盖，测试已覆盖该分支）。
 
 ---
 
@@ -153,7 +151,7 @@
 ### 7.1 上游改了 API（方法签名/语义变了）
 
 1. 对比类型声明：`/opt/dsh-<new>/node_modules/@deepseek-ai/*/lib/types/*.d.ts` 与旧版本安装逐文件 `diff`。本插件实际使用的宿主 API 面：
-   `fs.resolve/writeText/stat/listDir`、`sessionQuery.listSessions/readSession/listEvents/readSurface/traceSession/searchSessions`、`sessionPersistence.list/stat`、`sessionProjections.snapshot`、`workspaceRegistry.archivedSessionIds/archiveSession/unarchiveSession`、`tools.definitions/schemas/executable`、`settings.describe({redactSecrets})`、`agents.list/get`、`agentPresets.list`、`tokenMeter.measure`、`commands.list`、`sandboxPolicy.resolve`。
+   `fs.resolve/writeText/stat/listDir`、`sessionQuery.listSessions/readSession/listEvents/readSurface/traceSession/searchSessions`、`sessionPersistence.list/stat`、`sessionProjections.snapshot`、`workspaceRegistry.archivedSessionIds`、`tools.definitions/schemas/executable`、`settings.describe({redactSecrets})`、`agents.list/get`、`agentPresets.list`、`tokenMeter.measure`、`commands.list`、`sandboxPolicy.resolve`。
 2. 语义变化（不是签名）看 `docs/01-CONTRACT.md` §9 的 10 条宿主事实逐条复核（例：`TokenUsage` 计数互斥、`settings.describe()` 不传 `redactSecrets` 泄密、`SessionEventRecord` 不含 `data`）。
 3. 跑 `node --test tests/*.test.mjs`，把失败的断言当作“上游行为变了”的第一手证据；再跑插件诊断页 `diagnostics.run` 与 `/health`，确认 `compatibility.level`。
 4. 只改必要处：方法名不变就只加守卫；签名变化改调用点；行为变化同步改 `docs/01-CONTRACT.md` §9 与受影响模块的 `probe()`。
@@ -188,7 +186,7 @@
 
 ## 8. 已知风险与未决项
 
-当前接线状态（`index.js`）：`createCompatibility` 在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`。**只读写闸已经接线**：`dispatch` 在调用 `registry.dispatch(...)` 前检查 `HOST_WRITE_METHODS`（`agents.save`、`agents.restore`、`sessions.archive`、`sessions.unarchive`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`meta.importApply`、`diagnostics.fix`、`remote.apply`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`）；当判定尚未就绪（`status !== 'ready'`）或 `readOnly === true` 时返回 403 `forbidden`，只读方法与预览不受影响。
+当前接线状态（`index.js`）：`createCompatibility` 在 `ctx.inject(['webServer'])` 内创建（探测一次，`compatDetected` 标志），`/health` 通过 `compat` 字段返回 `{status, level, version, versionSource, versionKnown, tested, readOnly, limits, reasons}`。**只读写闸已经接线**：`dispatch` 在调用 `registry.dispatch(...)` 前检查 `HOST_WRITE_METHODS`（共 **14 项**：`agents.save`、`agents.restore`、`templates.apply`、`templates.create`、`templates.update`、`templates.delete`、`templates.import`、`diagnostics.fix`、`usage.prices.set`、`timezone.set`、`prefs.set`、`quota.opendesign.start`、`quota.opendesign.poll`、`quota.opendesign.signOut`）；当判定尚未就绪（`status !== 'ready'`）或 `readOnly === true` 时返回 403 `forbidden`，只读方法与预览不受影响。
 
 | 风险 | 现状 | 后续动作 |
 |---|---|---|
@@ -200,7 +198,7 @@
 | `0.3.0` 只读策略可能过于保守 | 跨代默认只读 | 实测 0.3.x 后按 §7.4 抬 `MAX_TESTED`/`DECLARED_MAX`，只读自动解除 |
 | 版本来源依赖 `profileContext` 形状 | 宿主改字段名→退回 `argv`；两者皆失→只读 | 新增来源只需在 `detectVersion` 候选中加一项并补测试 |
 | `DSH_INSTALL_DIR` 在本机不存在 | 总览/诊断先读 `DSH_INSTALL_DIR` 并在失败时回退 `detectVersion()`（`profileContext` / 进程入口 / 内置 DSH 清单 / 模块解析），版本兜底已实现，能显示真实版本 | 更高版本可考虑直接读 `core.compatibility` 结论，统一版本来源 |
-| 来源信任与 `allowedOrigins` 混淆 | 插件已不再自建 Host/Origin 围栏；来源信任归宿主 `--trusted-host` / `publicUrl` / BrowserAuth。`config.allowedOrigins` 仍被接受并在诊断「来源」中作为兼容信息展示，但不再参与来源判定 | 旧配置可保留该字段但不会改变放行结果；文档与 UI 已注明，后续可考虑移除字段并在加载时提示迁移 |
+| 旧配置残留已退役字段 | 来源信任归宿主 `--trusted-host` / `publicUrl` / BrowserAuth；0.41.0 将 `allowedOrigins`、`exposeDelete`、`aiAnalysisEnabled`、`remoteProxy` 加入 `REMOVED_FIELDS`（同时新增 `prefs.set` 进 `HOST_WRITE_METHODS`） | 旧 `cordis.patch.yml` 残留这 4 个字段时只告警忽略、不报错；不会显示在诊断「来源」里 |
 
 ---
 
@@ -218,4 +216,4 @@
 1. **只有整族齐全才算 present**。半套（例如只有 `getAll` 没有 `get`）判为缺失并把两族名字都写进 `detail`，避免“看起来能用、实际半坏”。
 2. **`schemas()` 缺失是降级而非阻断**。它只用于“模型面投影核对”这一诊断项；`tools.schemaProjection` 会标 `available:false` 并给出原因，工具清单照常工作。
 3. **`executable()` → `get()` 的语义差**。`executable(name, scope)` 表示“带 `when` 条件的工具不算可执行”；`get(name, scope)` 只表示“该作用域能看到”。因此 `isExecutable()` 优先用 `executable()`，没有时才退回 `get()`，且 `get()` 抛错（同名多定义）时返回 `null`（未知），不猜。
-4. **`admit()` 的放行分支**。`{ peer }` 表示通过；`{ rejection: 401 | 403 }` 转成对应状态码；其它异常值按 `403`。`admit()` 抛错时退回本插件的兜底判定（Host 头白名单 + 回环）。
+4. **`admit()` 的放行分支**。`{ peer }` 表示通过；`{ rejection: 401 | 403 }` 转成对应状态码；其它异常值按 `403`。``admit()` 抛错时记日志并按宿主已放行处理（不自建 Host/Origin 围栏）。

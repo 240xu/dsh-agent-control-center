@@ -1,5 +1,7 @@
 # Tools 页首屏：从 5.5 s 降到 90 ms
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 ## 问题
 
 Tools 页首屏要等 `tools.list` 完成，而该调用把两件成本完全不同的事绑在一起：

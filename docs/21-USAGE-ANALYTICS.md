@@ -1,7 +1,7 @@
 # 21 · 用量面板：供应商 / 模型维度与成本
 
 > 状态：**已实现（v0.21.0）**；本文记录数据来源、外部接口调研与取舍。
-> 页面：Settings → Agent Control Center → Usage → 「Usage by provider and model」。
+> 页面：Settings → Usage（一级入口）→ 「趋势与模型」折叠（模型 / Provider 表与用量日历）。价格与峰谷设置位于 Settings → Agent Control Center → Settings & About → Pricing & peak。
 
 ## 1. 问题
 
@@ -65,7 +65,7 @@
 
 ### 3.3 配置 `usagePrices`
 
-0.39.1 起价格解析优先级为：**`config.usagePrices` > 插件内价格覆盖（高级区编辑，存 `state.json`）> 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率**（同一供应商+模型只允许一条覆盖；模型名匹配会去掉供应商前缀并忽略大小写；单条覆盖精确命中失败时也按规范化模型名参与回退查找，优先于内置族价），`DEEPSEEK_PRICE_AS_OF=2026-12-02`，Flash/Pro 按模型族匹配；仅 DeepSeek）。未定价条目成本为 `null`，不猜价格。配置写法：
+0.39.1 起价格解析优先级为：**`config.usagePrices` > 插件内价格覆盖（在「设置与关于 → 价格与峰谷 → 管理价格覆盖…」弹窗维护，存 `state.json` 的 `pricing.overrides`）> 本地 LiteLLM 表 > 内置 DeepSeek 日期化费率**（同一供应商+模型只允许一条覆盖；模型名匹配会去掉供应商前缀并忽略大小写；单条覆盖精确命中失败时也按规范化模型名参与回退查找，优先于内置族价），`DEEPSEEK_PRICE_AS_OF=2026-12-02`，Flash/Pro 按模型族匹配；仅 DeepSeek）。未定价条目成本为 `null`，不猜价格。配置写法：
 
 ```yaml
 - id: agent-control-center
@@ -143,7 +143,7 @@
 | --- | --- | --- |
 | 问题 | 「这个套餐/账户还剩多少」 | 「过去 N 天，每个供应商、每个模型用了多少」 |
 | 来源 | 供应商接口（key 可查，很多是客户端私有端点） | **本地会话事件**（`assistant/message.usage`） |
-| 插件方法 | `quota.list` / `quota.summary` | `usage.byProvider` / `usage.byModel` / `usage.overview` |
+| 插件方法 | `quota.list` | `usage.byProvider` / `usage.byModel` / `usage.overview` |
 | 覆盖 | 16 种 flavour：Claude 订阅、Codex、Z.ai coding plan、Command Code、opencode-go、MiniMax coding plan、Gemini Code Assist、GitHub Copilot、OpenRouter、DeepSeek、Moonshot、xAI、小米 MiMo、OpenDesign/Vela、Sub2API、New-API | 所有 provider（含中转、免费池） |
 
 **上一版文档写过「xAI / Cohere / Groq / Gemini 按 key / Z.ai / MiniMax / command-code /
@@ -230,3 +230,5 @@ Copilot、Gemini Code Assist 等）；但**按模型的用量/账单报表**多�
   折叠耗时不足 1 秒——旧默认 24 MiB 定低了，现在 128 MiB 下 skipped=1 → 0，
   当日调用数 274 → 521。
 - `usage.recompute` 是显式全量重建，不受该上限约束（它由用户主动触发，慢一点可接受）。
+
+> **0.41.0 设置位置变更**：日志上限（`usageMaxLogBytes`，UI 按 MiB 输入）、`usageRetentionDays`、`usageOffPeakRatio`、`usagePeakWindows`、`usagePeakHolidays`、`usageOutlierFactor`、`usageBuiltinPrices` 已移入「设置与关于」（`usage` / `pricing` 分类），通过 `prefs.set` 写入 `configOverrides`。`usage.limits.get` / `usage.limits.set` 后端 RPC 仍保留为兼容方法，但直接读写同一个 `configOverrides.usageMaxLogBytes`（与 `prefs` 同一存储，返回 `source: 'state'|'config'|'default'`），前端 `LimitsEditor` 已删除。使用统计页的「高级」改名为「数据维护」，只保留台账自检（`usage.diagnose`）、统计口径说明与确认后的台账重算（`usage.recompute`）。`usagePriceTablePath` 仍可在 `cordis.patch.yml` 中配置（本地表限 20 MiB 读取），但不再允许界面热覆盖。

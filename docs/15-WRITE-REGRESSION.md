@@ -1,5 +1,7 @@
 # 写路径回归（保存 / 备份 / 乐观并发 / 恢复）
 
+> 历史存档说明：本文记录旧版本功能设计或验收证据。0.41.0 起插件精简了模块与设置中心（退役独立 instruction/meta/workspace/remote/sessions 模块及 AI 追问、忽略检查项），现行功能与 API 请以 [README.zh.md](../README.zh.md)、[07-GUIDE.md](07-GUIDE.md) 与 [19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+
 > 脚本：`scripts/write-regression.py`（真实 HTTP + 真实文件，需要运行中的实例与一个会话工作目录）。
 > 只读的交互回归见 `scripts/interaction-regression.py` 与 `docs/14-INTERACTION-REGRESSION-0.5.0.md`。
 
