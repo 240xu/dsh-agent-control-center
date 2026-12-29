@@ -1,13 +1,13 @@
-# 功能全景（v0.41.1）
+# 功能全景（v0.41.2）
 
 > 当前状态：**11 个后端模块、56 个 RPC 方法**；客户端 **4 个活动页面**（`src/client/pages/` 下 `about` / `agents` / `diagnostics` / `usage`）+ **1 个共享页面组件** `src/client/components/tools-panel.js`（工具清单）。
 > 控制台 3 个一级入口（**设置与关于**、AGENTS.md、诊断）+ 设置左侧一级入口 **使用统计**（纯看板）+ 侧栏底部今日用量 chip。
-> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,213 个键**（zh/en 完全对齐）；`client.js` 约 **675 KB**。
+> i18n：**7 个片段**（`about` / `agents` / `common` / `diagnostics` / `templates` / `tools` / `usage`），共 **1,219 个键**（zh/en 完全对齐）；`client.js` 约 **680 KB**。
 > 复核方式：`node scripts/build-client.mjs && node scripts/verify.mjs` + `node --test tests/*.test.mjs` + `/__agent-control-center/health`。
 
 ---
 
-## 一、界面（0.41.1）
+## 一、界面（0.41.2）
 
 ### 设置 → Agent 控制台（`agent-control-center`，order 200）
 
@@ -94,7 +94,7 @@
 
 `enabled`、`storageDir`、`maxBackups`、`usageRetentionDays`、`usageReplaySessions`、`usageRecordsSessions`、`usageReplayDays`、`usageMaxLogBytes`、`quotaProviders`、`quotaAutoDetect`、`quotaDetectLocalLogins`、`quotaCacheSeconds`、`quotaProxy`、`cacheTtlMs`、`usagePrices`、`usagePriceTablePath`、`usageBuiltinPrices`、`usageOutlierFactor`、`usagePeakWindows`、`usagePeakHolidays`、`usageOffPeakRatio`、`timeContextTimeZone`。
 
-- 写错未知字段名/类型/范围 → 加载时抛错（fail loud），**除了 `REMOVED_FIELDS` 中的 15 个历史退役键**：`autoContinue`、`autoContinueMode`、`autoContinueMaxAttempts`、`autoContinueCooldownMs`、`autoContinueStaleMs`、`autoContinueTurnTimeoutMs`、`autoContinueMaxPerPass`、`autoContinueFirstPassDelayMs`、`autoContinueCopyRetry`、`autoContinueTextFallback`、`autoContinuePrompt`、以及 0.41.1 新增的 **`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy`** —— 这 4 个新退役键在旧 YAML 中出现时只打印警告并忽略，**不会报错**。
+- 写错未知字段名/类型/范围 → 加载时抛错（fail loud），**除了 `REMOVED_FIELDS` 中的 15 个历史退役键**：`autoContinue`、`autoContinueMode`、`autoContinueMaxAttempts`、`autoContinueCooldownMs`、`autoContinueStaleMs`、`autoContinueTurnTimeoutMs`、`autoContinueMaxPerPass`、`autoContinueFirstPassDelayMs`、`autoContinueCopyRetry`、`autoContinueTextFallback`、`autoContinuePrompt`、以及 0.41.2 新增的 **`exposeDelete`、`aiAnalysisEnabled`、`allowedOrigins`、`remoteProxy`** —— 这 4 个新退役键在旧 YAML 中出现时只打印警告并忽略，**不会报错**。
 
 ### 4.2 界面可热覆盖字段（`EDITABLE_CONFIG_FIELDS`，16 项）
 
@@ -129,7 +129,7 @@
 
 ---
 
-## 六、性能、缓存与安全强化要点（0.41.1）
+## 六、性能、缓存与安全强化要点（0.41.2）
 
 1. **动态缓存 TTL 即时生效**：`lib/core/cache.js` 的 `entryOf` / `pruneExpired` 按当前生效 `currentTtl()` 判断过期（`ttl<=0` 或存活时间超 TTL 即淘汰），改小或设为 0 立即作用于旧条目。
 2. **`core.config` 非 Proxy 原地更新**：支持 `structuredClone`，`applyConfigOverrides` 内容未变不触发 listener。
@@ -144,7 +144,7 @@
 
 ## 七、测试与门禁
 
-- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,213 键，产物 675,000 字节（远低于 1.5 MiB 上限）。
+- `node scripts/build-client.mjs`：按 `kernel.js → i18n/*.js → components/*.js → pages/*.js → app.js` 拼接。当前 `components=[tools-panel]`、`pages=[about, agents, diagnostics, usage]`，i18n 7 片段共 1,219 键，产物 675,000 字节（远低于 1.5 MiB 上限）。
 - `node scripts/verify.mjs`：11 个模块在 `MODULES` 表中逐一登记 Host 文件、客户端页面/组件、i18n 文件与测试文件；`tools` 指向 `src/client/components/tools-panel.js` + `src/client/i18n/tools.js`；`temperature`/`timezone`/`prefs`/`overview` 指向 `pages/about.js` + `i18n/about.js`；`quota` 指向 `pages/usage.js` + `i18n/usage.js`；`templates` 指向 `pages/agents.js` + `i18n/templates.js`；`health` 指向 `pages/diagnostics.js` + `i18n/diagnostics.js`。校验范围覆盖 `components/` 目录的字面 `t('key')` 扫描、zh/en parity、禁用模式与视觉规范（字重 ≤ 500 等）。
 - `TMPDIR=/home/dsh/.tmp-acc-tests node --test tests/*.test.mjs`：行为测试（含 `client.test.mjs` 中 About 多字段+暂存重置单次保存、范围错误不发请求、切分类确认 Modal 等集成用例）。
-- `scripts/interaction-regression.py`：已按 0.41.1 新 UI（About 7 分类、工具栏生效预览、诊断无 AI 追问、使用统计数据维护与 3 列模型表）同步更新（真机回归由发布流程执行）。
+- `scripts/interaction-regression.py`：已按 0.41.2 新 UI（About 7 分类、工具栏生效预览、诊断无 AI 追问、使用统计数据维护与 3 列模型表）同步更新（真机回归由发布流程执行）。

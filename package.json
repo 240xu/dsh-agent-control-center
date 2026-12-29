@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-control-center",
-  "version": "0.41.1",
+  "version": "0.41.2",
   "description": "DSH Agent Control Center: a focused three-entry console (Settings & About, AGENTS.md, Diagnostics) plus Usage analytics with quotas, calendar heatmap, model breakdowns and in-place price overrides — AGENTS.md editing with backups and templates, hot preferences, tool inventory, and health diagnostics.",
   "license": "MIT",
   "type": "module",

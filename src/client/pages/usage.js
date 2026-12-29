@@ -499,6 +499,7 @@
       : t('usage.quotaAmounts', { used: num(window.used), limit: num(window.limit), remaining: num(window.remaining) })
     const tone = used !== null && used >= 90 ? TOKENS.barAlt[2] : used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.bar
     const percentColor = used !== null && used >= 90 ? TOKENS.dangerText : used !== null && used >= 70 ? TOKENS.warnText : TOKENS.weak
+    const tip = t('usage.quotaUsedTitle', { used: percentText, remaining: used !== null ? `${Math.round((100 - used) * 10) / 10}%` : '—' })
     return h(
       'div',
       { className: 'acc-quota-window', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
@@ -510,11 +511,11 @@
           { style: { fontSize: 12, color: TOKENS.text } },
           window.windowSeconds ? `${windowLabel(window, t)} · ${span(window.windowSeconds, t)}` : windowLabel(window, t),
         ),
-        h('span', { style: { fontSize: 12, color: percentColor } }, percentText),
+        h('span', { style: { fontSize: 12, color: percentColor }, title: tip }, t('usage.quotaUsedPct', { pct: percentText })),
       ),
       h(
         'div',
-        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' } },
+        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' }, role: 'progressbar', 'aria-label': windowLabel(window, t), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': used === null ? 0 : Math.round(used) },
         h('div', {
           style: {
             width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`,
@@ -788,6 +789,7 @@
     const percentText = used === null ? '—' : `${used}%`
     const tone = used !== null && used >= 90 ? TOKENS.barAlt[2] : used !== null && used >= 70 ? TOKENS.barAlt[1] : TOKENS.bar
     const percentColor = used !== null && used >= 90 ? TOKENS.dangerText : used !== null && used >= 70 ? TOKENS.warnText : TOKENS.text
+    const tip = t('usage.quotaUsedTitle', { used: percentText, remaining: used !== null ? `${Math.round((100 - used) * 10) / 10}%` : '—' })
     return h(
       'div',
       {
@@ -798,11 +800,11 @@
         'div',
         { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', fontSize: '11px' } },
         h('span', { className: 'acc-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, windowLabel(window, t)),
-        h('span', { style: { color: percentColor, fontVariantNumeric: 'tabular-nums', flexShrink: 0 } }, percentText),
+        h('span', { style: { color: percentColor, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }, title: tip }, t('usage.quotaUsedPct', { pct: percentText })),
       ),
       h(
         'div',
-        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' } },
+        { style: { height: '4px', borderRadius: '2px', background: TOKENS.border, overflow: 'hidden' }, role: 'progressbar', 'aria-label': windowLabel(window, t), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': used === null ? 0 : Math.round(used) },
         h('div', { style: { width: `${Math.min(100, Math.max(0, used === null ? 0 : used))}%`, height: '100%', borderRadius: '2px', background: `color-mix(in srgb, ${tone} 82%, transparent)` } }),
       ),
     )
@@ -928,7 +930,7 @@
             },
           })
         : prefsState.status === 'error'
-          ? h(C.ErrorBox, { error: prefsState.error, label: t('usage.qset.loadFailed') })
+          ? h(C.ErrorBox, { error: prefsState.error, label: t('usage.qset.loadFailed'), onRetry: prefsState.reload })
           : h(C.Loading, { label: t('usage.qset.loading') }),
       h(
         'div',
@@ -955,6 +957,7 @@
     const { data, t, onRefresh, refreshing, error } = props
     const [detailsOpen, setDetailsOpen] = useState(false)
     const [settingsOpen, setSettingsOpen] = useState(false)
+    const [settingsVisited, setSettingsVisited] = useState(false)
     const providers = Array.isArray(data.providers) ? data.providers : []
     const openDesignRelevant = openDesignRelevantOf(data)
     const actions = h(
@@ -1029,12 +1032,24 @@
           onToggle: () => setDetailsOpen((value) => !value),
           children: h(QuotaDetails, { data, t, onRefresh, openDesignRelevant, refreshing }),
         }),
-        h(C.Disclosure, {
-          open: settingsOpen,
-          label: t('usage.qset.disclosureLabel'),
-          onToggle: () => setSettingsOpen((value) => !value),
-          children: settingsOpen ? h(QuotaSettingsPanel, { t, onQuotaSaved: () => onRefresh({ force: true }) }) : null,
-        }),
+        h(
+          'div',
+          { className: 'acc-disclosure' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'acc-disclosure-head',
+              'aria-expanded': settingsOpen,
+              onClick: () => { setSettingsVisited(true); setSettingsOpen((value) => !value) },
+            },
+            h('span', { className: 'acc-disclosure-caret', 'aria-hidden': 'true' }, settingsOpen ? '▾' : '▸'),
+            h('strong', null, t('usage.qset.disclosureLabel')),
+          ),
+          settingsVisited
+            ? h('div', { style: { display: settingsOpen ? 'block' : 'none' } }, h(QuotaSettingsPanel, { t, onQuotaSaved: () => onRefresh() }))
+            : null,
+        ),
       ),
     )
   }
@@ -1479,6 +1494,7 @@
     const [query, setQuery] = useState('')
     const [sortBy, setSortBy] = useState('cost')
     const [onlyUnpriced, setOnlyUnpriced] = useState(false)
+    const [showAllModels, setShowAllModels] = useState(false)
     const state = ACC.useAsync((context) => ACC.api('usage.byModel', { days: TREND_DAYS }, context), [nonce])
     if (state.status === 'loading' && !state.data) return h(C.Loading, { label: t('usage.modelsLoading'), list: true })
     if (state.status === 'error' && !state.data) {
@@ -1494,11 +1510,13 @@
     const rows = Array.isArray(data.models) ? data.models : []
     if (rows.length === 0) return h(C.Empty, { title: t('usage.modelsEmpty'), hint: t('usage.modelsEmptyHint'), icon: 'inbox' })
     const singleCurrency = Array.isArray(data.currencies) && data.currencies.length === 1 ? String(data.currencies[0]) : null
-    const isUnpriced = (row) => row === null || typeof row !== 'object' || row.cost === null || row.cost === undefined
-    const unpricedCount = rows.filter(isUnpriced).length
+    const stateOf = (row) => (row && typeof row.pricingState === 'string' ? row.pricingState : (row?.cost === null || row?.cost === undefined ? 'unpriced' : 'priced'))
+    const needsPrice = (row) => stateOf(row) !== 'priced'
+    const unpricedCount = rows.filter(needsPrice).length
+    const effectiveOnlyUnpriced = onlyUnpriced && unpricedCount > 0
     const needle = query.trim().toLowerCase()
     const filtered = rows.filter((row) => {
-      if (onlyUnpriced && !isUnpriced(row)) return false
+      if (effectiveOnlyUnpriced && !needsPrice(row)) return false
       if (needle.length === 0) return true
       const model = String(row?.model ?? '').toLowerCase()
       const providers = Array.isArray(row?.providers) ? row.providers.map((e) => String(e?.provider ?? '').toLowerCase()).join(' ') : ''
@@ -1544,22 +1562,27 @@
         sortBtn('tokens', 'Tokens'),
         sortBtn('calls', t('usage.modelSortCalls')),
       ),
-      unpricedCount > 0
+      unpricedCount > 0 || onlyUnpriced
         ? h(
-            C.Btn,
+            'button',
             {
-              tone: onlyUnpriced ? 'primary' : 'ghost',
+              type: 'button',
+              className: `acc-btn ${effectiveOnlyUnpriced ? 'acc-btn-primary' : 'acc-btn-ghost'}`,
+              'aria-pressed': effectiveOnlyUnpriced,
+              disabled: unpricedCount === 0 && !onlyUnpriced,
               onClick: () => setOnlyUnpriced(!onlyUnpriced),
-              ariaLabel: t('usage.modelOnlyUnpriced', { count: num(unpricedCount) }),
+              'aria-label': t('usage.modelOnlyUnpriced', { count: num(unpricedCount) }),
             },
             t('usage.modelOnlyUnpriced', { count: num(unpricedCount) }),
           )
         : null,
-      needle.length > 0 || onlyUnpriced
+      needle.length > 0 || effectiveOnlyUnpriced
         ? h('span', { className: 'acc-muted', style: { fontSize: 11 } }, t('usage.modelFilteredCount', { shown: num(sorted.length), total: num(rows.length) }))
         : null,
     )
 
+    const collapsedView = !showAllModels && needle.length === 0 && !effectiveOnlyUnpriced
+    const visibleRows = collapsedView ? sorted.slice(0, 10) : sorted
     const table = sorted.length === 0
       ? h(C.Empty, { title: t('usage.modelFilterEmpty'), icon: 'inbox' })
       : h(
@@ -1606,31 +1629,57 @@
                 key: 'cost',
                 label: t('usage.byModelColumnCost'),
                 align: 'right',
-                render: (row) => h(
-                  'div',
-                  { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' } },
-                  costWithInsights(row, row.currency || singleCurrency, t),
-                  isUnpriced(row) && typeof onOpenPricing === 'function'
-                    ? h(
-                        C.Btn,
-                        {
-                          tone: 'ghost',
-                          onClick: () => {
-                            const prov = Array.isArray(row.providers) && row.providers.length > 0 ? String(row.providers[0].provider || '') : ''
-                            onOpenPricing(String(row.model || ''), prov)
-                          },
-                        },
-                        t('usage.pricingAddPrice'),
-                      )
-                    : null,
-                ),
+                render: (row) => {
+                  const pstate = stateOf(row)
+                  const cbc = row.costByCurrency && typeof row.costByCurrency === 'object' ? Object.entries(row.costByCurrency) : []
+                  let costNode
+                  if (pstate !== 'unpriced' && cbc.length > 1) {
+                    const text = cbc.slice(0, 2).map(([cur, val]) => ACC.fmt.money(Number(val), cur)).join(' + ') + (cbc.length > 2 ? ` +${cbc.length - 2}` : '')
+                    costNode = h('span', { title: t('usage.multiCurrency'), style: { fontVariantNumeric: 'tabular-nums' } }, text)
+                  } else {
+                    costNode = costWithInsights(row, row.currency || singleCurrency, t)
+                  }
+                  const targetProvider = Array.isArray(row.unpricedProviders) && row.unpricedProviders.length > 0
+                    ? String(row.unpricedProviders[0] || '')
+                    : (Array.isArray(row.providers) && row.providers.length > 0 ? String(row.providers[0].provider || '') : '')
+                  return h(
+                    'div',
+                    { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' } },
+                    costNode,
+                    pstate === 'partial' ? h(C.Badge, { tone: 'warn' }, t('usage.partialPriceBadge')) : null,
+                    needsPrice(row) && typeof onOpenPricing === 'function'
+                      ? h(
+                          C.Btn,
+                          { tone: 'ghost', onClick: () => onOpenPricing(String(row.model || ''), targetProvider) },
+                          t('usage.pricingAddPrice'),
+                        )
+                      : null,
+                  )
+                },
               },
             ],
-            rows: sorted,
+            rows: visibleRows,
           },
         )
 
-    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0 } }, toolbar, table)
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0 } },
+      toolbar,
+      table,
+      sorted.length > 10 && needle.length === 0 && !effectiveOnlyUnpriced
+        ? h(
+            'div',
+            { className: 'acc-row' },
+            h('button', {
+              type: 'button',
+              className: 'acc-btn acc-btn-ghost',
+              'aria-pressed': showAllModels,
+              onClick: () => setShowAllModels(!showAllModels),
+            }, showAllModels ? t('usage.modelsCollapseList') : t('usage.modelsExpandAll', { count: num(sorted.length) })),
+          )
+        : null,
+    )
   }
 
   /**
@@ -1801,7 +1850,7 @@
     const state = ACC.useAsync((context) => ACC.api('usage.records', { days: TREND_DAYS, limit }, context), [limit, nonce])
     const unknownMethod = state.status === 'error' && (state.error?.code === 'not_found' || /未知方法|unknown method/i.test(String(state.error?.message ?? '')))
     if (unknownMethod) return null
-    if (state.status === 'loading') return h(C.Loading, { label: t('usage.recordsLoading'), list: true })
+    if (state.status === 'loading' && !state.data) return h(C.Loading, { label: t('usage.recordsLoading'), list: true })
     if (state.status === 'error') return h(C.ErrorBox, { error: state.error, label: t('usage.recordsFailed'), onRetry: state.reload })
     const data = state.status === 'ready' && state.data !== null && typeof state.data === 'object' ? state.data : null
     if (data === null || data.available !== true) {
@@ -1864,9 +1913,9 @@
       h(
         'div',
         { className: 'acc-row', style: { justifyContent: 'space-between', gap: '8px' } },
-        data.truncated === true
-          ? h('span', { style: { fontSize: 11, color: TOKENS.faint } }, t('usage.recordsTruncated', { shown: String(rows.length), total: String(data.total ?? rows.length) }))
-          : h('span'),
+        h('span', { style: { fontSize: 11, color: TOKENS.faint } }, data.truncated === true
+          ? t('usage.recordsTruncated', { shown: String(rows.length), total: String(data.total ?? rows.length) })
+          : t('usage.recordsScopeSummary', { shown: num(rows.length), scanned: num(Number(data.sessionsScanned ?? 0)) })),
         h(
           'div',
           { className: 'acc-tabs', role: 'group', 'aria-label': t('usage.recordsLimitLabel') },
@@ -2429,6 +2478,7 @@
         resetForm()
         setNonce((value) => value + 1)
         if (typeof onChanged === 'function') onChanged()
+        if (props.closeOnSave === true && typeof props.onClose === 'function') { props.onClose(); return }
       } catch (error) {
         setFormError(error)
       } finally {
@@ -2735,6 +2785,7 @@
           { className: 'acc-row', style: { gap: '8px', flexWrap: 'wrap' } },
           h(C.Btn, { tone: 'primary', disabled: saving, onClick: submit }, saving ? t('common.loading') : t('usage.pricingFormSave')),
           h(C.Btn, { tone: 'ghost', disabled: saving, onClick: resetForm }, t('usage.pricingFormCancel')),
+          notice === 'saved' ? h('span', { style: { fontSize: '12px', color: TOKENS.weak } }, t('usage.pricingSaved')) : null,
         ),
       ),
       h(
@@ -2872,7 +2923,7 @@
       const dateChanged = lastDateRef.current !== queryRef.current.date
       lastDateRef.current = queryRef.current.date
       setState((previous) => {
-        if (dateChanged || previous.data === undefined || previous.data === null) return { status: 'loading' }
+        if (previous.data === undefined || previous.data === null) return { status: 'loading' }
         return { ...previous, status: 'loading', refreshing: true, error: undefined }
       })
       const current = queryRef.current
@@ -3063,18 +3114,18 @@
 
     // No record on the selected day has no bucket sizes either: printing 0 made
     // the detail line contradict the em dashes above it.
-    const cellValue = (value) => (hasDayData && pending !== true ? num(Number(value ?? 0)) : '—')
+    const cellValue = (value) => (hasDayData ? num(Number(value ?? 0)) : '—')
     const rawCost = typeof day.cost === 'number' && Number.isFinite(day.cost) ? day.cost : null
     const pricedKnown = typeof day.priced === 'boolean' ? day.priced : rawCost !== null
     const dayCurrency = typeof day.currency === 'string' && day.currency.length > 0
       ? day.currency
       : Array.isArray(day.currencies) && day.currencies.length === 1 ? String(day.currencies[0]) : null
-    const costText = hasDayData && pending !== true && rawCost !== null && pricedKnown && dayCurrency !== null
+    const costText = hasDayData && rawCost !== null && pricedKnown && dayCurrency !== null
       ? ACC.fmt.money(rawCost, dayCurrency)
       : '—'
     const unpricedCount = Number(day.unpricedCount)
     const unpricedKnown = Number.isFinite(unpricedCount) && unpricedCount > 0
-    const unpricedBadge = hasDayData && pending !== true && unpricedKnown
+    const unpricedBadge = hasDayData && unpricedKnown
       ? h(
           C.Badge,
           { tone: 'warn', title: t('usage.unpricedCountNote', { count: num(unpricedCount) }) },
@@ -3113,7 +3164,7 @@
             style: {
               fontSize: 12,
               lineHeight: '18px',
-              color: hasDayData && pending !== true ? TOKENS.text : TOKENS.faint,
+              color: hasDayData ? TOKENS.text : TOKENS.faint,
               fontWeight: 500,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -3226,8 +3277,8 @@
           h(Metric, { label: t('usage.statCalls'), value: cellValue(totals.calls) }),
           h(Metric, {
             label: t('usage.statCacheHit'),
-            value: hasDayData && pending !== true ? hitRate(day.cache, totals) : '—',
-            bar: hasDayData && pending !== true ? hitShare(day.cache, totals) : null,
+            value: hasDayData ? hitRate(day.cache, totals) : '—',
+            bar: hasDayData ? hitShare(day.cache, totals) : null,
             hint: cacheScopeNote(day.cache, t),
           }),
         ),
@@ -3289,6 +3340,8 @@
               t,
               initialModel: pricingModal.model,
               initialProvider: pricingModal.provider,
+              closeOnSave: pricingModal.model.length > 0,
+              onClose: () => setPricingModal(null),
               onChanged: refreshAfterPricing,
             }),
           )

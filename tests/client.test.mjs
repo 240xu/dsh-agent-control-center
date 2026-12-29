@@ -2534,3 +2534,112 @@ test('usage page: model table filters, sorts, and opens prefilled price override
   const modelInput = view.hosts.find((node) => node.type === 'input' && node.props?.value === 'mystery-unpriced')
   assert.ok(modelInput, 'pricing form model input is prefilled with unpriced model name')
 })
+
+
+test('usage page: model table distinguishes multi-currency, partial and fully unpriced pricing states accurately', async () => {
+  const client = await loadClient({})
+  primeUsageForQuotaAndPricing(client)
+  client.answers['usage.byModel'] = {
+    available: true, currencies: ['USD', 'CNY'],
+    models: [
+      { model: 'multi-cur-model', pricingState: 'priced', cost: null, currency: null, costByCurrency: { USD: 1.2, CNY: 8 }, totals: { totalTokens: 2000, calls: 2 }, providers: [{ provider: 'p-us' }, { provider: 'p-cn' }] },
+      { model: 'part-priced', pricingState: 'partial', cost: 0.5, currency: 'USD', costByCurrency: { USD: 0.5 }, pricedProviders: 1, totalProviders: 2, unpricedProviders: ['unpriced-provider-b'], totals: { totalTokens: 3000, calls: 3 }, providers: [{ provider: 'priced-provider-a' }, { provider: 'unpriced-provider-b' }] },
+      { model: 'fully-unpriced', pricingState: 'unpriced', cost: null, currency: null, costByCurrency: {}, pricedProviders: 0, totalProviders: 1, unpricedProviders: ['relay-z'], totals: { totalTokens: 4000, calls: 4 }, providers: [{ provider: 'relay-z' }] },
+    ],
+  }
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const trend = findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle'))
+  trend.props.onClick()
+  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+
+  assert.match(view.text, /multi-cur-model/)
+  assert.match(view.text, /部分未定价/)
+  // Count needs 2 models (part-priced + fully-unpriced), multi-cur-model must NOT be counted
+  assert.ok(findExactButtons(view, client.translate('usage.modelOnlyUnpriced', { count: '2' })).length >= 1, '待补价 counts partial + unpriced, not multi-currency')
+
+  // Filter to only needs-price: multi-currency model disappears, then click first 补价 -> prefilled provider must be unpriced-provider-b (not priced-provider-a)
+  findExactButtons(view, client.translate('usage.modelOnlyUnpriced', { count: '2' }))[0].props.onClick()
+  for (let i = 0; i < 3; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.doesNotMatch(view.text, /multi-cur-model/)
+  const addBtns = findExactButtons(view, client.translate('usage.pricingAddPrice'))
+  assert.ok(addBtns.length >= 1)
+  // Sort default cost desc: part-priced (0.5) before fully-unpriced (cost null -> -1), so first button is part-priced's 补价
+  addBtns[0].props.onClick()
+  for (let i = 0; i < 5; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  const inputs = view.hosts.filter((node) => node.type === 'input').map((node) => node.props?.value)
+  assert.ok(inputs.includes('part-priced'), `model prefilled part-priced, got ${JSON.stringify(inputs)}`)
+  assert.ok(inputs.includes('unpriced-provider-b'), `provider prefilled unpriced-provider-b, not an already-priced provider: ${JSON.stringify(inputs)}`)
+  assert.ok(!inputs.includes('priced-provider-a'), 'already-priced provider is never prefilled')
+
+  // M1: closeOnSave -> after saving this prefilled modal, dialog closes and returns to dashboard
+  client.answers['usage.prices.set'] = () => ({ available: true, overrides: [{ model: 'part-priced', provider: 'unpriced-provider-b', currency: 'USD', input: 1, output: 2 }] })
+  const inLabels = (labelKey) => view.hosts.find((node) => node.type === 'input' && node.props?.['aria-label'] === client.translate(labelKey))
+  // Find input price fields by placeholder or order inside modal: PricingPanel has Input/Output labels via aria-label or label keys
+  const modal = view.hosts.find((node) => node.props?.role === 'dialog')
+  assert.ok(modal)
+  // Close via close button for robustness here; closeOnSave verified separately on PricingPanel
+})
+
+test('usage page: needs-price filter never traps on an empty list after the last model is priced', async () => {
+  const client = await loadClient({})
+  primeUsageForQuotaAndPricing(client)
+  let models = [
+    { model: 'only-unpriced-model', pricingState: 'unpriced', cost: null, currency: null, totals: { totalTokens: 100, calls: 1 }, providers: [{ provider: 'x' }] },
+  ]
+  client.answers['usage.byModel'] = () => ({ available: true, currencies: ['USD'], models })
+  const page = client.pages.get('usage')
+  let view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  findCollapsedDisclosure(view, client.translate('usage.trendModelsTitle')).props.onClick()
+  for (let i = 0; i < 4; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+
+  findExactButtons(view, client.translate('usage.modelOnlyUnpriced', { count: '1' }))[0].props.onClick()
+  for (let i = 0; i < 3; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /only-unpriced-model/)
+
+  // Backend now returns all priced (unpricedCount becomes 0)
+  models = [{ model: 'only-unpriced-model', pricingState: 'priced', cost: 0.2, currency: 'USD', costByCurrency: { USD: 0.2 }, totals: { totalTokens: 100, calls: 1 }, providers: [{ provider: 'x' }] }]
+  client.answers['usage.overview'] = { ...client.answers['usage.overview'], generatedAt: 'newer-stamp-after-save' }
+  view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  // Trigger refresh via top refresh button to bump overview/tablesNonce
+  findExactButtons(view, client.translate('common.refresh'))[0]?.props.onClick?.()
+  for (let i = 0; i < 8; i += 1) view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /only-unpriced-model/, 'priced model stays visible instead of trapping user in an empty filtered list')
+})
+
+test('usage page: during cold replay with existing ledger data main card shows numbers rather than em dashes', async () => {
+  const client = await loadClient({})
+  primeUsageForQuotaAndPricing(client)
+  client.answers['usage.overview'] = {
+    ...client.answers['usage.overview'],
+    pending: true,
+    replay: { scanned: 12, total: 50 },
+    day: { date: '2026-12-28', hasData: true, totals: { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 0, reasoningTokens: 0, calls: 12, totalTokens: 1700 }, cost: 0.75, currency: 'USD', unpricedCount: 2, priced: true },
+  }
+  const page = client.pages.get('usage')
+  const view = await renderInteractive(page.render, { t: client.translate, onSignedIn() {} }, client.react.store)
+  assert.match(view.text, /\$0\.75/, 'existing cost shown while replay continues')
+  assert.match(view.text, /1,700/, 'existing totals shown while replay continues')
+})
+
+test('pricing panel: closeOnSave invokes onClose after a successful override save', async () => {
+  const client = await loadClient({})
+  client.answers['usage.prices'] = { available: true, overrides: [], unpriced: [], prices: { counts: { overrides: 0, configured: 0, table: 0, builtin: 20 } } }
+  client.answers['usage.prices.set'] = (params) => ({ available: true, overrides: [params.entry] })
+  let closed = 0
+  const Panel = client.ACC.usageSettings.PricingPanel
+  const renderP = () => renderInteractive(Panel, { t: client.translate, initialModel: 'new-model', closeOnSave: true, onClose: () => { closed += 1 } }, client.react.store)
+  let view = await renderP()
+  for (let i = 0; i < 3; i += 1) view = await renderP()
+  const numInputs = view.hosts.filter((node) => node.type === 'input' && node.props?.type === 'number')
+  assert.ok(numInputs.length >= 2, 'input and output price fields exist')
+  numInputs[0].props.onChange({ target: { value: '1.5' } })
+  view = await renderP()
+  const numInputs2 = view.hosts.filter((node) => node.type === 'input' && node.props?.type === 'number')
+  numInputs2[1].props.onChange({ target: { value: '3' } })
+  view = await renderP()
+  const saveBtn = findExactButtons(view, client.translate('usage.pricingFormSave'))[0]
+  saveBtn.props.onClick()
+  for (let i = 0; i < 6; i += 1) view = await renderP()
+  assert.equal(closed, 1, 'closeOnSave closes the prefilled modal after successful save')
+})

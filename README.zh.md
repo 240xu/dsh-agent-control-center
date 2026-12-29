@@ -80,8 +80,8 @@ node scripts/compat-matrix.mjs --json /tmp/compat.json
 dsh plugin --profile web add dsh-agent-control-center@0.41.0
 
 # 或从打包文件
-npm pack                       # → dsh-agent-control-center-0.41.1.tgz
-dsh plugin --profile web add ./dsh-agent-control-center-0.41.1.tgz
+npm pack                       # → dsh-agent-control-center-0.41.2.tgz
+dsh plugin --profile web add ./dsh-agent-control-center-0.41.2.tgz
 
 # 或从本地源码（绝对路径）
 dsh plugin --profile web add /home/me/dsh-agent-control-center
@@ -93,7 +93,7 @@ dsh plugin --profile web add /home/me/dsh-agent-control-center
 
 ```bash
 curl -s http://127.0.0.1:3080/__agent-control-center/health
-# → {"ok":true,"value":{"version":"0.41.1","modules":[ … 11 项 … ], …}}
+# → {"ok":true,"value":{"version":"0.41.2","modules":[ … 11 项 … ], …}}
 ```
 
 ### 升级

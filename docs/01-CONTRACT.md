@@ -1,6 +1,6 @@
 # DSH Agent Control Center · 内部实现契约 v1
 
-> **现行说明（0.41.1）**：本文记录当前生效的实现契约（模块清单、HTTP 路由与来源信任、只读闸、客户端页面归属与存储布局）。0.41.1 起插件收敛为 **11 个后端模块、56 个 RPC、16 项只读写闸方法**；已退役的 `sessions`、`meta`、`instruction`、`workspace`、`remote` 五个模块、`/pack` 下载路由及旧配置字段不在现行契约内（历史依据见早期验收存档，升级差异见 [README.zh.md](../README.zh.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。与代码冲突时以 `index.js`、`lib/**`、`src/client/**` 及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
+> **现行说明（0.41.2）**：本文记录当前生效的实现契约（模块清单、HTTP 路由与来源信任、只读闸、客户端页面归属与存储布局）。0.41.2 起插件收敛为 **11 个后端模块、56 个 RPC、16 项只读写闸方法**；已退役的 `sessions`、`meta`、`instruction`、`workspace`、`remote` 五个模块、`/pack` 下载路由及旧配置字段不在现行契约内（历史依据见早期验收存档，升级差异见 [README.zh.md](../README.zh.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。与代码冲突时以 `index.js`、`lib/**`、`src/client/**` 及 [09-ARCHITECTURE.md](09-ARCHITECTURE.md)、[19-FEATURE-MAP.md](19-FEATURE-MAP.md) 为准。
 > 目标宿主：DSH `>=0.2.1-rc.1 <0.3.0`（实测基线 `0.2.2-rc.5` / `0.2.3-alpha.3`），Node `>=22.19`。
 
 ---
@@ -11,7 +11,7 @@
 dsh-agent-control-center/
 ├── package.json            # name=dsh-agent-control-center, type=module, exports{., ./client, ./icon, ...}
 ├── cordis.patch.yml        # 只 insert 本插件自己的 row（不含已退役字段）
-├── index.js                # Host 入口（VERSION='0.41.1'，HOST_WRITE_METHODS 16 项）
+├── index.js                # Host 入口（VERSION='0.41.2'，HOST_WRITE_METHODS 16 项）
 ├── client.js               # Client 半区【构建产物，勿手改】由 scripts/build-client.mjs 生成
 ├── lib/
 │   ├── core/               # 基础设施（原子写/存储/信封/路径围栏/diff/配置/缓存/价格表…）
@@ -38,7 +38,7 @@ dsh-agent-control-center/
 | HTTP 前缀 | `/__agent-control-center`（仅 `GET`/`HEAD` `/health` 与 `POST` `/api`；**`/pack` 已删除**） |
 | 自有存储 | `$DSH_HOME/dsh-agent-control-center/` |
 | locale 命名空间 | `acc` |
-| 版本 | `0.41.1` |
+| 版本 | `0.41.2` |
 | 兼容声明 | `dsh.compatibility.dsh = ">=0.2.1-rc.1 <0.3.0"`，`engines.dsh` 同区间 |
 
 `package.json` 关键字段（保持语义）：
@@ -65,7 +65,7 @@ dsh-agent-control-center/
 
 ```js
 export const name = 'dsh-agent-control-center'
-export const VERSION = '0.41.1'   // 与 package.json 同步
+export const VERSION = '0.41.2'   // 与 package.json 同步
 export const HTTP_PREFIX = '/__agent-control-center'
 export const inject = []            // 不硬注入任何服务：任何服务缺失都不阻止激活
 export function apply(ctx, rawConfig) { /* normalizeConfig(rawConfig) → createCore({..., rawInput: rawConfig}) → registry.begin → 挂路由 */ }
@@ -140,7 +140,7 @@ export const HOST_WRITE_METHODS = Object.freeze([
 11 个 `module.id` ∈ `agents | tools | usage | diagnostics | templates | overview | health | quota | temperature | timezone | prefs`。
 示例：`agents.files`、`agents.read`、`agents.save`、`usage.overview`、`diagnostics.run`、`prefs.get`。已退役前缀（`sessions`、`meta`、`instruction`、`workspace`、`remote`）不再注册。
 
-**0.41.1 完整 56 个 RPC 方法清单**（11 模块合计 `8 + 2 + 14 + 3 + 9 + 1 + 7 + 6 + 2 + 2 + 2 = 56`）：
+**0.41.2 完整 56 个 RPC 方法清单**（11 模块合计 `8 + 2 + 14 + 3 + 9 + 1 + 7 + 6 + 2 + 2 + 2 = 56`）：
 
 - `agents`（8）：`agents.backups`、`agents.diff`、`agents.files`、`agents.read`、`agents.render`、`agents.restore`、`agents.save`、`agents.validate`。
 - `tools`（2）：`tools.detail`、`tools.list`。
@@ -170,7 +170,7 @@ export default function createModule(core) {
 }
 ```
 
-- 不再要求每个模块暴露 `<id>.summary`：0.41.1 只保留被真实消费者使用的 `usage.summary` 与 `health.summary`，其余样板 summary 已清理。
+- 不再要求每个模块暴露 `<id>.summary`：0.41.2 只保留被真实消费者使用的 `usage.summary` 与 `health.summary`，其余样板 summary 已清理。
 - **只读优先**：写宿主文件仅限 `agents.save` / `agents.restore` / `templates.apply`（统一走写前备份 + 乐观锁 + `fs` `sandboxPolicy` 管线）；写插件自有存储的 `templates.import`、`diagnostics.fix`（仅插件自有存储）、`usage.prices.set`、`timezone.set`、`temperature.set`、`usage.setEnabled`、`prefs.set` 与 `quota.opendesign.*` 登录凭据同样显式触发。`temperature.set` 写插件 `state.json`。
 - 所有外部服务调用必须 `typeof svc?.method === 'function'` 守卫；不满足返回 `{available:false, reason, hint?}` 或按契约抛出受控错误，**不得裸抛 500**。
 
@@ -256,7 +256,7 @@ kernel.js → i18n/*.js（字典序）→ components/*.js（字典序）→ page
 - 外层为 `window.__ModuleLoader__.load({ id: 'dsh-agent-control-center', factory(require) { 'use strict'; const React = require('react'); ... return { inject: ['slots', 'locale'], apply } } })`。
 - `components/` 下的文件（当前只有 `tools-panel.js`）不调用 `ACC.registerPage`，而是把组件挂到 `ACC`（`ACC.toolsPanel = { ToolsPanel }`）供页面共享。
 - 页面文件调用 `ACC.registerPage({ id, titleKey, descriptionKey, order, render, inConsole? })`。
-- 约束：只 `require('react')`；禁止操作 `document.body`、禁止 `document.querySelector` 操作宿主 DOM、禁止 `font-weight` > 500、禁止未配对 zh/en i18n 键；`client.js` ≤ 1.5 MiB（0.41.1 实测约 685 KB / 684,891 字节）。
+- 约束：只 `require('react')`；禁止操作 `document.body`、禁止 `document.querySelector` 操作宿主 DOM、禁止 `font-weight` > 500、禁止未配对 zh/en i18n 键；`client.js` ≤ 1.5 MiB（0.41.2 实测约 685 KB / 684,891 字节）。
 
 ### 4.2 槽位与入口
 
@@ -283,7 +283,7 @@ kernel.js → i18n/*.js（字典序）→ components/*.js（字典序）→ page
 - 主题 token 使用宿主 `--dsw-alias-*` / `--dsw-radius-*` 映射的 `var(--acc-*)`；不写 `prefers-color-scheme` 暗色分支。
 - 窄容器适配使用 **CSS 容器查询**（如 `.acc-usage-page`、`.acc-about-pane` 的 `container-type: inline-size`），因为宿主桌面设置弹窗内容列宽固定约 564px，普通 `@media (max-width: 640px)` 不会触发。
 - 二次确认统一用 `C.Modal`；切分类未保存草稿确认也用 `C.Modal`；行内错误直接显示在字段行下并用 `aria-describedby` 关联。
-- i18n 片段共 **7 个**：`about.js`、`agents.js`、`common.js`、`diagnostics.js`、`templates.js`、`tools.js`、`usage.js`（合计 **1,213** 个键，zh/en 完全对齐）。`more.js` 与 `overview.js` 两个片段已删除。
+- i18n 片段共 **7 个**：`about.js`、`agents.js`、`common.js`、`diagnostics.js`、`templates.js`、`tools.js`、`usage.js`（合计 **1,219** 个键，zh/en 完全对齐）。`more.js` 与 `overview.js` 两个片段已删除。
 
 ---
 

@@ -555,7 +555,7 @@
     const [liveError, setLiveError] = useState(null)
     const usageToday = isRecord(summary?.usageToday) ? summary.usageToday : null
     const available = usageToday !== null && usageToday.available !== false
-    const enabled = available ? usageToday.enabled !== false : null
+    const enabled = available && typeof usageToday.enabled === 'boolean' ? usageToday.enabled : null
 
     async function toggleLive() {
       if (liveSaving || enabled === null) return
@@ -599,7 +599,7 @@
             { className: 'acc-card-actions' },
             h(C.Badge, { tone: 'info' }, t('about.usageLiveBadge')),
             enabled === null
-              ? null
+              ? h('button', { type: 'button', role: 'switch', 'aria-checked': false, disabled: true, className: 'acc-btn', 'aria-label': t('about.usageLiveTitle') }, t('common.loading'))
               : h(
                   'button',
                   {

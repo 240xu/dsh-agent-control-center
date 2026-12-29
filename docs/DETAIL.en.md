@@ -2,12 +2,12 @@
 
 > Read by the DSH plugin manager through `locale/en.json` → `meta.detail`.
 
-## What it is (0.41.1 streamlined edition)
+## What it is (0.41.2 streamlined edition)
 
 `dsh-agent-control-center` is a calm, local-first DSH plugin: **3 console entries + 1 dedicated Usage analytics view** for managing `AGENTS.md` files and templates, everyday plugin preferences (temperature, model time zone, usage, pricing/peak, quotas and backups), a read-only tool inventory, real token spend and subscription quotas, and health diagnostics.
 
 - **Official DSH services only**: no third-party plugin dependencies, no child processes, no tool execution for probing, no edits to `cordis.patch.yml` and no writes to session logs.
-- **No external infrastructure writes**: since 0.41.1 it does **not** create Cloudflare tunnels/DNS records and does **not** store Cloudflare tokens. Source trust belongs to the host (`--trusted-host` / `publicUrl` / BrowserAuth).
+- **No external infrastructure writes**: since 0.41.2 it does **not** create Cloudflare tunnels/DNS records and does **not** store Cloudflare tokens. Source trust belongs to the host (`--trusted-host` / `publicUrl` / BrowserAuth).
 - **No fabricated numbers**: missing values show `—` or an explicit reason, never `0`; mixed currencies are never summed into a guessed total.
 - **Hot preferences**: **16** config fields can be edited in *Settings & About*, stored in `settings.configOverrides` inside plugin-owned `state.json`, taking effect on the next read without touching YAML.
 
@@ -30,7 +30,7 @@
   - **Usage records**: per-call rows (50/200 toggle).
   - **Data maintenance**: ledger self-check (`usage.diagnose`) and confirmed `window`/`full` rebuild (`usage.recompute`) plus accounting scope facts. Log-limit and price settings now live in *Settings & About*.
 
-## What was retired in 0.41.1 (for existing users)
+## What was retired in 0.41.2 (for existing users)
 
 Backend modules drop from 16 to **11** and RPC methods from 105 to **56**:
 

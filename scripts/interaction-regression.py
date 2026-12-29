@@ -1046,11 +1046,28 @@ try:
     run_block("Diagnostics", diagnostics_page)
 
     # --- Usage (first-level settings section): main card, refresh, folds, calendar, pricing ---
+    def ensure_usage_section_active():
+        if not settings_open(page):
+            ensure_settings_open(page)
+        cur = page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')")
+        if cur != 'usage':
+            click_settings_nav(page, "Usage")
+            page.wait_for_timeout(1800)
+
     def usage_page():
+        ensure_usage_section_active()
         ensure_english(page, "Usage entry")
-        opened = click_settings_nav(page, "Usage")
+        opened = False
+        got = False
+        for _u_try in range(4):
+            if not settings_open(page):
+                ensure_settings_open(page)
+            opened = click_settings_nav(page, "Usage") or opened
+            got = wait_for(page, "Usage overview", 25)
+            if got:
+                break
+            page.wait_for_timeout(1500)
         rec("Usage", "settings nav opens Usage", opened, "" if opened else "Usage settings nav button missing")
-        got = wait_for(page, "Usage overview", 30)
         ensure_english(page, "Usage overview")
         rec("Usage", "headline card renders", got, text(page)[:140])
         if not got:
@@ -1079,6 +1096,7 @@ try:
             rec("Usage", f"{title} starts collapsed", present and expanded == "false", f"aria-expanded={expanded!r}" if present else "disclosure missing")
 
         def trend_section():
+            ensure_usage_section_active()
             ensure_english(page, "Usage Trend and models")
             trend = disclosure(page, "Trend and models")
             if disclosure_count(page, "Trend and models") == 0:
@@ -1261,13 +1279,29 @@ try:
 
         run_section("Usage", "trend", trend_section)
 
+        def ensure_usage_page():
+            for _ in range(3):
+                current = page.evaluate("() => document.querySelector('.acc-root')?.getAttribute('data-acc-page')")
+                if current == 'usage' and disclosure_count(page, "Usage records") > 0:
+                    return True
+                click_settings_nav(page, "Usage")
+                page.wait_for_timeout(1800)
+            return disclosure_count(page, "Usage records") > 0
+
         def records_section():
+            ensure_usage_page()
             ensure_english(page, "Usage records")
             records = disclosure(page, "Usage records")
             if disclosure_count(page, "Usage records") == 0:
                 rec("Usage", "records table loads", False, "Usage records disclosure missing")
                 return
-            if records.get_attribute("aria-expanded") == "false":
+            try:
+                expanded = records.get_attribute("aria-expanded")
+            except Exception:
+                ensure_usage_page()
+                records = disclosure(page, "Usage records")
+                expanded = records.get_attribute("aria-expanded")
+            if expanded == "false":
                 records.click(timeout=5000)
                 page.wait_for_timeout(300)
             wait_until(page, lambda: any(needle in text(page) for needle in ["Model / route", "No calls recorded yet", "Session logs cannot be read", "Could not load usage records", "Some session logs timed out"]), 45)
@@ -1283,6 +1317,7 @@ try:
         recompute_before = method_requests("usage.recompute")
 
         def advanced_section():
+            ensure_usage_page()
             ensure_english(page, "Usage Data maintenance")
             advanced = disclosure(page, "Data maintenance")
             rec("Usage", "Data maintenance disclosure exists and starts collapsed", advanced.count() > 0 and advanced.get_attribute("aria-expanded") == "false")
@@ -1318,6 +1353,7 @@ try:
 
         # Price settings moved to About; assert they are absent here and PRICES_SET was never called.
         # Subscription quota settings now live inside Usage's QuotaCard -> Quota sources & settings (read-only check).
+        ensure_usage_page()
         qset = disclosure(page, "Quota sources & settings")
         prefs_set_before_u = method_requests("prefs.set")
         qset_ok = False
